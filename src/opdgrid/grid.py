@@ -75,6 +75,14 @@ class Context:
         self._runtime = {}
         self._executor = None
         self._identifier = None
+        self.progress = None  # progress.json of the running eval / teacher-sampling task
+
+    def report(self, **info):
+        if self.progress is not None:
+            try:
+                write_json(self.progress, {**info, "time": time.time()})
+            except OSError:
+                pass
 
     @property
     def dataset(self):
@@ -123,6 +131,7 @@ class Context:
             models = {"student": student, "teacher": teacher, "revisions": self.cfg.get("model_revisions") or {}}
             self._runtime[key] = Runtime(models, self.cfg["runtime"], adapter_seed=stable_seed(0, "adapter"),
                                          load_student=student is not None, load_teacher=teacher is not None, gpus=gpus)
+        self._runtime[key].on_batch = lambda done, total: self.report(stage="sampling", done=done, total=total)
         return self._runtime[key]
 
     @staticmethod
@@ -272,6 +281,8 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
             break
         tasks = build_queue(ctx)
         t = next_task(ctx, tasks, leases, skip, gpus=gpus)
+        if leases is not None and t is None:
+            leases.beat_worker("waiting" if wait else "idle", gpus=gpus)
         lease = None
         if t is not None and leases is not None:
             try:
@@ -299,6 +310,8 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
         began = time.monotonic()
         _reset_peak()
         log(f"start {t['id']} ({t['kind']}, {t['gpus']} GPU, est {t['hours']:.2f}h)")
+        if leases is not None:
+            leases.beat_worker("running", gpus=gpus, task=t["id"])
         try:
             execute(ctx, t)
         except Exception as error:  # noqa: BLE001 - recorded, then the worker moves on
@@ -321,11 +334,14 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
         hours = (time.monotonic() - began) / 3600
         log(f"done  {t['id']} in {hours:.3f}h")
         with open(ctx.runs / "queue.log", "a") as handle:
-            handle.write(json.dumps({"task": t["id"], "hours": hours, "gpus": t["gpus"],
+            handle.write(json.dumps({"task": t["id"], "hours": hours, "gpus": t["gpus"], "est_hours": t["hours"],
+                                     "block": t["block"],
                                      "worker": leases.worker if leases is not None else None,
                                      "peak_gpu_gb": _peak_gpu_gb(),
                                      "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")}) + "\n")
         finished += 1
+    if leases is not None:
+        leases.beat_worker("stopped", gpus=gpus)
     return finished
 
 
@@ -349,36 +365,405 @@ def _peak_gpu_gb():
     return None
 
 
-def status(ctx, leases=None):
-    tasks = build_queue(ctx)
-    blocks = {}
+BLOCK_NAMES = {"targets": "30B 선생 정답 샘플", "handoff": "핸드오프 SFT", "start": "시작점 평가",
+               "opd": "OPD (T-def)", "opd-passk": "OPD pass@16", "t-en": "OPD (T-en, MGSM)",
+               "t-en-passk": "T-en pass@16", "rl": "RL (GRPO)", "rl-passk": "RL pass@16"}
+STATE_NAMES = {"done": "완료", "running": "실행", "ready": "바로 가능", "waiting": "선행 대기", "retry": "재시도 대기",
+               "failed": "실패로 멈춤", "lost": "응답 없음"}
+
+
+def _parse_time(text):
+    try:
+        return time.mktime(time.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _short_host(name):
+    return str(name or "?").split(":")[0].split(".")[0]
+
+
+def _arm(t):
+    """(student tag, column) of a task for the remaining-work table."""
+    parts = t["id"].split("/")
+    if parts[0] == "targets":
+        return None, "targets"
+    if parts[0] == "handoff":
+        return parts[1], "SFT"
+    if parts[0] == "start":
+        return parts[1], "시작평가"
+    if parts[0] == "rl":
+        return parts[1], "RL"
+    return parts[1], ("T-en" if parts[3] == "T-en" else parts[2])
+
+
+def _read(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _tail(path, size=8192):
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, 2)
+            handle.seek(max(0, handle.tell() - size))
+            return handle.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+
+
+def _results_preview(ctx, tasks):
+    """Mean lenient pass@1 of the finished evaluations: per student, start / RL / OPD per teacher."""
+    table = {}
     for t in tasks:
-        b = blocks.setdefault(t["block"], {"done": 0, "ready": 0, "waiting": 0, "failed": 0, "left_gpu_hours": 0.})
-        if ctx.done(t):
-            b["done"] += 1
+        if t["kind"] != "eval" or t["id"].endswith("/passk") or not ctx.done(t):
             continue
-        if leases is not None and leases.failed(t):
-            b["failed"] += 1
+        c = ctx.complete(t["id"]) or {}
+        if c.get("acc") is None:
+            continue
+        student, arm = _arm(t)
+        table.setdefault(student, {}).setdefault(arm, []).append(float(c["acc"]))
+    return {s: {arm: (sum(v) / len(v), len(v)) for arm, v in arms.items()} for s, arms in table.items()}
+
+
+def status(ctx, leases=None, *, now=None, stale=900., log_dir=None):
+    """Everything `opdgrid queue status` prints, as data (read-only: no lease or queue writes)."""
+    now = now or time.time()
+    log_dir = Path(log_dir) if log_dir else None
+    tasks = build_queue(ctx)
+    by_id = {t["id"]: t for t in tasks}
+    leases_dir = ctx.runs / ".leases"
+    held = {}
+    for path in sorted(leases_dir.iterdir()) if leases_dir.exists() else []:
+        if path.name.startswith("."):
+            continue
+        owner = _read(path / "owner.json") or {}
+        try:
+            age = now - (path / "owner.json").stat().st_mtime
+        except OSError:
+            age = None
+        if owner.get("task"):
+            held[owner["task"]] = {**owner, "beat_age_s": age, "lost": age is None or age > stale}
+    failures = {}
+    for path in sorted((ctx.runs / ".failures").glob("*.json")):
+        f = _read(path)
+        if f and f.get("task"):
+            failures[f["task"]] = {**f, "path": str(path)}
+    max_failures = leases.max_failures if leases is not None else 2
+
+    states, blocks, total = {}, {}, {"tasks": 0, "done": 0, "est": 0., "est_done": 0.}
+    for t in tasks:
+        gh = t["hours"] * t["gpus"]
+        if ctx.done(t):
+            state = "done"
+        elif t["id"] in held:
+            state = "lost" if held[t["id"]]["lost"] else "running"
+        elif failures.get(t["id"], {}).get("count", 0) >= max_failures:
+            state = "failed"
         elif all(ctx.complete(d) for d in t["deps"]):
-            b["ready"] += 1
+            state = "retry" if t["id"] in failures else "ready"
         else:
-            b["waiting"] += 1
-        b["left_gpu_hours"] += t["hours"] * t["gpus"]
-    log = ctx.runs / "queue.log"
-    measured = [json.loads(l) for l in log.read_text().splitlines() if l.strip()] if log.exists() else []
-    return {"blocks": blocks, "running": leases.live() if leases is not None else [],
-            "finished_tasks": len(measured), "measured_gpu_hours": sum(m["hours"] * m.get("gpus", 1) for m in measured)}
+            state = "waiting"
+        states[t["id"]] = state
+        b = blocks.setdefault(t["block"], {"tasks": 0, "est": 0., "est_left": 0., **{k: 0 for k in STATE_NAMES}})
+        b["tasks"] += 1
+        b[state] += 1
+        b["est"] += gh
+        total["tasks"] += 1
+        total["est"] += gh
+        if state == "done":
+            total["done"] += 1
+            total["est_done"] += gh
+        else:
+            b["est_left"] += gh
+
+    # remaining-work table: student x arm, done / total tasks (training + evaluations)
+    grid = {}
+    for t in tasks:
+        student, arm = _arm(t)
+        cell = grid.setdefault(student or "-", {}).setdefault(arm, {"done": 0, "total": 0, "running": 0, "bad": 0})
+        cell["total"] += 1
+        cell["done"] += states[t["id"]] == "done"
+        cell["running"] += states[t["id"]] == "running"
+        cell["bad"] += states[t["id"]] in ("failed", "lost", "retry")
+
+    measured = []
+    for line in (ctx.runs / "queue.log").read_text().splitlines() if (ctx.runs / "queue.log").exists() else []:
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        if m.get("est_hours") is None and m.get("task") in by_id:
+            m["est_hours"] = by_id[m["task"]]["hours"]
+        m["t"] = _parse_time(m.get("finished"))
+        m["host"] = _short_host(m.get("worker"))
+        measured.append(m)
+    paired = [m for m in measured if m.get("est_hours")]
+    est_sum = sum(m["est_hours"] for m in paired)
+    ratio = sum(m["hours"] for m in paired) / est_sum if len(paired) >= 5 and est_sum > 0 else None
+
+    # workers (heartbeat files) joined with the leases they hold
+    workers = []
+    for w in sorted((ctx.runs / ".workers").glob("*.json")):
+        w = _read(w)
+        if not w:
+            continue
+        holding = [(tid, h) for tid, h in held.items() if h.get("worker") == w.get("worker") and not h["lost"]]
+        age = now - float(w.get("time", 0))
+        if holding:
+            state, task_id = "running", holding[0][0]
+        elif w.get("state") == "stopped":
+            state, task_id = "stopped", None
+        elif age > stale:
+            state, task_id = "lost", None
+        elif w.get("state") == "running":
+            state, task_id = "between", None  # its task just finished; looking for the next one
+        else:
+            state, task_id = w.get("state", "?"), None
+        if state in ("stopped", "lost") and age > 24 * 3600:
+            continue
+        workers.append({**w, "host": _short_host(w.get("host") or w.get("worker")), "state": state, "task": task_id,
+                        "age_s": age, "alive": state not in ("stopped", "lost")})
+
+    running = []
+    for tid, h in held.items():
+        t = by_id.get(tid)
+        if t is None:
+            continue
+        progress = _read(ctx.dir(t) / "progress.json") or {}
+        started = _parse_time(h.get("started"))
+        item = {"task": tid, "kind": t["kind"], "gpus": t["gpus"], "host": _short_host(h.get("worker")),
+                "worker": h.get("worker"), "lost": h["lost"], "beat_age_s": h["beat_age_s"],
+                "elapsed_h": (now - started) / 3600 if started else None, "est_h": t["hours"] * (ratio or 1.),
+                "progress": progress, "progress_age_s": now - progress["time"] if progress.get("time") else None}
+        if log_dir is not None:
+            w = next((x for x in workers if x.get("worker") == h.get("worker")), {})
+            visible = str(w.get("visible") or "").replace(",", "-")
+            lines = [l for path in sorted(log_dir.glob(f"queue-{item['host']}*-gpu{visible}.log"))
+                     for l in _tail(path) if l.strip()] if visible else []
+            item["log_line"] = lines[-1].strip()[:160] if lines else None
+        running.append(item)
+    running.sort(key=lambda r: (r["host"], r["task"]))
+
+    hosts = {}
+    for m in measured:
+        h = hosts.setdefault(m["host"], {"finished": 0, "gpu_hours": 0., "kinds": {}, "first": None, "last": None,
+                                         "workers": 0, "alive": 0, "gpus": 0, "running": 0})
+        h["finished"] += 1
+        h["gpu_hours"] += m["hours"] * m.get("gpus", 1)
+        kind = by_id[m["task"]]["block"] if m.get("task") in by_id else m.get("block", "?")
+        h["kinds"][kind] = h["kinds"].get(kind, 0) + 1
+        if m["t"]:
+            h["first"] = min(h["first"] or m["t"], m["t"])
+            h["last"] = max(h["last"] or m["t"], m["t"])
+    for w in workers:
+        h = hosts.setdefault(w["host"], {"finished": 0, "gpu_hours": 0., "kinds": {}, "first": None, "last": None,
+                                         "workers": 0, "alive": 0, "gpus": 0, "running": 0})
+        h["workers"] += 1
+        if w["alive"]:
+            h["alive"] += 1
+            h["gpus"] += int(w.get("gpus") or 1)
+            h["running"] += w["state"] == "running"
+
+    alive = [w for w in workers if w["alive"]]
+    gpus_alive = sum(int(w.get("gpus") or 1) for w in alive)
+    ready = [t for t in tasks if states[t["id"]] in ("ready", "retry")]
+    left = total["est"] - total["est_done"]
+    recent = [m for m in measured if m["t"] and now - m["t"] <= 6 * 3600]
+    return {"time": now, "runs": str(ctx.runs.resolve()), "blocks": blocks, "total": total, "grid": grid,
+            "running": running, "workers": workers, "hosts": hosts, "gpus_alive": gpus_alive, "ratio": ratio,
+            "eta_hours": left * (ratio or 1.) / gpus_alive if gpus_alive else None,
+            "ready_by_gpus": {g: sum(t["gpus"] == g for t in ready) for g in (1, 2)},
+            "idle_workers": sum(w["state"] in ("waiting", "idle") for w in alive),
+            "pair_workers": sum(int(w.get("gpus") or 1) >= 2 for w in alive),
+            "finished_tasks": len(measured), "measured_gpu_hours": sum(m["hours"] * m.get("gpus", 1) for m in measured),
+            "rate_6h": sum(m["hours"] * m.get("gpus", 1) for m in recent) / 6 if recent else 0.,
+            "recent": sorted([m for m in measured if m["t"]], key=lambda m: m["t"])[-8:],
+            "failures": [{**f, "state": states.get(f["task"])} for f in failures.values() if states.get(f["task"]) != "done"],
+            "lost": [r for r in running if r["lost"]], "max_failures": max_failures,
+            "results": _results_preview(ctx, tasks)}
 
 
-def format_status(result):
-    lines = ["block      done  ready waiting failed  left GPU-h"]
-    for name, b in result["blocks"].items():
-        lines.append(f"{name:9s} {b['done']:5d} {b['ready']:6d} {b['waiting']:7d} {b['failed']:6d} {b['left_gpu_hours']:10.1f}")
-    lines.append(f"running: {len(result['running'])}; finished {result['finished_tasks']} task(s), "
-                 f"{result['measured_gpu_hours']:.1f} GPU-h measured")
-    for r in result["running"]:
-        lines.append(f"  {r}")
-    return "\n".join(lines)
+def _bar(fraction, width=20):
+    fraction = max(0., min(1., fraction))
+    full = int(round(fraction * width))
+    return "#" * full + "." * (width - full)
+
+
+def _hours(h):
+    if h is None:
+        return "-"
+    if h < 1 / 60:
+        return f"{h * 3600:.0f}초"
+    if h < 1:
+        return f"{h * 60:.0f}분"
+    if h < 48:
+        return f"{h:.1f}시간"
+    return f"{h / 24:.1f}일"
+
+
+def _width(text):
+    return sum(2 if ord(c) > 0x2e80 else 1 for c in str(text))
+
+
+def _pad(text, width):
+    return str(text) + " " * max(1, width - _width(text))
+
+
+def _progress_text(p):
+    if not p:
+        return "준비 중"
+    if p.get("stage") == "train":
+        text = f"학습 {p['done']}/{p['total']} 업데이트"
+        if p.get("budget"):
+            text += f", 응답 {p.get('responses', 0)}/{p['budget']}"
+        return text
+    if p.get("stage") == "sampling":
+        return f"생성 {p['done']}/{p['total']} 응답"
+    return {"loading": "모델 올리는 중"}.get(p.get("stage"), str(p.get("stage")))
+
+
+def format_status(r):
+    T = r["total"]
+    stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["time"]))
+    frac = T["est_done"] / T["est"] if T["est"] else 0.
+    out = [f"== 크기 교차 실험 현황 · {stamp}", f"   결과 폴더 {r['runs']}", "",
+           f"전체  [{_bar(frac, 30)}] {frac * 100:5.1f}%  (예상 GPU-시간 기준)   "
+           f"작업 {T['done']}/{T['tasks']} 완료   GPU-시간 {T['est_done']:.0f}/{T['est']:.0f}"]
+    if r["eta_hours"] is not None:
+        basis = f"실측이 예상의 {r['ratio']:.2f}배라 반영" if r["ratio"] else "실측 5개 미만이라 예상치 그대로"
+        done_at = time.strftime("%m-%d %H시", time.localtime(r["time"] + r["eta_hours"] * 3600))
+        out.append(f"남은 시간  약 {_hours(r['eta_hours'])} -> {done_at} 전후   (지금 GPU {r['gpus_alive']}장 기준, {basis};"
+                   " 선행 작업 기다림이 있으면 더 걸림)")
+    else:
+        out.append("남은 시간  계산 불가: 살아 있는 작업자가 없음 (노드에서 bash scripts/grid/run.sh 실행)")
+    out.append(f"속도      최근 6시간 {r['rate_6h']:.1f} GPU-시간/시간 · 누적 실측 {r['measured_gpu_hours']:.0f} GPU-시간 "
+               f"({r['finished_tasks']}개 작업)")
+
+    # nodes
+    out += ["", f"노드 {len(r['hosts'])}개 · 살아 있는 작업자 {sum(w['alive'] for w in r['workers'])}개 · "
+                f"GPU {r['gpus_alive']}장"]
+    if not r["hosts"]:
+        out.append("  아직 기록 없음")
+    names = {"running": "실행", "between": "다음 작업 찾는 중", "waiting": "할 일 기다림", "idle": "끝남", "stopped": "멈춤", "lost": "응답 없음"}
+    run_by_task = {x["task"]: x for x in r["running"]}
+    for host, h in sorted(r["hosts"].items()):
+        span = (f", {time.strftime('%m-%d %H:%M', time.localtime(h['first']))}~"
+                f"{time.strftime('%m-%d %H:%M', time.localtime(h['last']))}") if h["first"] else ""
+        kinds = " ".join(f"{BLOCK_NAMES.get(k, k)} {n}" for k, n in sorted(h["kinds"].items(), key=lambda x: -x[1]))
+        out.append(f"  [{host}] 작업자 {h['alive']}/{h['workers']} 살아 있음, GPU {h['gpus']}장, 실행 {h['running']}개 · "
+                   f"지금까지 {h['finished']}개 끝냄 ({h['gpu_hours']:.1f} GPU-시간{span})")
+        if kinds:
+            out.append(f"      끝낸 것: {kinds}")
+        for w in sorted((w for w in r["workers"] if w["host"] == host), key=lambda w: str(w.get("visible"))):
+            line = f"      gpu{w.get('visible') or '?':<4} {names.get(w['state'], w['state'])}"
+            if w["state"] == "running":
+                x = run_by_task.get(w["task"], {})
+                line += f"  {w['task']}  ·  {_progress_text(x.get('progress'))}  ·  {_hours(x.get('elapsed_h'))} 경과"
+            elif not w["alive"]:
+                line += f"  (마지막 신호 {_hours(w['age_s'] / 3600)} 전)"
+            out.append(line)
+
+    # running detail
+    live = [x for x in r["running"] if not x["lost"]]
+    if live:
+        out += ["", f"실행 중 {len(live)}개"]
+        for x in live:
+            act = min([a for a in (x["progress_age_s"], x["beat_age_s"]) if a is not None], default=None)
+            line = (f"  {x['task']}  [{x['host']}, GPU {x['gpus']}장]  {_progress_text(x['progress'])} · "
+                    f"{_hours(x['elapsed_h'])} 경과 / 예상 {_hours(x['est_h'])} · 마지막 활동 "
+                    f"{_hours(act / 3600) if act is not None else '-'} 전")
+            if x["elapsed_h"] and x["elapsed_h"] > 2 * x["est_h"] + 0.25:
+                line += "  <- 예상의 2배 넘음"
+            out.append(line)
+            if x.get("log_line"):
+                out.append(f"      로그: {x['log_line']}")
+
+    # attention
+    stopped = [f for f in r["failures"] if f["state"] == "failed"]
+    retry = [f for f in r["failures"] if f["state"] != "failed"]
+    if r["lost"] or r["failures"]:
+        out += ["", "확인 필요"]
+        for x in r["lost"]:
+            out.append(f"  응답 없음  {x['task']}  [{x['host']}] 신호 {_hours((x['beat_age_s'] or 0) / 3600)} 전 끊김 "
+                       "-> 15분 지나면 다른 작업자가 이어받음")
+        for f in stopped + retry:
+            lines = [l.strip() for l in str(f.get("error", "")).splitlines() if l.strip()]
+            what = ("실패로 멈춤 (retry-failed 로 다시)" if f["state"] == "failed"
+                    else f"실패 {f.get('count')}회, 다시 시도 예정")
+            out.append(f"  {what}  {f['task']}  [{_short_host(f.get('worker'))}] {f.get('time', '')}")
+            if lines:
+                out.append(f"      오류: {lines[-1][:170]}")
+            out.append(f"      기록: {f['path']}")
+
+    # blocks
+    head = _pad("블록", 22) + _pad("진행", 23) + "완료/전체  실행 바로가능 선행대기 실패  남은 GPU-h"
+    out += ["", head]
+    for name, b in r["blocks"].items():
+        frac = b["done"] / b["tasks"] if b["tasks"] else 0.
+        bad = b["failed"] + b["lost"] + b["retry"]
+        out.append(f"{_pad(BLOCK_NAMES.get(name, name), 22)}[{_bar(frac)}] {b['done']:5d}/{b['tasks']:<5d} "
+                   f"{b['running']:4d} {b['ready']:8d} {b['waiting']:8d} {bad:4d} {b['est_left']:10.1f}")
+
+    # remaining table
+    grid = r["grid"]
+    students = sorted((s for s in grid if s != "-"), key=lambda x: float(x.split("b")[0]))
+    columns = []
+    for s in students:
+        for c in grid[s]:
+            if c not in columns:
+                columns.append(c)
+    fixed = ["SFT", "시작평가", "RL"]
+    teachers = sorted((c for c in columns if c not in fixed + ["T-en"]), key=lambda x: float(x.split("b")[0]))
+    columns = fixed + teachers + (["T-en"] if "T-en" in columns else [])
+    out += ["", "남은 일  학생 x 방법 (완료/전체 작업, 학습+평가+pass@16 · *실행 중 · !문제)"]
+    tg = grid.get("-", {}).get("targets")
+    if tg:
+        out.append(f"  30B 선생 정답 샘플 {tg['done']}/{tg['total']}" + (" *" if tg["running"] else "")
+                   + (" !" if tg["bad"] else ""))
+    width = 11
+    out.append("  " + _pad("학생", 8) + "".join(_pad(c if c in fixed + ["T-en"] else f"선생{c}", width) for c in columns))
+    for s in students:
+        cells = []
+        for c in columns:
+            x = grid[s].get(c)
+            if not x:
+                cells.append(_pad("·", width))
+                continue
+            text = "완료" if x["done"] == x["total"] else f"{x['done']}/{x['total']}"
+            text += ("*" if x["running"] else "") + ("!" if x["bad"] else "")
+            cells.append(_pad(text, width))
+        out.append("  " + _pad(s, 8) + "".join(cells))
+
+    # demand
+    ready1, ready2 = r["ready_by_gpus"][1], r["ready_by_gpus"][2]
+    line = (f"\n지금 바로 시작할 수 있는 일: GPU 1장짜리 {ready1}개, 2장짜리(30B 선생) {ready2}개 · "
+            f"놀고 있는 작업자 {r['idle_workers']}개")
+    if ready1 + ready2 > r["idle_workers"] and r["gpus_alive"]:
+        line += " -> 노드를 더 붙이면 바로 일을 받음"
+    elif r["idle_workers"] and not ready1 + ready2:
+        line += " -> 선행 작업을 기다리는 중 (정상)"
+    if ready2 and not r["pair_workers"] and r["gpus_alive"]:
+        line += "\n주의: 2장짜리 일을 받을 GPU 쌍 작업자가 없음 (PAIRS=1 이상으로 실행)"
+    out.append(line)
+
+    if r["recent"]:
+        out += ["", "최근 끝난 작업  (실측 / 예상)"]
+        for m in reversed(r["recent"]):
+            out.append(f"  {time.strftime('%m-%d %H:%M', time.localtime(m['t']))}  [{m['host']}]  {m['task']}  "
+                       f"{_hours(m['hours'])} / {_hours(m.get('est_hours'))}")
+    if r["results"]:
+        out += ["", "중간 결과  lenient pass@1 평균 (n = 끝난 평가 수, 단위·seed 섞임: 미리보기일 뿐 결론 아님)"]
+        for s in sorted(r["results"], key=lambda x: float(x.split("b")[0])):
+            arms = r["results"][s]
+            order = sorted(arms, key=lambda a: (a != "시작평가", a != "RL", a == "T-en",
+                                                float(a.split("b")[0]) if a[0].isdigit() else 0))
+            out.append(f"  학생 {_pad(s, 6)}" + "  ".join(
+                f"{a if a in ('시작평가', 'RL', 'T-en') else '선생' + a} {arms[a][0] * 100:.1f}%(n{arms[a][1]})"
+                for a in order))
+    return "\n".join(out)
 
 
 # ================================================================ executors
@@ -390,6 +775,8 @@ def execute(ctx, t):
     if free < need:
         raise RuntimeError(f"only {free:.1f} GB free under {out}; need {need} GB")
     write_json(out / "task.json", t)
+    ctx.progress = None if t["kind"] == "train" else out / "progress.json"
+    ctx.report(stage="loading")
     result = {"teacher_targets": run_teacher_targets, "train": run_train, "eval": run_eval}[t["kind"]](ctx, t, out)
     write_json(out / "COMPLETE.json", {**result, "task": t["id"], "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
     return result

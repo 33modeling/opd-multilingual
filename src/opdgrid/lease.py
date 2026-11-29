@@ -109,6 +109,30 @@ class Leases:
             return None
         return Lease(self, path, t)
 
+    # ------------------------------------------------------------ workers (for status only)
+    def beat_worker(self, state, *, gpus=None, task=None):
+        """runs/.workers/<worker>.json: what this worker does now (running / waiting / idle / stopped)."""
+        folder = self.root.parent / ".workers"
+        try:
+            folder.mkdir(exist_ok=True)
+            path = folder / (self.worker.replace("/", "_").replace(":", "_") + ".json")
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({"worker": self.worker, "host": self.worker.split(":")[0], "pid": os.getpid(),
+                                       "gpus": gpus, "visible": os.environ.get("CUDA_VISIBLE_DEVICES"),
+                                       "state": state, "task": task, "time": time.time()}))
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
+    def workers(self):
+        out = []
+        for path in sorted((self.root.parent / ".workers").glob("*.json")):
+            try:
+                out.append(json.loads(path.read_text()))
+            except (OSError, ValueError):
+                continue
+        return out
+
     # ------------------------------------------------------------ failures
     def failure_path(self, t):
         return self.failures / f"{key_of(t)}.json"

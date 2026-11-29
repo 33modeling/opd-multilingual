@@ -120,6 +120,7 @@ class Unit:
             row["step"] = step
             rows.append(row)
             step += 1
+            self._progress(step, len(steps), rows, budget)
             if step % every == 0 or step == len(steps):
                 write_jsonl(self.out / "updates.jsonl", rows)
                 self._checkpoint(optimizer, step)
@@ -135,6 +136,15 @@ class Unit:
         for name in ("latest.pt", "latest.json"):
             (self.out / name).unlink(missing_ok=True)
         return summary
+
+    def _progress(self, step, total, rows, budget):
+        """progress.json for `opdgrid queue status` (not read by training)."""
+        try:
+            write_json(self.out / "progress.json", {"stage": "train", "done": step, "total": total,
+                                                    "responses": sum(r.get("responses", 0) for r in rows),
+                                                    "budget": budget, "time": time.time()})
+        except OSError:
+            pass
 
     def _checkpoint(self, optimizer, step):
         path = self.out / "latest.pt"

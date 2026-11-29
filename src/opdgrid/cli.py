@@ -42,6 +42,8 @@ def main(argv=None):
     queue.add_argument("--max-tasks", type=int, default=None)
     queue.add_argument("--stop-file", default=None)
     queue.add_argument("--all", action="store_true")
+    queue.add_argument("--watch", nargs="?", const=60., type=float, default=None, metavar="SECONDS",
+                       help="status: refresh every SECONDS (default 60) until Ctrl-C")
     analyze = sub.add_parser("analyze")
     analyze.add_argument("--out", default=None)
     sub.add_parser("prompts")
@@ -92,7 +94,18 @@ def main(argv=None):
         elif args.action == "retry-failed":
             print(f"cleared {leases.clear_failures()} failure record(s)")
         else:
-            print(format_status(status(ctx, leases)))
+            import os
+            show = lambda: format_status(status(ctx, leases, log_dir=os.environ.get("OPDGRID_LOG_DIR")))  # noqa: E731
+            if args.watch is None:
+                print(show())
+                return
+            try:
+                while True:
+                    text = show()
+                    print("\033[H\033[2J" + text + f"\n\n({int(args.watch)}초마다 새로 고침 · Ctrl-C 로 끝)", flush=True)
+                    time.sleep(max(5., args.watch))
+            except KeyboardInterrupt:
+                pass
         return
     if args.command == "analyze":
         from .analysis import write_analysis

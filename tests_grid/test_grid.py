@@ -109,3 +109,50 @@ def test_queue_end_to_end_equal_budget_and_analysis(grid_env, grid_overrides, tm
         assert result[key]["status"] in ("fitted", "insufficient"), (key, result[key])
     assert result["Q1"]["status"] == "fitted" and result["Q3"]["status"] == "fitted"
     assert set(result["records"]) >= {"opd/0.6b", "rl/0.6b", "opd/1.7b", "rl/1.7b"}
+
+
+def test_status_report_after_queue(grid_env, grid_overrides, tmp_path):
+    import json, os, time
+    from opdgrid.grid import Context, build_queue, format_status, load_config, run_queue, status
+    from opdgrid.lease import Leases
+    cfg = load_config(overrides=grid_overrides(grid_env, tmp_path / "runs"))
+    ctx = Context(cfg, root=tmp_path)
+    leases = Leases(ctx.runs)
+    empty = format_status(status(ctx, leases))
+    assert "0.0%" in empty and "아직 기록 없음" in empty and "남은 일" in empty
+    run_queue(ctx, log=lambda m: None, leases=leases, max_tasks=12)
+    r = status(ctx, leases)
+    assert r["total"]["done"] == 12 and r["gpus_alive"] == 0 and r["eta_hours"] is None  # worker stopped
+    host = r["recent"][-1]["host"]
+    assert r["hosts"][host]["finished"] == 12
+    # a second node: one worker running a task (with progress), one lost lease, one stopped failure
+    tasks = {t["id"]: t for t in build_queue(ctx)}
+    ready = [t for t in tasks.values() if not ctx.done(t) and all(ctx.complete(d) for d in t["deps"])]
+    other = Leases(ctx.runs, worker="node-b:gpu0,1:pid7")
+    other.beat_worker("running", gpus=2)
+    lease = other.acquire(ready[0])
+    ctx.dir(ready[0]).mkdir(parents=True, exist_ok=True)
+    (ctx.dir(ready[0]) / "progress.json").write_text(json.dumps({"stage": "train", "done": 3, "total": 4,
+                                                                 "responses": 24, "budget": 32, "time": time.time()}))
+    dead = Leases(ctx.runs, worker="node-c:gpu3:pid9")
+    dead_lease = dead.acquire(ready[1])
+    dead_lease._stop.set()
+    old = time.time() - 3600
+    os.utime(dead_lease.path / "owner.json", (old, old))
+    for _ in range(2):
+        leases.record_failure(ready[2], RuntimeError("CUDA out of memory"))
+    leases.beat_worker("waiting", gpus=1)
+    r = status(ctx, leases, log_dir=tmp_path)
+    text = format_status(r)
+    lease.release()
+    assert set(r["hosts"]) >= {host, "node-b"} and r["gpus_alive"] == 3 and r["eta_hours"] is not None
+    assert "학습 3/4 업데이트, 응답 24/32" in text and "응답 없음" in text and "CUDA out of memory" in text
+    assert "실패로 멈춤" in text and "[node-b]" in text and "노드 " in text
+    leases.clear_failures()
+    import shutil
+    shutil.rmtree(dead_lease.path)
+    run_queue(ctx, log=lambda m: None, leases=leases)
+    r = status(ctx, leases)
+    text = format_status(r)
+    assert r["total"]["done"] == len(tasks) and r["results"]
+    assert "중간 결과" in text and "100.0%" in text and "완료" in text

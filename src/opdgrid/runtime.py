@@ -220,6 +220,8 @@ class Runtime:
             del cache, logits
             for k, i in enumerate(chunk):
                 out[i] = {"response_ids": responses[k], "truncated": truncated[k]}
+            if getattr(self, "on_batch", None) is not None:
+                self.on_batch(start + len(chunk), len(order))
         return out
 
     # ------------------------------------------------------------ scoring passes
