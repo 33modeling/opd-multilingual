@@ -120,19 +120,36 @@ for root in ("", "mathcode/"):
 PY
 }
 
+# Setup lock: $WORK/.setup.lock/owner holds "<host> <pid>" and is touched every 30 s by the node running setup.
+# A lock whose owner is dead on this host, or silent for 2 minutes on any host (killed run, closed terminal),
+# is removed and setup starts again here, so nobody waits on a lock nobody holds.
+lock_stale() {
+  local lock=$1 owner host pid age
+  [ -d "$lock" ] || return 0
+  owner=$(cat "$lock/owner" 2>/dev/null || true)
+  host=${owner%% *}; pid=${owner##* }
+  if [ -n "$owner" ] && [ "$host" = "$HOST" ] && ! kill -0 "$pid" 2>/dev/null; then return 0; fi
+  age=$(( $(date +%s) - $(stat -c %Y "$lock/owner" 2>/dev/null || stat -c %Y "$lock" 2>/dev/null || date +%s) ))
+  [ "$age" -gt 120 ]
+}
+
 setup() {
-  local stamp=$WORK/.setup.done lock=$WORK/.setup.lock
+  local stamp=$WORK/.setup.done lock=$WORK/.setup.lock beat
   if [ -f "$stamp" ]; then log "setup already done ($(cat "$stamp"))"; return; fi
-  if ! mkdir "$lock" 2>/dev/null; then
-    log "another node is running setup; waiting"
-    while [ ! -f "$stamp" ]; do
-      [ -d "$lock" ] || { setup; return; }
-      [ -n "$(find "$lock" -maxdepth 0 -mmin +180 2>/dev/null)" ] && rmdir "$lock" 2>/dev/null || true
-      sleep 30
-    done
-    return
-  fi
-  trap 'rmdir "'"$lock"'" 2>/dev/null || true' EXIT
+  while ! mkdir "$lock" 2>/dev/null; do
+    [ -f "$stamp" ] && { log "setup finished on $(cut -d' ' -f2 "$stamp")"; return; }
+    if lock_stale "$lock"; then
+      log "removing a setup lock nobody holds ($(cat "$lock/owner" 2>/dev/null || echo 'no owner'))"
+      rm -rf "$lock"
+      continue
+    fi
+    log "setup is running on $(cut -d' ' -f1 "$lock/owner" 2>/dev/null || echo '?'); waiting"
+    sleep 15
+  done
+  echo "$HOST $$" > "$lock/owner"
+  ( while [ -d "$lock" ]; do touch "$lock/owner" 2>/dev/null || true; sleep 30; done ) &
+  beat=$!
+  trap 'kill '"$beat"' 2>/dev/null || true; rm -rf "'"$lock"'"' EXIT
   setup_python
   local py; py=$(python_path)
   fetch_lid
@@ -144,7 +161,8 @@ setup() {
   fi
   tail -1 "$WORK/logs/cpu-tests-$HOST.log"
   echo "$(date -Iseconds) $HOST $py" > "$stamp"
-  rmdir "$lock" 2>/dev/null || true
+  kill "$beat" 2>/dev/null || true
+  rm -rf "$lock"
   trap - EXIT
 }
 
