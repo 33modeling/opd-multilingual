@@ -218,3 +218,36 @@ def test_every_module_compiles_and_cli_commands_run(tmp_path, capsys):
         main(["--config", configs, "--root", str(root), *argv])
     out = capsys.readouterr().out
     assert "size grid status" in out and "2576 tasks" in out and "cleared 0 failure record(s)" in out
+
+
+def test_waiting_worker_does_not_hang_on_stopped_tasks(grid_env, grid_overrides, tmp_path):
+    """A STOPPED task (and everything behind it) must not keep a --wait worker waiting forever."""
+    import threading
+    from opdgrid.grid import Context, build_queue, load_config, run_queue
+    from opdgrid.lease import Leases
+    ctx = Context(load_config(overrides=grid_overrides(grid_env, tmp_path / "runs")), root=tmp_path)
+    leases = Leases(ctx.runs)
+    first = build_queue(ctx)[0]   # a teacher-targets task: its handoff and everything after depend on it
+    for _ in range(leases.max_failures):
+        leases.record_failure(first, RuntimeError("boom"))
+    done = []
+    worker = threading.Thread(target=lambda: done.append(run_queue(ctx, log=lambda m: None, leases=leases, wait=True,
+                                                                 poll=0.2)), daemon=True)
+    worker.start()
+    worker.join(timeout=240)
+    assert not worker.is_alive(), "worker kept waiting on a STOPPED task"
+    assert done and done[0] > 0
+
+
+def test_one_failing_cell_does_not_stop_the_worker(grid_env, grid_overrides, tmp_path):
+    """A teacher that cannot load fails its own tasks only; the worker keeps running everything else."""
+    from opdgrid.grid import Context, build_queue, load_config, run_queue
+    from opdgrid.lease import Leases
+    over = grid_overrides(grid_env, tmp_path / "runs")
+    over["grid"]["teachers"] = over["grid"]["teachers"] + [str(tmp_path / "missing" / "Qwen3-4B")]
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    leases = Leases(ctx.runs)
+    run_queue(ctx, log=lambda m: None, leases=leases, wait=True, poll=0.2)
+    tasks = build_queue(ctx)
+    left = [t for t in tasks if not ctx.done(t)]
+    assert left and all("/4b/" in t["id"] for t in left), [t["id"] for t in left if "/4b/" not in t["id"]][:5]

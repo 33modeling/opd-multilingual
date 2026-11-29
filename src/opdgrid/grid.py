@@ -256,19 +256,44 @@ def dry_run(ctx):
     return {"tasks": tasks, "lines": lines, "blocks": blocks, "total_gpu_hours": total, "remaining_gpu_hours": left}
 
 
-def next_task(ctx, tasks, leases=None, skip=(), gpus=1):
-    """First ready task that fits `gpus`; tasks that need exactly `gpus` come first."""
-    fallback = None
+def family(t):
+    """Tasks that load the same models the same way: one failing (missing model, out of memory) predicts the rest."""
+    p = t["params"]
+    return (t["kind"], p.get("plan"), p.get("student"), p.get("teacher"), t["gpus"])
+
+
+def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
+    """First ready task that fits `gpus`; tasks that need exactly `gpus` come first, and tasks of a family that
+    failed on this worker (`avoid`) only when nothing else is ready."""
+    best = {}
     for t in tasks:
         if t["gpus"] > gpus or ctx.done(t) or (t["pair"], t["id"]) in skip:
             continue
         if leases is not None and (leases.failed(t) or leases.held(t)):
             continue
         if all(ctx.complete(d) is not None for d in t["deps"]):
-            if t["gpus"] == gpus:
+            rank = (family(t) in avoid, t["gpus"] != gpus)
+            if rank == (False, False):
                 return t
-            fallback = fallback or t
-    return fallback
+            best.setdefault(rank, t)
+    return best[min(best)] if best else None
+
+
+def stopped_closure(waiting, leases):
+    """Ids of unfinished tasks that can never run: STOPPED after repeated failures, and every task that depends on
+    one (directly or through others). A waiting worker does not wait for these, so the queue ends and run.sh
+    reports them instead of hanging."""
+    if leases is None:
+        return set()
+    blocked = {x["id"] for x in waiting if leases.failed(x)}
+    changed = True
+    while changed:
+        changed = False
+        for x in waiting:
+            if x["id"] not in blocked and any(d in blocked for d in x["deps"]):
+                blocked.add(x["id"])
+                changed = True
+    return blocked
 
 
 def idle_reason(ctx, tasks, leases, gpus):
@@ -305,13 +330,13 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
 
 
 def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_streak):
-    finished, streak, skip = 0, 0, set()
+    finished, streak, skip, avoid, failed_families = 0, 0, set(), set(), set()
     while max_tasks is None or finished < max_tasks:
         if stop_file and Path(stop_file).exists():
             log(f"stop file {stop_file} found; stopping")
             break
         tasks = build_queue(ctx)
-        t = next_task(ctx, tasks, leases, skip, gpus=gpus)
+        t = next_task(ctx, tasks, leases, skip, gpus=gpus, avoid=avoid)
         if leases is not None and t is None:
             leases.beat_worker("idle", gpus=gpus, reason=idle_reason(ctx, tasks, leases, gpus))
         lease = None
@@ -329,14 +354,18 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         if t is None:
             waiting = [x for x in tasks if not ctx.done(x)]
             running = leases.live() if leases is not None else []
-            if wait and (running or skip or any(x["gpus"] <= gpus for x in waiting)):
+            blocked = stopped_closure(waiting, leases)
+            runnable = [x for x in waiting if x["id"] not in blocked]
+            if wait and (running or skip or any(x["gpus"] <= gpus for x in runnable)):
                 log(f"waiting: {len(running)} task(s) running elsewhere, {len(waiting)} unfinished")
                 skip.clear()
                 time.sleep(poll)
                 continue
             failed = [x["id"] for x in waiting if leases is not None and leases.failed(x)]
             log(f"queue idle: {len(waiting)} unfinished task(s)"
-                + (f"; {len(failed)} stopped after repeated failures: {', '.join(failed[:10])}" if failed else ""))
+                + (f"; {len(failed)} STOPPED after repeated failures ({len(blocked) - len(failed)} wait on them): "
+                   f"{', '.join(failed[:10])} — fix, then bash scripts/grid/run.sh retry-failed and start again"
+                   if failed else ""))
             break
         began = time.monotonic()
         _reset_peak()
@@ -352,15 +381,21 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             log(f"FAIL  {t['id']} ({count}/{leases.max_failures}): {type(error).__name__}: {error}")
             ctx._runtime.clear()
             ctx._gc()
+            avoid.add(family(t))          # other kinds of tasks first; this family is retried only when idle
             streak += 1
-            if streak >= max_streak:
-                log(f"stopping this worker: {streak} failures in a row (details: runs/.failures/)")
+            failed_families.add(family(t))
+            if streak >= max_streak and len(failed_families) >= max_streak:
+                # consecutive failures in different families: this GPU / process is broken, not one cell
+                log(f"stopping this worker: {streak} failures in a row in {len(failed_families)} different kinds "
+                    "of task (broken GPU or environment? details: runs/.failures/)")
                 break
             continue
         finally:
             if lease is not None:
                 lease.release()
         streak = 0
+        failed_families.clear()
+        avoid.discard(family(t))
         skip.clear()
         hours = (time.monotonic() - began) / 3600
         log(f"done  {t['id']} in {hours:.3f}h")

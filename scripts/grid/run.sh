@@ -146,6 +146,9 @@ setup() {
     log "setup is running on $(cut -d' ' -f1 "$lock/owner" 2>/dev/null || echo '?'); waiting"
     sleep 15
   done
+  if [ -f "$stamp" ]; then   # finished on another node between our last check and the lock
+    rm -rf "$lock"; log "setup already done ($(cat "$stamp"))"; return
+  fi
   echo "$HOST $$" > "$lock/owner"
   ( while [ -d "$lock" ]; do touch "$lock/owner" 2>/dev/null || true; sleep 30; done ) &
   beat=$!
@@ -219,7 +222,7 @@ smoke() {
   local stamp=$WORK/.smoke.done
   if [ -f "$stamp" ] && [ "$ACTION" != smoke ]; then log "smoke already passed ($(cat "$stamp"))"; return; fi
   queue_cmd "$SMOKE_CONFIG" retry-failed >/dev/null
-  log "smoke: real models, 2 students, 2 teachers, 3 units, 1 seed (outputs in smoke-runs-grid, not results)"
+  log "smoke: real models, 3 students (4B x 30B-A3B on 2 GPUs), 2 teachers, 3 units, 1 seed (outputs in smoke-runs-grid, not results)"
   run_workers "$SMOKE_CONFIG" smoke || true
   queue_cmd "$SMOKE_CONFIG" status | tee "$WORK/logs/smoke-status-$HOST.txt"
   [ -z "$(unfinished "$SMOKE_CONFIG")" ] || { echo "smoke did not finish every task (smoke-runs-grid/.failures/)" >&2; exit 1; }
@@ -257,7 +260,9 @@ case "$ACTION" in
     log "real queue (config $CONFIG)"
     run_workers "$CONFIG" queue || true
     queue_cmd "$CONFIG" status
-    if [ -z "$(unfinished "$CONFIG")" ]; then log "queue finished; analysis"; analyze
-    else log "queue not finished on this node's view; see status above"; fi ;;
+    left=$(unfinished "$CONFIG")
+    if [ -z "$left" ]; then log "queue finished; analysis"
+    else log "$left task(s) not finished (STOPPED ones and what waits on them are listed in status above); analysis of what is done"; fi
+    analyze || true ;;
   *) sed -n '2,14p' "$0"; exit 2 ;;
 esac
