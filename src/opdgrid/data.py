@@ -7,13 +7,18 @@
 
 Splits per seed follow the earlier studies exactly (same draw labels and split seeds), so the 0.6B cells of the grid
 use the same F (handoff) and U (second-stage) items as before: MGSM S0 256 / F 112 / U 128 (shared across languages),
-math and code S0 128 / F 64 / U 128 per unit.
+math and code S0 128 / F 64 / U 128 per unit. Exception (grid only): gsm8k F/U leave out questions in the MGSM F/U of
+the same seed, since MGSM8KInstruct translates GSM8K train and one handoff trains on all units.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 from .util import L10, MATH_UNITS, CODE_UNITS, domain_of, draw, language_of, read_json, sha256_json
+
+
+def _norm(text):
+    return " ".join(str(text).lower().split())
 
 
 class Dataset:
@@ -89,6 +94,14 @@ class Dataset:
         pool = list(source["units"][unit]["pool"])
         s0 = draw(pool, s["S0"], s["split_seed"], "S0", unit, label="mcopd")
         rest = sorted(set(pool) - set(s0))
+        if unit == "gsm8k" and self.mgsm:
+            # MGSM8KInstruct is a translation of GSM8K train: 906 of the 1,024 gsm8k pool questions are MGSM pool
+            # questions. One handoff SFT trains on every unit, so a gsm8k item whose English question is in the MGSM
+            # F or U of the same seed is left out (no F/U item is seen twice across the two studies; MGSM splits
+            # are unchanged).
+            m = self.splits(seed, "mgsm-en")
+            taken = {_norm(self.mgsm["items"][x]["english_question"]) for x in m["F"] + m["U"]}
+            rest = [x for x in rest if _norm(source["items"][x]["question"]) not in taken]
         f = draw(rest, s["F"], seed, "F", unit, label="mcopd")
         u = draw(sorted(set(rest) - set(f)), s["U"], seed, "U", unit, label="mcopd")
         return {"S0": s0, "F": f, "U": u}

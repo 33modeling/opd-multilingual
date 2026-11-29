@@ -299,7 +299,7 @@ def mixed_slope(y, x, groups_a, groups_b):
     Ka, Kb, eye = Za @ Za.T, Zb @ Zb.T, np.eye(len(y))
 
     def parts(theta):
-        va, vb, ve = np.exp(theta)
+        va, vb, ve = np.exp(np.clip(theta, -30., 30.))   # variances stay finite while the simplex explores
         V = va * Ka + vb * Kb + ve * eye
         Vi = np.linalg.inv(V)
         XtViX = X.T @ Vi @ X
@@ -312,10 +312,13 @@ def mixed_slope(y, x, groups_a, groups_b):
         except np.linalg.LinAlgError:
             return 1e300
         r = y - X @ beta
-        return 0.5 * (np.linalg.slogdet(V)[1] + np.linalg.slogdet(XtViX)[1] + float(r @ Vi @ r))
+        value = 0.5 * (np.linalg.slogdet(V)[1] + np.linalg.slogdet(XtViX)[1] + float(r @ Vi @ r))
+        return value if math.isfinite(value) else 1e300
 
     start = math.log(max(float(np.var(y)), 1e-8) / 3)
-    theta, value = _nelder_mead(neg_reml, [start, start, start])
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        theta, value = _nelder_mead(neg_reml, [start, start, start])
+    theta = np.clip(theta, -30., 30.)
     _, _, XtViX, beta = parts(theta)
     cov = np.linalg.inv(XtViX)
     se = math.sqrt(max(float(cov[1, 1]), 0.))
@@ -339,7 +342,7 @@ def mixed_model(y, columns, groups_a, groups_b):
     Ka, Kb, eye = Za @ Za.T, Zb @ Zb.T, np.eye(len(y))
 
     def parts(theta):
-        va, vb, ve = np.exp(theta)
+        va, vb, ve = np.exp(np.clip(theta, -30., 30.))   # variances stay finite while the simplex explores
         V = va * Ka + vb * Kb + ve * eye
         Vi = np.linalg.inv(V)
         XtViX = X.T @ Vi @ X
@@ -352,10 +355,13 @@ def mixed_model(y, columns, groups_a, groups_b):
         except np.linalg.LinAlgError:
             return 1e300
         r = y - X @ beta
-        return 0.5 * (np.linalg.slogdet(V)[1] + np.linalg.slogdet(XtViX)[1] + float(r @ Vi @ r))
+        value = 0.5 * (np.linalg.slogdet(V)[1] + np.linalg.slogdet(XtViX)[1] + float(r @ Vi @ r))
+        return value if math.isfinite(value) else 1e300
 
     start = math.log(max(float(np.var(y)), 1e-8) / 3)
-    theta, value = _nelder_mead(neg_reml, [start, start, start])
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        theta, value = _nelder_mead(neg_reml, [start, start, start])
+    theta = np.clip(theta, -30., 30.)
     _, _, XtViX, beta = parts(theta)
     cov = np.linalg.inv(XtViX)
     out = {"alpha": float(beta[0]), "n": len(y), "neg_reml": float(value),

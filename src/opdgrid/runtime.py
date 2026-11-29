@@ -167,6 +167,8 @@ class Runtime:
         eos = set(self.eos)
         out = [None] * len(prompts)
         order = sorted(range(len(prompts)), key=lambda i: len(prompts[i]))
+        if prompts:
+            batch_seqs = kv_batch_cap(network, device, max(map(len, prompts)) + max_new, batch_seqs)
         for start in range(0, len(order), batch_seqs):
             chunk = order[start:start + batch_seqs]
             rows = [prompts[i] for i in chunk]
@@ -301,3 +303,20 @@ def _logp_kl_chunk(h, weight, bias, tokens, logq):
     width = min(logp.shape[-1], logq.shape[-1])
     kl = (logq[:, :width].exp() * (logq[:, :width] - logp[:, :width])).sum(-1)
     return logp.gather(1, tokens[:, None]).squeeze(1), kl
+
+
+def kv_batch_cap(network, device, tokens, batch_seqs, *, share=0.6):
+    """Largest batch <= batch_seqs whose KV cache for `tokens` positions fits in `share` of the free memory of
+    `device` (14B student, 1,024 new tokens: about 0.16 MB per token and sequence). CPU: unchanged."""
+    import torch
+    if device.type != "cuda":
+        return batch_seqs
+    c = network.config
+    layers = getattr(c, "num_hidden_layers", 0)
+    heads = getattr(c, "num_key_value_heads", None) or getattr(c, "num_attention_heads", 0)
+    dim = getattr(c, "head_dim", None) or c.hidden_size // c.num_attention_heads
+    per_seq = 2 * layers * heads * dim * 2 * tokens   # K and V, bf16
+    if per_seq <= 0:
+        return batch_seqs
+    free, _ = torch.cuda.mem_get_info(device)
+    return max(1, min(batch_seqs, int(share * free / per_seq)))

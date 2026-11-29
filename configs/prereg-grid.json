@@ -1,5 +1,5 @@
 {
- "name": "prereg-grid-v1",
+ "name": "prereg-grid-v2",
  "date": "2026-11-29",
  "design": "docs/DESIGN-v3-size-grid-2026-11-29.md",
  "registered_before_any_run": true,
@@ -26,9 +26,9 @@
   127
  ],
  "tests": {
-  "Q1": "D = Acc(OPD, T-def) - Acc(RL) per student, teacher, unit, seed; REML mixed model D ~ log S + log(T/S) + (1|unit) + (1|seed); two-sided normal test of the log S coefficient",
-  "Q2": "Acc(OPD, T-def) ~ log T + student fixed effects + (1|unit) + (1|seed), students with at least two teachers (0.6B, 1.7B, 4B, 8B); two-sided normal test of the log T coefficient",
-  "Q3": "Acc(OPD, T-en) - Acc(OPD, T-def) with teacher 30B-A3B, units mgsm-de/ja/bn; ~ log S + (1|unit) + (1|seed); two-sided normal test of the log S coefficient",
+  "Q1": "D = Acc(OPD, T-def) - Acc(RL) per student, teacher, unit, seed; REML mixed model D ~ log S + log(T/S) + (1|unit) + (1|student:unit:seed); two-sided t test (df = students - 2) of the log S coefficient",
+  "Q2": "Acc(OPD, T-def) ~ log T + student fixed effects + (1|unit) + (1|student:unit:seed), students with at least two teachers (0.6B, 1.7B, 4B, 8B); two-sided normal test of the log T coefficient",
+  "Q3": "Acc(OPD, T-en) - Acc(OPD, T-def) with teacher 30B-A3B, units mgsm-de/ja/bn; ~ log S + (1|unit) + (1|student:seed); two-sided t test (df = students - 2) of the log S coefficient",
   "correction": "Holm over Q1, Q2, Q3 at alpha 0.05",
   "cells": "per OPD cell, paired t (two-sided) of D over 36 unit x seed pairs, reported for every cell without correction"
  },
@@ -36,10 +36,13 @@
  "equal_budget": "512 student responses per OPD and RL run, skipped RL candidates included",
  "sha256": {
   "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
-  "src/opdgrid/analysis.py": "c418b075ce047a0d67f607410d822e492da3bef5b005ceb0690f66f613bb0402",
-  "src/opdgrid/stats.py": "7483d604d70e75366d05a3e2e3ff26db2908d644cf11aca1ed391fdc4d264d0c",
-  "src/opdgrid/grid.py": "feacaef8441bbfca51573ae68e68b8128ebff633a105703cee36acaeee492dde",
-  "src/opdgrid/train.py": "b5b4583d91cdc5757c1efa5809f16cb160cbfbd3a8d8a90a0a7c90cd440e99f3",
-  "docs/DESIGN-v3-size-grid-2026-11-29.md": "08d37ce107eee402569d4366377156a3ce15d4b31df594aa678752b529e566a4"
- }
+  "src/opdgrid/analysis.py": "c00eb8510b77297911edde864853ff824c9e493bf115e6344b17bf14c741e85b",
+  "src/opdgrid/stats.py": "3c34df3109aa19937eb08e26c98f8ad164167a4b86d9dbbdf7abcb293a5f4d0b",
+  "src/opdgrid/grid.py": "93b615a28b1b3e1f820b667b2dda51287087eb3ddebe2885927fa1f030ed0f1b",
+  "src/opdgrid/train.py": "4feb1534b8ebb275b9b507a7070a778310b9ab71664ff4425afaf6623054147f",
+  "docs/DESIGN-v3-size-grid-2026-11-29.md": "030737975d3d73f4743d4c3270069b7953bac48e53542ccec8dc3430aafb637e",
+  "src/opdgrid/data.py": "c1b825a20453468679671d3e75a77388f4dc31ebfb8726b6db5aaaf4d4182fd4",
+  "src/opdgrid/runtime.py": "3ac76fb0f09e8411356e82b743c943ad01b00ddab094edff9669a96b7832a30f"
+ },
+ "amended": "2026-11-29, before any H100 run (DESIGN-v3 \u00a710): Holm call fixed; gsm8k F/U exclude MGSM F/U questions; Q1/Q3 random intercepts for the shared RL run and start, log S tested with t (df students - 2); smoke adds the 2-GPU path; KV-sized sampling batch"
 }

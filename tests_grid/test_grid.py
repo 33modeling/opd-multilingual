@@ -162,3 +162,41 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
     assert all(r["state"] == "done" for r in model["records"])
     assert "not finished 0 of" in screen and "finished" in screen and "screen counts disagree" not in screen
     assert "recently finished" in screen and "interim accuracy" in screen and "0.6b" in screen
+
+
+def test_primary_tests_full_grid_holm_and_clusters():
+    """All three tests fitted on the full default grid (synthetic values): Holm runs, log S uses t with df 3."""
+    import math, random
+    from opdgrid.analysis import primary_tests
+    from opdgrid.grid import Context, load_config, opd_cells
+    from opdgrid.util import model_size
+    ctx = Context(load_config())
+    g = ctx.cfg["grid"]
+    rng = random.Random(1)
+    values = {}
+    for s in g["students"]:
+        for u in g["units"]:
+            for seed in g["seeds"]:
+                values[("rl", s, None, None, u, seed)] = 40 + 5 * math.log(model_size(s)) + rng.gauss(0, 2)
+    for s, t, cond, units in opd_cells(ctx.cfg):
+        for u in units:
+            for seed in g["seeds"]:
+                base = values[("rl", s, None, None, u, seed)] - 3 + 2 * math.log(model_size(s))
+                values[("opd", s, t, cond, u, seed)] = base + 1.5 * math.log(model_size(t)) - (2 if cond == "T-en" else 0) \
+                    + rng.gauss(0, 2)
+    out = primary_tests(ctx, values)
+    assert all(out[k]["status"] == "fitted" and out[k]["p"] is not None for k in ("Q1", "Q2", "Q3")), out
+    assert all("p_holm" in out[k] and out[k]["p_holm"] >= out[k]["p"] for k in ("Q1", "Q2", "Q3"))
+    assert out["Q1"]["students"] == 5 and out["Q1"]["p"] >= out["Q1"]["p_normal"]
+    assert out["Q1"]["estimate"] > 0 and out["Q2"]["estimate"] > 0
+
+
+def test_gsm8k_splits_do_not_repeat_mgsm_items(grid_env, grid_overrides, tmp_path):
+    from opdgrid.grid import Context, load_config
+    ctx = Context(load_config(overrides=grid_overrides(grid_env, tmp_path / "runs")), root=tmp_path)
+    d = ctx.dataset
+    norm = lambda x: " ".join(str(x).lower().split())  # noqa: E731
+    for seed in ctx.cfg["grid"]["seeds"]:
+        m, g = d.splits(seed, "mgsm-en"), d.splits(seed, "gsm8k")
+        mg = {norm(d.mgsm["items"][x]["english_question"]) for x in m["F"] + m["U"]}
+        assert not mg & {norm(d.mc["items"][x]["question"]) for x in g["F"] + g["U"]}

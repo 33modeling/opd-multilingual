@@ -1,13 +1,14 @@
 {
  "name": "opdgrid-smoke",
- "note": "smoke run on real models: 2 students, 2 teachers, 3 units, 1 seed, few updates and items; not results",
+ "note": "smoke run on real models: 3 students (4B x 30B-A3B exercises the 2-GPU path), 2 teachers, 3 units, 1 seed, few updates and items; not results",
  "paths": {
   "runs": "smoke-runs-grid"
  },
  "grid": {
   "students": [
    "Qwen/Qwen3-0.6B",
-   "Qwen/Qwen3-1.7B"
+   "Qwen/Qwen3-1.7B",
+   "Qwen/Qwen3-4B"
   ],
   "teachers": [
    "Qwen/Qwen3-1.7B",
