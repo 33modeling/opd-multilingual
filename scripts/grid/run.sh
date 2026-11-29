@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Size grid (docs/DESIGN-v3-size-grid-2026-11-29.md) on H100 nodes. The same command on every node:
 #   bash scripts/grid/run.sh            setup (once, shared) -> GPU check -> smoke (once) -> workers -> analysis
-#   bash scripts/grid/run.sh status [--watch]  progress, ETA, every node's workers and tasks, failures, recent tasks,
-#                                       interim accuracies, this node's GPUs
+#   bash scripts/grid/run.sh status [--watch [s]] [--all-nodes]   time left (KST), stages, every unfinished task by
+#                                       what happens next, student x seed x method grid, nodes (V8 status layout)
 #   bash scripts/grid/run.sh smoke      the smoke queue only (real models, 3 units, few updates; not results)
 #   bash scripts/grid/run.sh workers    the real queue only
 #   bash scripts/grid/run.sh analyze    runs-grid/analysis/grid.json (cells, Q1-Q3, Holm)
@@ -211,16 +211,7 @@ smoke() {
 analyze() { "$(python_path)" -m opdgrid --config "$CONFIG" analyze; }
 
 case "$ACTION" in
-  status)
-    if [ -f "$WORK/.smoke.done" ]; then echo "스모크 통과: $(cat "$WORK/.smoke.done")"
-    else echo "스모크 아직 안 끝남 (스모크 현황: $WORK/logs/smoke-status-*.txt)"; fi
-    [ -f runs-grid/STOP ] && echo "STOP 파일 있음: 작업자들이 지금 작업 끝나면 멈춤 (다시 시작하면 지워짐)"
-    OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status "${@:2}"
-    if command -v nvidia-smi >/dev/null 2>&1; then
-      echo; echo "이 노드($HOST) GPU  번호, 사용률 %, 메모리 사용/전체 MiB, 온도"
-      nvidia-smi --query-gpu=index,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader \
-        | sed 's/^/  gpu/'
-    fi ;;
+  status) OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status "${@:2}" ;;
   retry-failed) queue_cmd "$CONFIG" retry-failed ;;
   stop) touch runs-grid/STOP; log "runs-grid/STOP created; workers stop after their current task" ;;
   analyze) analyze ;;

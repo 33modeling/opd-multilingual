@@ -110,16 +110,35 @@ class Leases:
         return Lease(self, path, t)
 
     # ------------------------------------------------------------ workers (for status only)
-    def beat_worker(self, state, *, gpus=None, task=None):
-        """runs/.workers/<worker>.json: what this worker does now (running / waiting / idle / stopped)."""
+    def beat_worker(self, state, *, gpus=None, task=None, reason=None):
+        """runs/.workers/<worker>.json: what this worker does now (starting / running / idle / stopped), rewritten
+        every `worker_beat` seconds by a daemon thread so `opdgrid queue status` can tell live workers from gone ones."""
+        previous = getattr(self, "_wstate", None) or {}
+        since = previous.get("since") if previous.get("state") == state and previous.get("task") == task else time.time()
+        self._wstate = {"state": state, "gpus": gpus if gpus is not None else previous.get("gpus"), "task": task,
+                        "reason": reason, "since": since}
+        self._write_worker()
+        if state != "stopped" and getattr(self, "_wthread", None) is None:
+            self._wstop = threading.Event()
+            self._wthread = threading.Thread(target=self._worker_loop, daemon=True)
+            self._wthread.start()
+        if state == "stopped" and getattr(self, "_wthread", None) is not None:
+            self._wstop.set()
+            self._wthread = None
+
+    def _worker_loop(self):
+        while not self._wstop.wait(getattr(self, "worker_beat", 15.)):
+            self._write_worker()
+
+    def _write_worker(self):
         folder = self.root.parent / ".workers"
         try:
             folder.mkdir(exist_ok=True)
             path = folder / (self.worker.replace("/", "_").replace(":", "_") + ".json")
             tmp = path.with_suffix(f".{os.getpid()}.tmp")
             tmp.write_text(json.dumps({"worker": self.worker, "host": self.worker.split(":")[0], "pid": os.getpid(),
-                                       "gpus": gpus, "visible": os.environ.get("CUDA_VISIBLE_DEVICES"),
-                                       "state": state, "task": task, "time": time.time()}))
+                                       "visible": os.environ.get("CUDA_VISIBLE_DEVICES"), **self._wstate,
+                                       "time": time.time()}))
             os.replace(tmp, path)
         except OSError:
             pass

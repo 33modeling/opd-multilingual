@@ -42,8 +42,9 @@ def main(argv=None):
     queue.add_argument("--max-tasks", type=int, default=None)
     queue.add_argument("--stop-file", default=None)
     queue.add_argument("--all", action="store_true")
-    queue.add_argument("--watch", nargs="?", const=60., type=float, default=None, metavar="SECONDS",
-                       help="status: refresh every SECONDS (default 60) until Ctrl-C")
+    queue.add_argument("--watch", nargs="?", const=5., type=float, default=None, metavar="SECONDS",
+                       help="status: refresh every SECONDS (default 5) until Ctrl-C")
+    queue.add_argument("--all-nodes", action="store_true", help="status: also list gone and finished workers")
     analyze = sub.add_parser("analyze")
     analyze.add_argument("--out", default=None)
     sub.add_parser("prompts")
@@ -95,10 +96,26 @@ def main(argv=None):
             print(f"cleared {leases.clear_failures()} failure record(s)")
         else:
             import os
-            show = lambda: format_status(status(ctx, leases, log_dir=os.environ.get("OPDGRID_LOG_DIR")))  # noqa: E731
+            import sys
+            from . import status as screen
+            screen.COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+
+            def show():
+                return format_status(status(ctx, leases, log_dir=os.environ.get("OPDGRID_LOG_DIR")),
+                                     all_nodes=args.all_nodes)
             if args.watch is None:
-                print(show())
+                sys.stdout.write(show())
                 return
+            try:
+                while True:
+                    text = show()
+                    sys.stdout.write("\033[H\033[2J\033[3J" + text +
+                                     f"\n(refresh every {int(args.watch)}s · Ctrl-C to stop)\n")
+                    sys.stdout.flush()
+                    time.sleep(max(1., args.watch))
+            except KeyboardInterrupt:
+                pass
+        return
             try:
                 while True:
                     text = show()
