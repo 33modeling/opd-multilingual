@@ -137,7 +137,8 @@ class Leases:
             path = folder / (self.worker.replace("/", "_").replace(":", "_") + ".json")
             tmp = path.with_suffix(f".{os.getpid()}.tmp")
             tmp.write_text(json.dumps({"worker": self.worker, "host": self.worker.split(":")[0], "pid": os.getpid(),
-                                       "visible": os.environ.get("CUDA_VISIBLE_DEVICES"), **self._wstate,
+                                       "visible": os.environ.get("CUDA_VISIBLE_DEVICES"),
+                                       "code": getattr(self, "code", None), **self._wstate,
                                        "time": time.time()}))
             os.replace(tmp, path)
         except OSError:

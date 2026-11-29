@@ -83,6 +83,9 @@ def main(argv=None):
         import time
         from .lease import Leases
         leases = Leases(ctx.runs, max_failures=args.max_failures)
+        from .status import code_version
+        from pathlib import Path as _Path
+        leases.code = code_version(_Path(__file__).resolve().parents[2])
         if args.action == "worker":
             import signal
 

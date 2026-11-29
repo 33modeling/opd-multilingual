@@ -151,6 +151,8 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
     assert "nodes: 2 live" in screen and "node-b" in screen and "done around" in screen and "KST" in screen
     assert "waiting for an earlier step" in screen and "by student, seed and method" in screen
     assert "screen counts disagree" not in screen, screen
+    assert " health" in screen and "disk free" in screen and "failed at least once" in screen
+    assert "left" in [l for l in screen.splitlines() if "OPD T-def" in l and "done" in l][0]
     assert model["eta"] is not None and 0 < model["eta"]["low"] <= model["eta"]["high"]
     leases.clear_failures()
     shutil.rmtree(dead.path)

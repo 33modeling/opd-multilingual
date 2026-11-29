@@ -5,8 +5,9 @@ Top to bottom: header and this node; (1) time left as a range with the KST clock
 how many are running / can start / restart by themselves / waiting / STOPPED; (3) every unfinished task grouped by
 what happens next (STOPPED with the last error, running with node, progress and time left, restart, can start,
 waiting for which earlier step); (4) the student x seed x method grid; (5) live nodes, what each does and why idle
-ones are idle, and how many more nodes would finish sooner; (6) recently finished tasks, measured against planned;
-(7) interim accuracies per student and arm. Every number is a count over one task model, and
+ones are idle, and how many more nodes would finish sooner; (6) health: old code on a node, unreadable
+records, disk, peak GPU memory, stuck tasks, failure history, throughput; (7) recently finished tasks, measured
+against planned; (8) interim accuracies per student and arm. Every number is a count over one task model, and
 check_screen() compares the stage lines, the list and the grid and prints a red line if they disagree.
 """
 from __future__ import annotations
@@ -36,6 +37,7 @@ BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}
 ALIVE_SECONDS = 90     # workers rewrite their heartbeat every 15 s
 SILENT_SECONDS = 300   # a task lease is rewritten every 60 s; silent this long = not confirmed
+QUIET_SECONDS = 1800   # running but no progress.json update this long: probably stuck (model load is minutes)
 LOST_SECONDS = 900     # Leases.stale: after this the next free worker takes the task over (resumes latest.pt)
 RETRY_COMMAND = "bash scripts/grid/run.sh retry-failed"
 CELL_LEGEND = ("cells: done/total tasks of that student, seed and method (training + its evaluations) · ✓ all done · "
@@ -234,6 +236,8 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
             if prog.get("time") and started and prog["time"] < started - 5:
                 prog = {}   # left by an earlier attempt
             r["progress"] = prog
+            ref = prog.get("time") or started
+            r["quiet"] = now - ref if ref else None
             if prog.get("total"):
                 r["frac"] = max(0., min(1., prog.get("done", 0) / prog["total"]))
         elif f is not None and f.get("count", 0) >= max_failures:
@@ -346,12 +350,14 @@ def eta(model):
         return None
     out = {"slots": len(slots), "gpus": sum(slots)}
     for scenario in ("low", "high"):
-        out[scenario] = schedule(model, slots, scenario)
+        ends = {}
+        out[scenario] = schedule(model, slots, scenario, ends)
+        out[scenario + "_ends"] = ends
     out["high"] = max(out["high"], out["low"])
     return out
 
 
-def schedule(model, slots, scenario):
+def schedule(model, slots, scenario, ends=None):
     records, index, dependents = model["records"], model["index"], model["dependents"]
     todo = [r for r in records if r["state"] != "done"]
     if not todo:
@@ -412,6 +418,8 @@ def schedule(model, slots, scenario):
             break   # remaining tasks need a 2-GPU worker that does not exist
         clock, i, g = heapq.heappop(events)
         finish = max(finish, clock)
+        if ends is not None:
+            ends[i] = clock
         free.append(g)
         free.sort(reverse=True)
         for j in dependents.get(i, ()):
@@ -506,6 +514,12 @@ def stage_line(model, block, c):
     if parts:
         text += " · " + " · ".join(parts)
     left = [r for r in model["records"] if r["block"] == block and r["state"] != "done"]
+    e = model.get("eta")
+    if left and e and e.get("low_ends") and e.get("high_ends"):
+        lo = max((e["low_ends"].get(r["id"], 0.) for r in left), default=0.)
+        hi = max((e["high_ends"].get(r["id"], 0.) for r in left), default=0.)
+        if lo > 0:
+            text += f" · ~{span(lo)}" + ("" if span(lo) == span(max(lo, hi)) else f"–{span(max(lo, hi))}") + " left"
     if 0 < len(left) <= 4:
         text += " → not done: " + "; ".join(f"{r['id']} ({state_phrase(r)})" for r in left)
     return text
@@ -556,6 +570,8 @@ def unfinished_lines(model, width, idle_nodes, live_nodes=1):
         for r in sorted(by["running"], key=lambda r: (natural(r["host"]), r["id"])):
             ran = f"ran {span(r['elapsed'])}" if r["elapsed"] is not None else ""
             note = f" · no lease beat {age_text(r['silent'])}" if r.get("silent") else ""
+            if (r.get("quiet") or 0) > QUIET_SECONDS:
+                note += f" · no progress record for {age_text(r['quiet'])}"
             rows.append((r["id"], f"on {r['host']} ({r['gpus']} GPU)", progress_words(r), left_words(r) + note, ran))
         w = [max(len(x[i]) for x in rows) for i in range(4)]
         for x in rows[:24]:
@@ -816,6 +832,63 @@ def results_lines(model, ctx, width):
     return out
 
 
+def health_lines(model, width, root):
+    """Things that stop or slow the run before they show up as failures: old code on a node, unreadable queue
+    records, little disk left, GPU memory close to 80 GB, tasks without progress, repeated failures."""
+    out, runs, now = [], Path(model["runs"]), model["now"]
+    current = code_version(root)
+    for w in model["workers"]:
+        if w["state"] in ("running", "busy", "starting", "idle") and w.get("code") and w["code"] != current:
+            out.append(("warn", f"{w['host']} GPU {w.get('visible') or '?'} runs code {w['code']}, this checkout is "
+                                f"{current}: git pull there, stop it (bash scripts/grid/run.sh stop) and start it again"))
+    for name in ("", ".leases", ".failures", ".workers", "grid"):
+        path = runs / name
+        if path.exists() and not os.access(path, os.R_OK | os.X_OK):
+            out.append(("bad", f"cannot read {path} as {os.environ.get('USER', '?')}: counts above are incomplete; run "
+                               "status as the account that runs the workers"))
+    try:
+        import shutil
+        free = shutil.disk_usage(runs.resolve()).free / 2 ** 30
+        style = "bad" if free < 100 else "warn" if free < 300 else None
+        out.append((style, f"disk free under {runs.resolve().parent}: {free:,.0f} GB"
+                           + (" — tasks refuse to start below 30 GB" if style else "")))
+    except OSError:
+        pass
+    peaks = {}
+    for m in model["measured"]:
+        peak = m.get("peak_gpu_gb")
+        if isinstance(peak, list) and peak:
+            key = ("train" if m.get("group") == "train" else m.get("group") or "?", int(m.get("gpus", 1)))
+            peaks[key] = max(peaks.get(key, 0.), max(peak))
+    if peaks:
+        text = ", ".join(f"{k} {g}-GPU {v:.1f} GB" for (k, g), v in sorted(peaks.items()))
+        top = max(peaks.values())
+        out.append(("bad" if top > 76 else "warn" if top > 70 else None,
+                    f"peak GPU memory so far (of 80 GB): {text}"))
+    quiet = [r for r in model["records"] if r["state"] == "running" and (r.get("quiet") or 0) > QUIET_SECONDS]
+    for r in quiet[:4]:
+        out.append(("bad", f"{r['id']} on {r['host']}: no progress record for {age_text(r['quiet'])} "
+                           "(stuck? check its log; stopping that worker hands the task to the next free node)"))
+    failures = [x for x in (read(p) for p in sorted((runs / ".failures").glob("*.json"))) if x]
+    recovered = [f for f in failures if model["index"].get(f.get("task"), {}).get("state") == "done"]
+    if failures:
+        from collections import Counter
+        kinds = Counter((str(f.get("error", "")).strip().splitlines() or ["?"])[-1].split(":")[0][:40] for f in failures)
+        out.append(("warn" if len(failures) > len(recovered) else None,
+                    f"{len(failures)} task(s) failed at least once, {len(recovered)} of them later finished · "
+                    "errors: " + ", ".join(f"{k} {n}" for k, n in kinds.most_common(4))))
+    rates = []
+    for hours in (1, 6, 24):
+        got = [m for m in model["measured"] if m["t"] and now - m["t"] <= hours * 3600]
+        rates.append(f"last {hours}h {len(got)} tasks ({sum(m['hours'] * m.get('gpus', 1) for m in got):.1f} GPU-h)")
+    out.append((None, "finished: " + " · ".join(rates)))
+    lines = [paint(" health", "head")]
+    for style, text in out:
+        for part in wrap("   " + text, width, "     "):
+            lines.append(paint(part, style))
+    return lines
+
+
 def check_screen(model, top, listed, drawn):
     """The stage lines, the not-finished list and the grid must give the same counts."""
     out = []
@@ -844,12 +917,12 @@ def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=Non
     work = runs.resolve().parent
     stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
     mine = [r for r in records if r["state"] == "running" and r["host"] == host]
-    gpu_line = " ".join(f"{i}:{u}%" for i, u, _ in gpus) if gpus else "unknown"
+    gpu_line = " ".join(f"{i}:{u}%/{m / 1024:.0f}G" for i, u, m in gpus) if gpus else "unknown"
     out = [paint(f"size grid status · {code_version(root or Path(__file__).resolve().parents[2])} · {stamp}", "head"),
            paint(str(runs.resolve()), "dim"),
            f"this node ({host}): " + (paint(f"{len(mine)} task(s): " + "; ".join(
                f"{r['id']} · {progress_words(r)} · {left_words(r)}" for r in mine[:2]) +
-               (" …" if len(mine) > 2 else ""), "run") if mine else "no grid task here") + f" · GPU util {gpu_line}"]
+               (" …" if len(mine) > 2 else ""), "run") if mine else "no grid task here") + f" · GPU util/memory {gpu_line}"]
     smoke = work / ".smoke.done"
     out.append(paint(f"smoke passed {smoke.read_text().strip()}", "dim") if smoke.exists()
                else paint("smoke not passed yet (bash scripts/grid/run.sh runs it first)", "warn"))
@@ -916,6 +989,7 @@ def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=Non
     wanted = sum(r["state"] in ("running", "ready", "retrying") for r in records)
     out += node_lines(model, width, wanted, all_nodes)
 
+    out += [""] + health_lines(model, width, root or Path(__file__).resolve().parents[2])
     recent = recent_lines(model, width)
     if recent:
         out += [""] + recent
