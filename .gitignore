@@ -7,3 +7,5 @@ data/cache/
 smoke-runs
 runs
 .cluster_env.local.sh
+runs-grid
+smoke-runs-grid

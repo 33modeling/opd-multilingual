@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.venv/
+runs/
+data/raw/
+data/cache/
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz
+smoke-runs
+runs
+.cluster_env.local.sh

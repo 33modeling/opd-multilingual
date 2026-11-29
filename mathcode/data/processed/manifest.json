@@ -1,0 +1,270 @@
+{
+ "created": "2026-11-28T09:57:55+0900",
+ "hf_endpoint": "https://huggingface.co",
+ "sources": {
+  "gsm8k": {
+   "repo": "openai/gsm8k",
+   "revision": "740312add88f781978c0658806c59bc2815b9866",
+   "license": "MIT",
+   "files": {
+    "main/train-00000-of-00001.parquet": {
+     "sha256": "ea82612ea9582142387730c793eb67d3b12849002bc0b7fa6f8efafa7351419d",
+     "bytes": 2306545
+    },
+    "main/test-00000-of-00001.parquet": {
+     "sha256": "ee7b8da9e381df27b9e3f7758a159ab2bdaa4dbaa910546cbbc47e0cb44e4f59",
+     "bytes": 419088
+    }
+   }
+  },
+  "math": {
+   "repo": "EleutherAI/hendrycks_math",
+   "revision": "21a5633873b6a120296cce3e2df9d5550074f4a3",
+   "license": "MIT",
+   "files": {
+    "algebra/train-00000-of-00001.parquet": {
+     "sha256": "73347f5b55869f21ff094361025dbd12d291e971aa4d72142eacee10438e449f",
+     "bytes": 505186
+    },
+    "algebra/test-00000-of-00001.parquet": {
+     "sha256": "0e04a850dac9cfc758eac0c80afd2d0cc65e29ea72f916c8ac1045b12af937f5",
+     "bytes": 353114
+    },
+    "prealgebra/train-00000-of-00001.parquet": {
+     "sha256": "765b526fb5c0b8385cb7be2c16bf4f6f28cf71f2bc15c826abfbb5fa7f8616cc",
+     "bytes": 383626
+    },
+    "prealgebra/test-00000-of-00001.parquet": {
+     "sha256": "301e5d8ade5c7b5038032532e498bdc9dca799e7f1061a63f2e7d980803240cc",
+     "bytes": 267729
+    },
+    "number_theory/train-00000-of-00001.parquet": {
+     "sha256": "81c08649149b39811f2d1d7ddf5dfccf6c4c8044a2e169cfb24db09160c941f4",
+     "bytes": 308653
+    },
+    "number_theory/test-00000-of-00001.parquet": {
+     "sha256": "ba156c9c9fa2040836ba12135fd964e6e67d6bccd8c469ec4a3ad941f8f6fbe9",
+     "bytes": 182003
+    },
+    "counting_and_probability/train-00000-of-00001.parquet": {
+     "sha256": "d37ae017930df41678edee50dcde18c17fb06afaff9eb505c1b95f1002bfcb31",
+     "bytes": 329354
+    },
+    "counting_and_probability/test-00000-of-00001.parquet": {
+     "sha256": "c324818949c75a6227c0328a8499d58023cbbf6757cfc1736f5ab24cc8d87966",
+     "bytes": 175032
+    },
+    "geometry/train-00000-of-00001.parquet": {
+     "sha256": "9dbf5e5b55499e696e0ba72da9d85d4f0be3acbf7eaa6cb014b0fc78bb63784f",
+     "bytes": 549388
+    },
+    "geometry/test-00000-of-00001.parquet": {
+     "sha256": "98720f3a8134ad9784fd8951195245264495df03ffc5c9485a9a54ff5ae2431a",
+     "bytes": 263835
+    }
+   }
+  },
+  "mbpp": {
+   "repo": "google-research-datasets/mbpp",
+   "revision": "4bb6404fdc6cacfda99d4ac4205087b89d32030c",
+   "license": "CC-BY-4.0",
+   "files": {
+    "full/train-00000-of-00001.parquet": {
+     "sha256": "09d125ca31edacb7800be8c67c45abff618faf0214ff551291817d06bdb914ae",
+     "bytes": 87223
+    },
+    "full/validation-00000-of-00001.parquet": {
+     "sha256": "3f0ec060987432d99fe8fb409d31e6c67445b208a01741c5583517c80a10fe80",
+     "bytes": 25144
+    },
+    "full/prompt-00000-of-00001.parquet": {
+     "sha256": "a053e4bb85ceb77430ae80592addb4ca4dc6ba087592f9e04537800ee88b7431",
+     "bytes": 7878
+    },
+    "full/test-00000-of-00001.parquet": {
+     "sha256": "566fd53060ffba5766dace1d1e2f4c38906781526de222b0dfbdbc325b696c77",
+     "bytes": 115824
+    }
+   }
+  },
+  "humaneval": {
+   "repo": "openai/openai_humaneval",
+   "revision": "7dce6050a7d6d172f3cc5c32aa97f52fa1a2e544",
+   "license": "MIT",
+   "files": {
+    "openai_humaneval/test-00000-of-00001.parquet": {
+     "sha256": "2f2871a15fbc95b6c683043359f4ed8e144c5a1c4f24f25f66bc51f598dfcfb6",
+     "bytes": 83920
+    }
+   }
+  },
+  "kodcode": {
+   "repo": "KodCode/KodCode-Light-RL-10K",
+   "revision": "dcf78a8bbba9a613b596ce993c4921a38687dfcc",
+   "license": "CC-BY-NC-4.0",
+   "files": {
+    "data/train-00000-of-00001.parquet": {
+     "sha256": "cd777b078dd700d7e87c2f42ae2cb1d28de91625da92066fffda219eb9193c93",
+     "bytes": 73876870
+    }
+   }
+  }
+ },
+ "executor": {
+  "python": "CPython 3.12.3",
+  "pythonpath": false,
+  "sandbox": "bwrap",
+  "runner": "pytest",
+  "timeout_s": 10.0,
+  "memory_mb": 1024,
+  "workers": 6
+ },
+ "pool": {
+  "gsm8k": 1024,
+  "algebra": 1024,
+  "prealgebra": 1024,
+  "number_theory": 867,
+  "counting_and_probability": 771,
+  "geometry": 870,
+  "mbpp": 474,
+  "kc-leetcode": 733,
+  "kc-algorithm": 786,
+  "kc-taco": 691
+ },
+ "eval": {
+  "gsm8k": 500,
+  "algebra": 500,
+  "prealgebra": 500,
+  "number_theory": 500,
+  "counting_and_probability": 474,
+  "geometry": 479,
+  "mbpp": 500,
+  "kc-leetcode": 250,
+  "kc-algorithm": 250,
+  "kc-taco": 250,
+  "humaneval": 164
+ },
+ "reference_failures": [
+  {
+   "id": "kc-algorithm:Algorithm_12003_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy, scipy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_15328_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_1715_I",
+   "status": "fail",
+   "detail": "1 failed, 4 passed in 0.26s"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_20291_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_2166_I",
+   "status": "non_stdlib_import",
+   "detail": "requests"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_22169_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_24310_I",
+   "status": "non_stdlib_import",
+   "detail": "pandas"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_27340_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_27443_I",
+   "status": "non_stdlib_import",
+   "detail": "requests"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_30561_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_32564_I",
+   "status": "non_stdlib_import",
+   "detail": "pandas"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_3443_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_34480_I",
+   "status": "non_stdlib_import",
+   "detail": "dateutil, pytz"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_38680_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_40300_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy, pandas, sklearn"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_40318_I",
+   "status": "fail",
+   "detail": "1 failed, 2 passed in 0.01s"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_42567_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_47065_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_47320_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_6870_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  },
+  {
+   "id": "kc-algorithm:Algorithm_8942_I",
+   "status": "non_stdlib_import",
+   "detail": "numpy"
+  }
+ ],
+ "reference_failures_per_unit": {
+  "kc-algorithm": 21
+ },
+ "reference_checked": 4119,
+ "math_dropped": [
+  {
+   "id": "number_theory:train:661",
+   "reason": "no \\boxed{} in the solution"
+  },
+  {
+   "id": "number_theory:train:663",
+   "reason": "no \\boxed{} in the solution"
+  }
+ ],
+ "processed_sha256": "3492813b35eb0b9e55ee0eb975afe0b1caa1eda5760d78e4c54606e26ec4d230",
+ "processed_content_sha256": "9d0a12b703e189344120f474e606dbad2b2d82ee952f63e1d32f0ff4baa94bdd"
+}

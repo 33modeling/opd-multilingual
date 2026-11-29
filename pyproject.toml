@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mlopd"
 version = "0.1.0"
-description = "Multilingual staged post-training experiments (SFT, on-policy distillation, RL) for small students"
+description = "On-policy distillation vs RL experiments: multilingual study (mlopd) and the student x teacher size grid (opdgrid)"
 requires-python = ">=3.10"
 dependencies = ["torch>=2.4", "transformers>=4.51", "numpy>=1.26"]
 
@@ -15,6 +15,7 @@ test = ["pytest>=8"]
 
 [project.scripts]
 mlopd = "mlopd.cli:main"
+opdgrid = "opdgrid.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

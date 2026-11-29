@@ -81,6 +81,20 @@ bash scripts/h100/run.sh status   # done / running / ready / waiting / failed pe
 - **Per-node overrides**: `.cluster_env.local.sh` in the checkout (not tracked), e.g. `OPD_WORK`, `GPUS`,
   `WORKERS_PER_GPU`, `OPD_PYTHON`.
 
+## Math and code study (`mathcode/`)
+
+The math and code version (package `mcopd`, ten units: GSM8K, five MATH subjects, MBPP, three KodCode subsets) was merged here on 2026-11-29 with its history. It keeps its own root: run its commands from `mathcode/` (`cd mathcode && bash scripts/h100/run.sh ...`, tests `PYTHONPATH=src python -m pytest tests`).
+
+## Size grid (`src/opdgrid`)
+Student 0.6B-14B x teacher 1.7B-30B-A3B over 9 MGSM, math and code units (design: `docs/DESIGN-v3-size-grid-2026-11-29.md`,
+pre-registration: `configs/prereg-grid.json`). One package merges the shared code of `src/mlopd` and
+`mathcode/src/mcopd`; both stay unchanged for reproducing the earlier results. Map from the design to the code:
+`src/opdgrid/README.md`.
+
+    PYTHONPATH=src python -m opdgrid --config configs/grid-h100.json queue dry-run
+    PYTHONPATH=src python -m pytest -q -o addopts="" tests_grid
+    bash scripts/grid/run.sh          # H100 nodes: setup, smoke, workers (GPU pairs for the 2-GPU tasks), analysis
+
 ## Data licenses
 
 `data/processed/` is built from GSM8K (MIT), MGSM8KInstruct (Apache-2.0) and MGSM (CC BY-SA 4.0); the sources and

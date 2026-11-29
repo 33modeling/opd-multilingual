@@ -1,0 +1,61 @@
+{
+ "name": "opdgrid-smoke",
+ "note": "smoke run on real models: 2 students, 2 teachers, 3 units, 1 seed, few updates and items; not results",
+ "paths": {
+  "runs": "smoke-runs-grid"
+ },
+ "grid": {
+  "students": [
+   "Qwen/Qwen3-0.6B",
+   "Qwen/Qwen3-1.7B"
+  ],
+  "teachers": [
+   "Qwen/Qwen3-1.7B",
+   "Qwen/Qwen3-30B-A3B"
+  ],
+  "units": [
+   "mgsm-de",
+   "gsm8k",
+   "mbpp"
+  ],
+  "seeds": [
+   87
+  ],
+  "t_en": {
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "units": [
+    "mgsm-de"
+   ]
+  }
+ },
+ "train": {
+  "rollout_budget": 16,
+  "handoff": {
+   "updates": 2,
+   "batch": 4
+  },
+  "opd": {
+   "updates": 4
+  },
+  "rl": {
+   "updates": 4
+  }
+ },
+ "eval": {
+  "limit_per_set": 8,
+  "passk": {
+   "samples": 4,
+   "items": 4
+  }
+ },
+ "splits": {
+  "mgsm": {
+   "F": 8,
+   "U": 8
+  },
+  "mathcode": {
+   "F": 8,
+   "U": 8
+  }
+ }
+}

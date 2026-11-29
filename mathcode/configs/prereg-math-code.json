@@ -1,0 +1,204 @@
+{
+ "plan": "math-code-signal-imprint",
+ "status": "draft (not registered)",
+ "version": "0.1",
+ "source": "docs/OPD-ACL-PAPER-DESIGN-MATH-CODE-v0.1.0.md §2-§7",
+ "verdict_rule": "run-pair one-sided paired t, alpha 0.05, no multiplicity correction for verdicts, Holm-adjusted p recorded over M1b, M2b, M3a, M3a-p, M4, M5, M6a, M6b; unit-level hypotheses use a one-sided permutation test of Spearman correlation",
+ "analysis_tests_supported": [
+  "greater",
+  "less",
+  "two-sided",
+  "noninferior",
+  "spearman-perm"
+ ],
+ "units": {
+  "math": [
+   "gsm8k",
+   "algebra",
+   "prealgebra",
+   "number_theory",
+   "counting_and_probability",
+   "geometry"
+  ],
+  "code": [
+   "mbpp",
+   "kc-leetcode",
+   "kc-algorithm",
+   "kc-taco"
+  ]
+ },
+ "data": {
+  "build": "data/processed/{processed,manifest}.json (pinned Hugging Face revisions, parquet sha256, dropped ids in the manifest)",
+  "splits": "per unit: S0 128 (shared, split_seed 20261128), F 64 and U 128 per seed, disjoint",
+  "dropped": "code items whose reference solution fails the executor, or whose reference/tests import modules outside the standard library; MATH items without a \\boxed{} in the solution"
+ },
+ "eval": {
+  "set": "E_t: gsm8k test 0-499; MATH test 0-499 per subject (all for counting_and_probability, geometry); MBPP full test; KodCode 250 per subset disjoint from the pool; HumanEval recorded next to mbpp and in G-x",
+  "samples": 4,
+  "temperature": 1.0,
+  "max_new_tokens": {
+   "gsm8k": 512,
+   "math": 768,
+   "code": 768
+  },
+  "primary_metric": "lenient pass@1",
+  "recorded": [
+   "strict pass@1",
+   "lenient pass@4",
+   "convention rate c (c_box math, c_doc code)",
+   "format rate (#### line / closed ```python block)",
+   "truncation rate",
+   "collapse count (start - 6pp)",
+   "code execution status counts"
+  ]
+ },
+ "scoring": {
+  "math_strict": "answer after the last #### (gsm8k: number; MATH: rest of the line) equals the gold",
+  "math_lenient": "first available of: #### line, last \\boxed{}, last math span or number",
+  "math_equivalence": "gsm8k by value (1e-4); MATH Hendrycks is_equiv + \\text{} unwrap + numeric value equality, no sympy",
+  "code_strict": "first fenced block is a closed ```python block and passes every test",
+  "code_lenient": "first fenced block (any tag, open allowed), else code from the first def/class/import line, passes every test",
+  "c_box": "response holds \\boxed{...}",
+  "c_doc": "first fenced block holds a docstring or a comment",
+  "executor": "temporary folder, python -I, 10 s, RLIMIT_AS 1 GB, bwrap (no network) when available, pytest when importable else the test_* runner"
+ },
+ "gates": {
+  "scorer": "code reference pass rate >= 0.98 per unit/set; math: mean of lenient(reference) and strict(reference + '#### gold') >= 0.99 per unit",
+  "unit_inclusion": "p_t >= 0.05 and q_t >= 0.10 and verified-target items in F >= 32 for every grid seed",
+  "format": "strict/lenient >= 0.8 at handoff; else handoff 48 updates once, then drop the unit",
+  "range_M3": "max(g_t) - min(g_t) >= 0.15 over included units; M3 is a record with fewer than 6 included units",
+  "rl_noise": "S0-d rerun SD <= 3.0pp (gsm8k, mbpp); gsm8k RL above start in 3 of 4; else 6 grid seeds",
+  "opd_noise": "S0-d OPD rerun SD <= 1.5pp; else hold",
+  "imprint_manipulation": "c(T-conv teacher on S0) - c(T-def teacher on S0) >= 0.30 in at least 3 of the 4 M1 units; the teacher shift on student prefixes (marker mass, KL at convention positions) is recorded",
+  "gap_manipulation": "q(T-priv) - q(T-def) >= 0.10 in at least 3 of the 4 M4 units",
+  "m3_pilot": "sequential mode only: |D(lowest p) - D(highest p)| >= 4pp on two seeds before the full grid",
+  "allocation_M5": "M3a or M3a-p supported and mean D(A) - mean D(B) >= 6pp",
+  "washout_M6": "SFT-end (W - N) code accuracy (mbpp, kc-leetcode) seed mean >= 2pp and >= 3 of 4 pilot seeds positive (eval seed a)"
+ },
+ "hypotheses": {
+  "M1a": {
+   "contrast": "c(SFT | T-conv targets) - c(SFT | T-def targets)",
+   "test": "greater",
+   "pairs": "4 units x 4 seeds",
+   "requires": [
+    "imprint_manipulation"
+   ]
+  },
+  "M1b": {
+   "contrast": "c(OPD | T-conv) - c(OPD | T-def)",
+   "test": "greater",
+   "pairs": "4 units x 4 seeds",
+   "requires": [
+    "imprint_manipulation"
+   ]
+  },
+  "M1c": {
+   "statistic": "M1b mean / M1a mean",
+   "test": "record"
+  },
+  "M1d": {
+   "contrast": "Acc(OPD | T-conv) - Acc(OPD | T-def)",
+   "test": "two-sided (record)"
+  },
+  "M2a": {
+   "statistic": "KL share at convention positions (#### line, \\boxed{}, ``` fences, docstrings/comments) and first 16 positions vs token share",
+   "test": "record"
+  },
+  "M2b": {
+   "contrast": "c(handoff) - c(masked OPD | T-conv)",
+   "test": "non-inferiority, margin 3pp",
+   "requires": [
+    "M1b supported"
+   ]
+  },
+  "M3a": {
+   "statistic": "Spearman(mean_s D_t, g_t)",
+   "test": "spearman-perm greater",
+   "units": "included units",
+   "requires": [
+    "range_M3"
+   ]
+  },
+  "M3a-p": {
+   "statistic": "Spearman(mean_s D_t, p_t)",
+   "test": "spearman-perm less",
+   "note": "Holm-adjusted together with M3a"
+  },
+  "M3b": {
+   "statistic": "Spearman(RL change from start, p_t)",
+   "test": "spearman-perm greater"
+  },
+  "M3c": {
+   "statistic": "Spearman(OPD change from start, g_t)",
+   "test": "spearman-perm greater"
+  },
+  "M3d": {
+   "statistic": "Spearman(D, predictor) for p, s(p) = 1 - p^4 - (1 - p)^4, g, first-16-update RL reward, first-16-update OPD loss",
+   "test": "record (two-sided)"
+  },
+  "M4": {
+   "contrast": "Acc(OPD | T-priv) - Acc(OPD | T-def)",
+   "test": "greater",
+   "pairs": "4 units x 4 seeds",
+   "requires": [
+    "gap_manipulation"
+   ]
+  },
+  "M5": {
+   "contrast": "mean Acc over A+B units, matched - swapped",
+   "test": "greater",
+   "pairs": "8 new seeds",
+   "requires": [
+    "allocation_M5"
+   ]
+  },
+  "M6a": {
+   "contrast": "(W - N) code Acc at SFT end (eval seed b) - (W - N) after gsm8k RL",
+   "test": "greater",
+   "pairs": "8 seeds",
+   "requires": [
+    "washout_M6"
+   ]
+  },
+  "M6b": {
+   "contrast": "same with the code format rate (closed ```python block)",
+   "test": "greater",
+   "pairs": "8 seeds",
+   "requires": [
+    "washout_M6"
+   ]
+  },
+  "G-x": {
+   "statistic": "accuracy change from start on the other domain (math runs: mbpp, HumanEval; code runs: gsm8k)",
+   "test": "record"
+  }
+ },
+ "reporting_condition": "M1 and M4 are described as supported only if the pair-level test, the per-unit sign count (>= 3 of 4) and the seed-aggregated direction agree",
+ "selection_rules": "M1 = top-2 p math units + top-2 p code units; M4 = 4 lowest-p units; M5 A = top-2 g, B = top-2 p of the rest; B = first math and first code unit of M1; S0-d and X = gsm8k, mbpp; all computed from stage-0 files only, input file hashes recorded in gates/a-u<updates>/COMPLETE.json",
+ "training": {
+  "student": "Qwen/Qwen3-0.6B",
+  "teacher": "Qwen/Qwen3-1.7B",
+  "lora": "q/v r4 alpha 8",
+  "optimizer": "AdamW lr 1e-4, clip 1",
+  "handoff": "32 x 8, F of every included unit mixed evenly; targets = first EOS-ended lenient-correct teacher sample rewritten to the student convention (math '#### gold' line, code one ```python block)",
+  "opd": "128 updates, 4 student samples, forward KL",
+  "rl": "GRPO, 4 samples, strict reward, 128 updates, dynamic sampling (up to 8 problems)",
+  "rollout_max_new": {
+   "gsm8k": 384,
+   "math": 512,
+   "code": 512
+  }
+ },
+ "implementation": {
+  "verdicts": "src/mcopd/analysis.py verdicts(); statistics in src/mcopd/stats.py",
+  "gates": "src/mcopd/gates.py (pure rules) and src/mcopd/experiment.py gate_* (file inputs, sha256 of every input file)",
+  "scoring": "src/mcopd/scoring.py, src/mcopd/codeexec.py",
+  "prompts": "src/mcopd/prompts.py",
+  "settings": "configs/default.json"
+ },
+ "execution": {
+  "parallel_blocks": "configs/h100.json: after stage 0 every block is queued at once; gates are computed from the same files and decide the label of each result ('record (gate no-go)' for a block whose gate failed, left out of the Holm family)"
+ },
+ "registration_record": "none yet (OSF registration when the user asks; design §7)",
+ "changes_after_registration": "none allowed for hypotheses, tests, gates or selection rules once registered; any change is a new version"
+}

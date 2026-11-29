@@ -1,0 +1,521 @@
+"""The size grid of docs/DESIGN-v3-size-grid-2026-11-29.md as a resumable, GPU-aware task queue.
+
+No gates: every task is listed from the config alone, and a task runs once its inputs exist. A task is finished when
+runs/grid/<task id>/COMPLETE.json exists and is skipped afterwards.
+
+Tasks (S = student tag, T = teacher tag, u = unit, s = seed)
+  targets/T/u/s<seed>          handoff teacher (30B-A3B) samples on the F items of u, and the verified SFT targets
+  handoff/S/s<seed>            handoff SFT of student S: 32 updates x 8 over the targets of all units (one start
+                               checkpoint per student and seed, shared by every OPD and RL arm of that student)
+  start/S/s<seed>/u            evaluation of the handoff checkpoint on E_u (start accuracy, recorded)
+  opd/S/T/<cond>/u/s<seed>     OPD on the U items of u (T-def for every teacher > student; T-en for the T-en block)
+  rl/S/u/s<seed>               GRPO on the U items of u
+  .../eval                     the trained checkpoint on E_u (4 samples per item: lenient and strict pass@1)
+  .../passk                    the trained checkpoint on the first items of E_u with 16 samples (pass@16, secondary)
+
+GPUs: a task needs 2 GPUs when 2 bytes x (student + teacher parameters) exceeds runtime.one_gpu_limit_gb (training
+only); its worker must see two devices (student on the first, teacher on the second). A worker takes tasks that fit
+its GPU count and prefers tasks that need exactly that many.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+from pathlib import Path
+import shutil
+import time
+
+from .data import Dataset
+from .util import length_group, model_size, read_json, sha256_file, shuffled, stable_seed, write_json
+
+PAIR = "grid"
+
+
+def deep_update(base, extra):
+    out = copy.deepcopy(base)
+    for key, value in (extra or {}).items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_update(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def load_config(path=None, overrides=None):
+    default = Path(__file__).resolve().parents[2] / "configs" / "grid.json"
+    cfg = read_json(default)
+    for part in (str(path).split(",") if path else []):  # "a.json,b.json": merged left to right
+        if part and Path(part).resolve() != default.resolve():
+            cfg = deep_update(cfg, read_json(part))
+    return deep_update(cfg, overrides)
+
+
+def tag(model):
+    """Short directory tag of a model: "Qwen/Qwen3-30B-A3B" -> "30b-a3b", "Qwen/Qwen3-0.6B" -> "0.6b"."""
+    return model.split("/")[-1].split("-", 1)[1].lower()
+
+
+def task(id, block, kind, deps=(), hours=0., gpus=1, **params):
+    return {"id": id, "block": block, "kind": kind, "pair": PAIR, "deps": list(deps), "hours": hours, "gpus": gpus,
+            "params": params}
+
+
+def max_new(cfg, which, unit):
+    value = cfg["lengths"][which]
+    return int(value[length_group(unit)] if isinstance(value, dict) else value)
+
+
+class Context:
+    def __init__(self, cfg, *, root=None):
+        self.cfg = cfg
+        self.root = Path(root or ".")
+        self.runs = self.root / cfg["paths"]["runs"]
+        self._dataset = None
+        self._runtime = {}
+        self._executor = None
+        self._identifier = None
+
+    @property
+    def dataset(self):
+        if self._dataset is None:
+            p = self.cfg["paths"]
+            self._dataset = Dataset.load(self.root / p["mgsm_data"], self.root / p["mathcode_data"],
+                                         splits=self.cfg["splits"])
+        return self._dataset
+
+    @property
+    def executor(self):
+        if self._executor is None:
+            from .tasks.codeexec import configure
+            self._executor = configure(self.cfg.get("code"))
+        return self._executor
+
+    @property
+    def identifier(self):
+        if self._identifier is None:
+            from .tasks import LazyIdentifier
+            self._identifier = LazyIdentifier(self.cfg.get("langid"))
+        return self._identifier
+
+    def splits(self, seed, unit):
+        return self.dataset.splits(seed, unit)
+
+    def stage2_order(self, seed, unit):
+        return shuffled(self.splits(seed, unit)["U"], seed, "stage2-order", unit)
+
+    def dir(self, t):
+        return self.runs / t["pair"] / t["id"]
+
+    def done(self, t):
+        return (self.dir(t) / "COMPLETE.json").exists()
+
+    def complete(self, id):
+        path = self.runs / PAIR / id / "COMPLETE.json"
+        return read_json(path) if path.exists() else None
+
+    def runtime(self, *, student=None, teacher=None, gpus=1):
+        key = (student, teacher, gpus)
+        if key not in self._runtime:
+            from .runtime import Runtime
+            self._runtime.clear()
+            self._gc()
+            models = {"student": student, "teacher": teacher, "revisions": self.cfg.get("model_revisions") or {}}
+            self._runtime[key] = Runtime(models, self.cfg["runtime"], adapter_seed=stable_seed(0, "adapter"),
+                                         load_student=student is not None, load_teacher=teacher is not None, gpus=gpus)
+        return self._runtime[key]
+
+    @staticmethod
+    def _gc():
+        import gc
+        import torch
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+
+# ================================================================ cells and costs
+def opd_cells(cfg):
+    """(student, teacher, condition, units): T-def for every teacher larger than the student; T-en with the T-en
+    teacher on the T-en units."""
+    g = cfg["grid"]
+    out = []
+    for s in g["students"]:
+        for t in g["teachers"]:
+            if model_size(t) > model_size(s):
+                out.append((s, t, "T-def", list(g["units"])))
+        if g.get("t_en"):
+            missing = set(g["t_en"]["units"]) - set(g["units"])
+            if missing:
+                raise ValueError(f"T-en units {sorted(missing)} have no T-def pair (not in grid.units)")
+            if model_size(g["t_en"]["teacher"]) > model_size(s):
+                out.append((s, g["t_en"]["teacher"], "T-en", list(g["t_en"]["units"])))
+    return out
+
+
+def gpus_for(cfg, student=None, teacher=None):
+    gb = 2 * sum(model_size(m) for m in (student, teacher) if m)
+    return 2 if student and teacher and gb > cfg["runtime"]["one_gpu_limit_gb"] else 1
+
+
+def size_factor(cfg, model):
+    e = cfg["estimates_hours"]
+    return (active_size(cfg, model) / e["reference_size"]) ** e["size_exponent"]
+
+
+def active_size(cfg, model):
+    return float(cfg["grid"].get("active_params", {}).get(model, model_size(model)))
+
+
+def eval_hours(cfg, student, unit, samples, items):
+    e = cfg["estimates_hours"]
+    return e["eval_per_1000_responses"][length_group(unit)] * samples * items / 1000 * size_factor(cfg, student)
+
+
+def eval_items(ctx, unit, limit=None):
+    try:
+        return len(ctx.dataset.eval_problems(unit, limit=limit))
+    except (RuntimeError, KeyError):
+        return limit or 500
+
+
+# ================================================================ queue
+def build_queue(ctx):
+    cfg = ctx.cfg
+    g, E, T = cfg["grid"], cfg["eval"], cfg["teacher_targets"]
+    e = cfg["estimates_hours"]
+    seeds, units = g["seeds"], g["units"]
+    handoff_teacher = g["handoff_teacher"]
+    out = []
+    for seed in seeds:
+        for u in units:
+            items = cfg["splits"]["mgsm" if u.startswith("mgsm-") else "mathcode"]["F"]
+            out.append(task(f"targets/{tag(handoff_teacher)}/{u}/s{seed}", "targets", "teacher_targets",
+                            hours=e["teacher_per_1000_responses"] * items * T["samples"] / 1000
+                            * size_factor(cfg, handoff_teacher),
+                            teacher=handoff_teacher, unit=u, seed=seed))
+    passk = E.get("passk") or {}
+    for s in g["students"]:
+        for seed in seeds:
+            h = f"handoff/{tag(s)}/s{seed}"
+            out.append(task(h, "handoff", "train", deps=[f"targets/{tag(handoff_teacher)}/{u}/s{seed}" for u in units],
+                            hours=e["sft_32x8"] * size_factor(cfg, s) * cfg["train"]["handoff"]["updates"] / 32, plan="handoff", student=s, seed=seed,
+                            units=units))
+            for u in units:
+                out.append(task(f"start/{tag(s)}/s{seed}/{u}", "start", "eval", deps=[h],
+                                hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))), student=s, adapter=h,
+                                unit=u, samples=E["samples"]))
+    runs = []
+    for s, t, cond, cell_units in opd_cells(cfg):
+        block = "opd" if cond == "T-def" else "t-en"
+        for u in cell_units:
+            for seed in seeds:
+                runs.append((block, f"opd/{tag(s)}/{tag(t)}/{cond}/{u}/s{seed}", "opd", s, t, cond, u, seed))
+    for s in g["students"]:
+        for u in units:
+            for seed in seeds:
+                runs.append(("rl", f"rl/{tag(s)}/{u}/s{seed}", "rl", s, None, None, u, seed))
+    for block, id, method, s, t, cond, u, seed in runs:
+        h = f"handoff/{tag(s)}/s{seed}"
+        tr = cfg["train"]
+        hours = ((e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, t))
+                 * tr["opd"]["updates"] / 128 if method == "opd"
+                 else e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128)
+        out.append(task(id, block, "train", deps=[h], hours=hours, gpus=gpus_for(cfg, s, t), plan=method, student=s,
+                        teacher=t, condition=cond, unit=u, seed=seed, start=h))
+        out.append(task(f"{id}/eval", block, "eval", deps=[id], student=s, adapter=id, unit=u, samples=E["samples"],
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set")))))
+        if passk.get("samples"):
+            out.append(task(f"{id}/passk", block + "-passk", "eval", deps=[id], student=s, adapter=id, unit=u,
+                            samples=passk["samples"], limit=passk["items"],
+                            hours=eval_hours(cfg, s, u, passk["samples"], eval_items(ctx, u, passk["items"]))))
+    return out
+
+
+def dry_run(ctx):
+    tasks = build_queue(ctx)
+    lines, blocks, total, left = [], {}, 0., 0.
+    for t in tasks:
+        state = "done" if ctx.done(t) else ("ready" if all(ctx.complete(d) for d in t["deps"]) else "waiting")
+        lines.append(f"{state:7s} {t['block']:9s} {t['kind']:15s} {t['gpus']}gpu {t['hours']:6.2f}h  {t['id']}")
+        gpu_hours = t["hours"] * t["gpus"]
+        total += gpu_hours
+        left += 0 if state == "done" else gpu_hours
+        b = blocks.setdefault(t["block"], [0, 0.])
+        b[0] += 1
+        b[1] += gpu_hours
+    return {"tasks": tasks, "lines": lines, "blocks": blocks, "total_gpu_hours": total, "remaining_gpu_hours": left}
+
+
+def next_task(ctx, tasks, leases=None, skip=(), gpus=1):
+    """First ready task that fits `gpus`; tasks that need exactly `gpus` come first."""
+    fallback = None
+    for t in tasks:
+        if t["gpus"] > gpus or ctx.done(t) or (t["pair"], t["id"]) in skip:
+            continue
+        if leases is not None and (leases.failed(t) or leases.held(t)):
+            continue
+        if all(ctx.complete(d) is not None for d in t["deps"]):
+            if t["gpus"] == gpus:
+                return t
+            fallback = fallback or t
+    return fallback
+
+
+def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wait=False, poll=60., gpus=1,
+              max_streak=3):
+    """Run ready tasks until none is left (with leases: shared with other workers on the same runs/ directory)."""
+    finished, streak, skip = 0, 0, set()
+    while max_tasks is None or finished < max_tasks:
+        if stop_file and Path(stop_file).exists():
+            log(f"stop file {stop_file} found; stopping")
+            break
+        tasks = build_queue(ctx)
+        t = next_task(ctx, tasks, leases, skip, gpus=gpus)
+        lease = None
+        if t is not None and leases is not None:
+            try:
+                lease = leases.acquire(t)
+            except OSError as error:
+                log(f"lease error on {t['id']}: {error}")
+            if lease is None:
+                skip.add((t["pair"], t["id"]))
+                continue
+            if ctx.done(t):
+                lease.release()
+                continue
+        if t is None:
+            waiting = [x for x in tasks if not ctx.done(x)]
+            running = leases.live() if leases is not None else []
+            if wait and (running or skip or any(x["gpus"] <= gpus for x in waiting)):
+                log(f"waiting: {len(running)} task(s) running elsewhere, {len(waiting)} unfinished")
+                skip.clear()
+                time.sleep(poll)
+                continue
+            failed = [x["id"] for x in waiting if leases is not None and leases.failed(x)]
+            log(f"queue idle: {len(waiting)} unfinished task(s)"
+                + (f"; {len(failed)} stopped after repeated failures: {', '.join(failed[:10])}" if failed else ""))
+            break
+        began = time.monotonic()
+        _reset_peak()
+        log(f"start {t['id']} ({t['kind']}, {t['gpus']} GPU, est {t['hours']:.2f}h)")
+        try:
+            execute(ctx, t)
+        except Exception as error:  # noqa: BLE001 - recorded, then the worker moves on
+            if leases is None:
+                raise
+            count = leases.record_failure(t, error)
+            log(f"FAIL  {t['id']} ({count}/{leases.max_failures}): {type(error).__name__}: {error}")
+            ctx._runtime.clear()
+            ctx._gc()
+            streak += 1
+            if streak >= max_streak:
+                log(f"stopping this worker: {streak} failures in a row (details: runs/.failures/)")
+                break
+            continue
+        finally:
+            if lease is not None:
+                lease.release()
+        streak = 0
+        skip.clear()
+        hours = (time.monotonic() - began) / 3600
+        log(f"done  {t['id']} in {hours:.3f}h")
+        with open(ctx.runs / "queue.log", "a") as handle:
+            handle.write(json.dumps({"task": t["id"], "hours": hours, "gpus": t["gpus"],
+                                     "worker": leases.worker if leases is not None else None,
+                                     "peak_gpu_gb": _peak_gpu_gb(),
+                                     "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")}) + "\n")
+        finished += 1
+    return finished
+
+
+def _reset_peak():
+    try:
+        import torch
+        if torch.cuda.is_available():
+            for i in range(torch.cuda.device_count()):
+                torch.cuda.reset_peak_memory_stats(i)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _peak_gpu_gb():
+    try:
+        import torch
+        if torch.cuda.is_available():
+            return [round(torch.cuda.max_memory_allocated(i) / 2 ** 30, 2) for i in range(torch.cuda.device_count())]
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def status(ctx, leases=None):
+    tasks = build_queue(ctx)
+    blocks = {}
+    for t in tasks:
+        b = blocks.setdefault(t["block"], {"done": 0, "ready": 0, "waiting": 0, "failed": 0, "left_gpu_hours": 0.})
+        if ctx.done(t):
+            b["done"] += 1
+            continue
+        if leases is not None and leases.failed(t):
+            b["failed"] += 1
+        elif all(ctx.complete(d) for d in t["deps"]):
+            b["ready"] += 1
+        else:
+            b["waiting"] += 1
+        b["left_gpu_hours"] += t["hours"] * t["gpus"]
+    log = ctx.runs / "queue.log"
+    measured = [json.loads(l) for l in log.read_text().splitlines() if l.strip()] if log.exists() else []
+    return {"blocks": blocks, "running": leases.live() if leases is not None else [],
+            "finished_tasks": len(measured), "measured_gpu_hours": sum(m["hours"] * m.get("gpus", 1) for m in measured)}
+
+
+def format_status(result):
+    lines = ["block      done  ready waiting failed  left GPU-h"]
+    for name, b in result["blocks"].items():
+        lines.append(f"{name:9s} {b['done']:5d} {b['ready']:6d} {b['waiting']:7d} {b['failed']:6d} {b['left_gpu_hours']:10.1f}")
+    lines.append(f"running: {len(result['running'])}; finished {result['finished_tasks']} task(s), "
+                 f"{result['measured_gpu_hours']:.1f} GPU-h measured")
+    for r in result["running"]:
+        lines.append(f"  {r}")
+    return "\n".join(lines)
+
+
+# ================================================================ executors
+def execute(ctx, t):
+    out = ctx.dir(t)
+    out.mkdir(parents=True, exist_ok=True)
+    need = ctx.cfg.get("queue", {}).get("min_free_gb", 30)
+    free = shutil.disk_usage(out).free / 2 ** 30
+    if free < need:
+        raise RuntimeError(f"only {free:.1f} GB free under {out}; need {need} GB")
+    write_json(out / "task.json", t)
+    result = {"teacher_targets": run_teacher_targets, "train": run_train, "eval": run_eval}[t["kind"]](ctx, t, out)
+    write_json(out / "COMPLETE.json", {**result, "task": t["id"], "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+    return result
+
+
+def reference_text(problem):
+    """The reference solution as a response (test/smoke mode teacher_targets.source = "reference")."""
+    if problem["domain"] == "mgsm":
+        return f"#### {problem['gold']}"
+    if problem["domain"] == "math":
+        return problem["solution"]
+    return "```python\n" + problem["solution"] + "\n```"
+
+
+def run_teacher_targets(ctx, t, out):
+    from .measure import sample_teacher
+    from .records import response_rows, summarize, write_rows
+    from .tasks import verified_target
+    p, cfg = t["params"], ctx.cfg
+    T = cfg["teacher_targets"]
+    problems = ctx.dataset.problems(ctx.splits(p["seed"], p["unit"])["F"], p["unit"])
+    runtime = ctx.runtime(teacher=p["teacher"])
+    if T["source"] == "reference":  # smoke and tests only
+        texts = [reference_text(x) for x in problems]
+        ids = [runtime.tokenizer.encode(x, add_special_tokens=False) + [runtime.eos[0]] for x in texts]
+        rows = response_rows(texts, problems, response_ids=ids, truncated=[False] * len(texts), executor=ctx.executor,
+                             identifier=ctx.identifier, extras=[{"sample": 0, "response_ids": i} for i in ids])
+        write_rows(out / "teacher.rows.jsonl.gz", rows)
+    else:
+        rows = sample_teacher(runtime, problems, condition="T-def", samples=T["samples"],
+                              max_new=max_new(cfg, "targets", p["unit"]), label=T["label"], out_dir=out,
+                              name="teacher", executor=ctx.executor, identifier=ctx.identifier,
+                              batch_seqs=cfg["runtime"]["teacher_sample_batch"])
+    by_item = {}
+    for r in rows:
+        by_item.setdefault(r["id"], []).append(r)
+    targets, statuses = {}, {}
+    for problem in problems:
+        samples = sorted(by_item.get(problem["id"], []), key=lambda r: r["sample"])
+        samples = [{"response_ids": r["response_ids"], "truncated": bool(r["truncated"]), "text": r["text"]}
+                   for r in samples]
+        target = verified_target(runtime.tokenizer, samples, problem, runtime.eos, executor=ctx.executor)
+        targets[problem["id"]] = target
+        if target:
+            statuses[target["status"]] = statuses.get(target["status"], 0) + 1
+    write_json(out / "targets.json", targets)
+    return {"verified": sum(v is not None for v in targets.values()), "items": len(problems), "statuses": statuses,
+            "source": T["source"], "summary": summarize(rows), "targets_sha256": sha256_file(out / "targets.json")}
+
+
+def rl_candidates(cfg, order, k):
+    d = cfg["train"]["rl"].get("dynamic_sampling") or {}
+    tries, stride, n = int(d.get("max_tries", 1)), int(d.get("stride", 1)), len(order)
+    return [order[(k + j * stride) % n] for j in range(max(1, min(tries, n)))]
+
+
+def build_plan(ctx, t):
+    p, cfg = t["params"], ctx.cfg
+    tr = cfg["train"]
+    seed = p["seed"]
+    plan = {"kind": p["plan"], "seed": seed, "lr": tr["lr"], "clip": tr["clip"],
+            "checkpoint_every": tr["checkpoint_every"], "adapter_seed": stable_seed(seed, "adapter"),
+            "segment_first": tr["opd"]["segment_first"], "student": p["student"], "teacher": p.get("teacher"),
+            "sample_batch": cfg["runtime"]["sample_batch"]}
+    if p["plan"] == "handoff":
+        h = tr["handoff"]
+        teacher = tag(cfg["grid"]["handoff_teacher"])
+        cache = {u: read_json(ctx.runs / PAIR / f"targets/{teacher}/{u}/s{seed}" / "targets.json") for u in p["units"]}
+        per_unit = {u: shuffled([x for x, v in cache[u].items() if v], seed, "handoff", u) for u in p["units"]}
+        sequence, counters = [], {u: 0 for u in p["units"]}
+        while len(sequence) < h["updates"] * h["batch"] and any(per_unit.values()):
+            for u in p["units"]:
+                if per_unit[u]:
+                    sequence.append((per_unit[u][counters[u] % len(per_unit[u])], u))
+                    counters[u] += 1
+        sequence = sequence[:h["updates"] * h["batch"]]
+        plan["kind"] = "sft"
+        plan["targets"] = [{"item": x, "unit": u, "response_ids": cache[u][x]["response_ids"]} for x, u in sequence]
+        plan["steps"] = [{"method": "sft", "targets": list(range(k * h["batch"], (k + 1) * h["batch"]))}
+                         for k in range(len(sequence) // h["batch"])]
+        plan["composition"] = {u: sum(1 for _, m in sequence if m == u) for u in p["units"]}
+        return plan
+    start = ctx.complete(p["start"])
+    plan["start"] = {"task": p["start"], "adapter": start["adapter"], "sha256": start["adapter_sha256"]}
+    method = p["plan"]
+    m = tr[method]
+    plan["rollout"] = {"samples": m["samples"], "max_new": cfg["lengths"]["rollout"], "tag": "r0"}
+    plan["rollout_budget"] = tr["rollout_budget"]
+    order = ctx.stage2_order(seed, p["unit"])
+    plan["steps"] = [{"method": method, "item": order[k % len(order)], "unit": p["unit"], "cycle": k // len(order),
+                      "condition": p.get("condition") or "T-def"} for k in range(m["updates"])]
+    if method == "rl":
+        for k, s in enumerate(plan["steps"]):
+            s["candidates"] = rl_candidates(cfg, order, k)
+    return plan
+
+
+def run_train(ctx, t, out):
+    from .train import Unit
+    plan = build_plan(ctx, t)
+    if not plan["steps"]:
+        raise RuntimeError(f"{t['id']}: no steps (no verified targets?)")
+    p = t["params"]
+    runtime = ctx.runtime(student=p["student"], teacher=p.get("teacher") if p["plan"] == "opd" else None,
+                          gpus=t["gpus"])
+    return Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier).run()
+
+
+def run_eval(ctx, t, out):
+    from .measure import evaluate
+    from .train import load_adapter
+    p, cfg = t["params"], ctx.cfg
+    runtime = ctx.runtime(student=p["student"])
+    complete = ctx.complete(p["adapter"])
+    if complete is None:
+        raise RuntimeError(f"{p['adapter']} is not complete")
+    load_adapter(complete["adapter"], runtime, sha256=complete["adapter_sha256"])
+    problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
+    samples = p["samples"]
+    summary = evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=samples,
+                       max_new=max_new(cfg, "eval", p["unit"]), out_dir=out, name="eval", executor=ctx.executor,
+                       identifier=ctx.identifier, batch_seqs=cfg["runtime"]["sample_batch"],
+                       ks=tuple(k for k in (1, 4, 16) if k <= samples),
+                       meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"],
+                             "policy_hash": complete["final_policy_hash"]})
+    c = summary["combined"]
+    return {"acc": c["acc"], "strict_acc": c["strict_acc"], "combined": c, "per_set": summary["per_set"],
+            "samples": samples, "items": c["items"], "rows": str(out / "eval.rows.jsonl.gz"),
+            "rows_sha256": sha256_file(out / "eval.rows.jsonl.gz")}

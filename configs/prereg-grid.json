@@ -1,0 +1,45 @@
+{
+ "name": "prereg-grid-v1",
+ "date": "2026-11-29",
+ "design": "docs/DESIGN-v3-size-grid-2026-11-29.md",
+ "registered_before_any_run": true,
+ "primary_metric": "lenient pass@1 on E_u (4 samples per item, every item), percentage points",
+ "secondary_metrics": [
+  "strict pass@1",
+  "lenient pass@16 (first 128 items, 16 samples)"
+ ],
+ "units": [
+  "mgsm-en",
+  "mgsm-de",
+  "mgsm-ja",
+  "mgsm-bn",
+  "gsm8k",
+  "algebra",
+  "number_theory",
+  "mbpp",
+  "kc-algorithm"
+ ],
+ "seeds": [
+  87,
+  97,
+  117,
+  127
+ ],
+ "tests": {
+  "Q1": "D = Acc(OPD, T-def) - Acc(RL) per student, teacher, unit, seed; REML mixed model D ~ log S + log(T/S) + (1|unit) + (1|seed); two-sided normal test of the log S coefficient",
+  "Q2": "Acc(OPD, T-def) ~ log T + student fixed effects + (1|unit) + (1|seed), students with at least two teachers (0.6B, 1.7B, 4B, 8B); two-sided normal test of the log T coefficient",
+  "Q3": "Acc(OPD, T-en) - Acc(OPD, T-def) with teacher 30B-A3B, units mgsm-de/ja/bn; ~ log S + (1|unit) + (1|seed); two-sided normal test of the log S coefficient",
+  "correction": "Holm over Q1, Q2, Q3 at alpha 0.05",
+  "cells": "per OPD cell, paired t (two-sided) of D over 36 unit x seed pairs, reported for every cell without correction"
+ },
+ "no_gates": "every listed task runs; every registered test is reported",
+ "equal_budget": "512 student responses per OPD and RL run, skipped RL candidates included",
+ "sha256": {
+  "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
+  "src/opdgrid/analysis.py": "c418b075ce047a0d67f607410d822e492da3bef5b005ceb0690f66f613bb0402",
+  "src/opdgrid/stats.py": "7483d604d70e75366d05a3e2e3ff26db2908d644cf11aca1ed391fdc4d264d0c",
+  "src/opdgrid/grid.py": "feacaef8441bbfca51573ae68e68b8128ebff633a105703cee36acaeee492dde",
+  "src/opdgrid/train.py": "b5b4583d91cdc5757c1efa5809f16cb160cbfbd3a8d8a90a0a7c90cd440e99f3",
+  "docs/DESIGN-v3-size-grid-2026-11-29.md": "08d37ce107eee402569d4366377156a3ce15d4b31df594aa678752b529e566a4"
+ }
+}
