@@ -256,6 +256,10 @@ def dry_run(ctx):
     return {"tasks": tasks, "lines": lines, "blocks": blocks, "total_gpu_hours": total, "remaining_gpu_hours": left}
 
 
+class LowDisk(RuntimeError):
+    """Not a task failure: the worker waits for space instead of recording a failure."""
+
+
 def family(t):
     """Tasks that load the same models the same way: one failing (missing model, out of memory) predicts the rest."""
     p = t["params"]
@@ -279,13 +283,23 @@ def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
     return best[min(best)] if best else None
 
 
-def stopped_closure(waiting, leases):
-    """Ids of unfinished tasks that can never run: STOPPED after repeated failures, and every task that depends on
-    one (directly or through others). A waiting worker does not wait for these, so the queue ends and run.sh
+def live_max_gpus(leases, own, now=None, alive=90.):
+    """Largest GPU count among live workers on any node (heartbeat files in runs/.workers), at least our own."""
+    now = now or time.time()
+    best = own
+    for w in leases.workers() if leases is not None else []:
+        if w.get("state") != "stopped" and now - float(w.get("time", 0)) <= alive:
+            best = max(best, int(w.get("gpus") or 1))
+    return best
+
+
+def stopped_closure(waiting, leases, max_gpus=None):
+    """Ids of unfinished tasks that cannot run now: STOPPED after repeated failures, tasks needing more GPUs than any
+    live worker has (`max_gpus`), and every task that depends on one (directly or through others). A waiting worker does not wait for these, so the queue ends and run.sh
     reports them instead of hanging."""
     if leases is None:
         return set()
-    blocked = {x["id"] for x in waiting if leases.failed(x)}
+    blocked = {x["id"] for x in waiting if leases.failed(x) or (max_gpus is not None and x["gpus"] > max_gpus)}
     changed = True
     while changed:
         changed = False
@@ -354,7 +368,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         if t is None:
             waiting = [x for x in tasks if not ctx.done(x)]
             running = leases.live() if leases is not None else []
-            blocked = stopped_closure(waiting, leases)
+            blocked = stopped_closure(waiting, leases, live_max_gpus(leases, gpus) if leases is not None else None)
             runnable = [x for x in waiting if x["id"] not in blocked]
             if wait and (running or skip or any(x["gpus"] <= gpus for x in runnable)):
                 log(f"waiting: {len(running)} task(s) running elsewhere, {len(waiting)} unfinished")
@@ -372,8 +386,13 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         log(f"start {t['id']} ({t['kind']}, {t['gpus']} GPU, est {t['hours']:.2f}h)")
         if leases is not None:
             leases.beat_worker("running", gpus=gpus, task=t["id"])
+        ctx.lease = lease
         try:
             execute(ctx, t)
+        except LowDisk as error:
+            log(f"WAIT  {error}; retrying in {poll:.0f} s (not counted as a failure)")
+            time.sleep(poll)
+            continue
         except Exception as error:  # noqa: BLE001 - recorded, then the worker moves on
             if leases is None:
                 raise
@@ -399,7 +418,11 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         skip.clear()
         hours = (time.monotonic() - began) / 3600
         log(f"done  {t['id']} in {hours:.3f}h")
-        with open(ctx.runs / "queue.log", "a") as handle:
+        logs = ctx.runs / "queue-logs"
+        logs.mkdir(exist_ok=True)
+        name = (leases.worker if leases is not None else "local").replace("/", "_").replace(":", "_")
+        with open(logs / f"{name}.jsonl", "a") as handle:   # one file per worker: appends from several NFS
+                                                             # clients to one file can overwrite each other
             handle.write(json.dumps({"task": t["id"], "hours": hours, "gpus": t["gpus"], "est_hours": t["hours"],
                                      "block": t["block"],
                                      "worker": leases.worker if leases is not None else None,
@@ -449,11 +472,14 @@ def execute(ctx, t):
     need = ctx.cfg.get("queue", {}).get("min_free_gb", 30)
     free = shutil.disk_usage(out).free / 2 ** 30
     if free < need:
-        raise RuntimeError(f"only {free:.1f} GB free under {out}; need {need} GB")
+        raise LowDisk(f"only {free:.1f} GB free under {out}; need {need} GB")
     write_json(out / "task.json", t)
     ctx.progress = None if t["kind"] == "train" else out / "progress.json"
     ctx.report(stage="loading")
     result = {"teacher_targets": run_teacher_targets, "train": run_train, "eval": run_eval}[t["kind"]](ctx, t, out)
+    lease = getattr(ctx, "lease", None)
+    if lease is not None and lease.lost:
+        raise RuntimeError(f"{t['id']}: lease taken over by another worker during the run; results not written")
     write_json(out / "COMPLETE.json", {**result, "task": t["id"], "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
     return result
 

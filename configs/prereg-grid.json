@@ -38,11 +38,11 @@
   "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
   "src/opdgrid/analysis.py": "c00eb8510b77297911edde864853ff824c9e493bf115e6344b17bf14c741e85b",
   "src/opdgrid/stats.py": "3c34df3109aa19937eb08e26c98f8ad164167a4b86d9dbbdf7abcb293a5f4d0b",
-  "src/opdgrid/grid.py": "93b615a28b1b3e1f820b667b2dda51287087eb3ddebe2885927fa1f030ed0f1b",
+  "src/opdgrid/grid.py": "cd48dafdfd1a10bbecdfd30be6bcea8032a2da07fb6b66dfa8778838c09e0e9c",
   "src/opdgrid/train.py": "4feb1534b8ebb275b9b507a7070a778310b9ab71664ff4425afaf6623054147f",
-  "docs/DESIGN-v3-size-grid-2026-11-29.md": "030737975d3d73f4743d4c3270069b7953bac48e53542ccec8dc3430aafb637e",
+  "docs/DESIGN-v3-size-grid-2026-11-29.md": "33177c75dc403f8c880260f09e11c7cdb92cdf0f96c60448a883b39ae7666919",
   "src/opdgrid/data.py": "c1b825a20453468679671d3e75a77388f4dc31ebfb8726b6db5aaaf4d4182fd4",
   "src/opdgrid/runtime.py": "3ac76fb0f09e8411356e82b743c943ad01b00ddab094edff9669a96b7832a30f"
  },
- "amended": "2026-11-29, before any H100 run (DESIGN-v3 \u00a710): Holm call fixed; gsm8k F/U exclude MGSM F/U questions; Q1/Q3 random intercepts for the shared RL run and start, log S tested with t (df students - 2); smoke adds the 2-GPU path; KV-sized sampling batch"
+ "amended": "2026-11-29, before any H100 run (DESIGN-v3 \u00a710): Holm call fixed; gsm8k F/U exclude MGSM F/U questions; Q1/Q3 random intercepts for the shared RL run and start, log S tested with t (df students - 2); smoke adds the 2-GPU path; KV-sized sampling batch; orchestration fixes only (DESIGN-v3 \u00a710-7), no change to training, evaluation or analysis"
 }

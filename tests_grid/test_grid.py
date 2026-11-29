@@ -251,3 +251,42 @@ def test_one_failing_cell_does_not_stop_the_worker(grid_env, grid_overrides, tmp
     tasks = build_queue(ctx)
     left = [t for t in tasks if not ctx.done(t)]
     assert left and all("/4b/" in t["id"] for t in left), [t["id"] for t in left if "/4b/" not in t["id"]][:5]
+
+
+def test_lease_of_dead_local_process_is_free_at_once(tmp_path):
+    import json, socket
+    from opdgrid.grid import task
+    from opdgrid.lease import Leases, key_of
+    t = task("a", "x", "eval")
+    path = tmp_path / ".leases" / key_of(t)
+    path.mkdir(parents=True)
+    (path / "owner.json").write_text(json.dumps({"worker": f"{socket.gethostname()}:gpu0:pid999999", "task": "a"}))
+    leases = Leases(tmp_path)
+    assert not leases.held(t)
+    lease = leases.acquire(t)
+    assert lease is not None
+    lease.release()
+    (path).mkdir()
+    (path / "owner.json").write_text(json.dumps({"worker": "other-node:gpu0:pid1", "task": "a"}))
+    assert leases.held(t) and leases.acquire(t) is None   # another node's fresh lease is respected
+
+
+def test_single_gpu_worker_does_not_wait_for_two_gpu_work_nobody_can_run(tmp_path):
+    import threading
+    from opdgrid.grid import Context, load_config, run_queue, task
+    import opdgrid.grid as grid
+    ctx = Context(load_config(overrides={"paths": {"runs": str(tmp_path / "runs")}}), root=tmp_path)
+    from opdgrid.lease import Leases
+    leases = Leases(ctx.runs)
+    tasks = [task("big", "opd", "train", gpus=2), task("big/eval", "opd", "eval", deps=["big"])]
+    original = grid.build_queue
+    grid.build_queue = lambda c: tasks
+    try:
+        done = []
+        worker = threading.Thread(target=lambda: done.append(run_queue(ctx, log=lambda m: None, leases=leases,
+                                                                     wait=True, poll=0.2, gpus=1)), daemon=True)
+        worker.start()
+        worker.join(timeout=30)
+        assert not worker.is_alive(), "1-GPU worker waited for 2-GPU work with no 2-GPU worker alive"
+    finally:
+        grid.build_queue = original

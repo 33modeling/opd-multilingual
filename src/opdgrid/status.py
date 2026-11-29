@@ -29,8 +29,8 @@ STATES = ("done", "running", "ready", "retrying", "waiting", "person")
 STATE_WORDS = (("running", "running"), ("ready", "can start"), ("retrying", "restart by themselves"),
                ("waiting", "waiting"), ("person", "STOPPED"))
 BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff SFT", "SFT runs"),
-          ("start", "start eval", "evaluations"), ("opd", "OPD T-def", "training runs"),
-          ("t-en", "OPD T-en", "training runs"), ("rl", "RL (GRPO)", "training runs"),
+          ("start", "start eval", "evaluations"), ("opd", "OPD T-def", "tasks (training + its evaluation)"),
+          ("t-en", "OPD T-en", "tasks (training + its evaluation)"), ("rl", "RL (GRPO)", "tasks (training + its evaluation)"),
           ("opd-passk", "OPD pass@16", "evaluations"), ("t-en-passk", "T-en pass@16", "evaluations"),
           ("rl-passk", "RL pass@16", "evaluations"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
@@ -195,8 +195,13 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
             failures[f["task"]] = {**f, "path": str(path)}
 
     measured = []
-    log = runs / "queue.log"
-    for line in log.read_text().splitlines() if log.exists() else []:
+    lines = []
+    for log in [runs / "queue.log"] + sorted((runs / "queue-logs").glob("*.jsonl")):   # old single log + per worker
+        try:
+            lines += log.read_text().splitlines()
+        except OSError:
+            continue
+    for line in lines:
         try:
             m = json.loads(line)
         except ValueError:
@@ -229,7 +234,7 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
             r["state"] = "running"
             r["lease"] = h
             r["host"], r["worker"] = short_host(h.get("worker")), h.get("worker")
-            started = parse_time(h.get("started"))
+            started = h.get("started_epoch") or parse_time(h.get("started"))
             r["elapsed"] = now - started if started else None
             r["silent"] = h["age"] if h["age"] > SILENT_SECONDS else None
             prog = read(ctx.dir(t) / "progress.json") or {}
@@ -797,7 +802,7 @@ def node_lines(model, width, wanted, all_nodes=False):
 
 
 def recent_lines(model, width, n=8):
-    """The last finished tasks with their measured and planned time (from runs-grid/queue.log)."""
+    """The last finished tasks with their measured and planned time (from runs-grid/queue-logs/)."""
     done = sorted((m for m in model["measured"] if m["t"]), key=lambda m: m["t"])[-n:]
     if not done:
         return []

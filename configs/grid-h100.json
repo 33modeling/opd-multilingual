@@ -1,11 +1,18 @@
 {
  "name": "opdgrid-h100",
  "note": "H100 run of configs/grid.json: the teacher stays on the GPU (or on the second GPU of a 2-GPU task) and generation batches are larger. Learning settings, seeds, splits and lengths are unchanged.",
- "runtime": {"teacher_offload": false, "sample_batch": 128, "teacher_sample_batch": 64, "vocab_chunk": 512},
+ "runtime": {
+  "teacher_offload": false,
+  "sample_batch": 128,
+  "teacher_sample_batch": 64,
+  "vocab_chunk": 512
+ },
  "model_revisions": {
   "Qwen/Qwen3-0.6B": "c1899de289a04d12100db370d81485cdf75e47ca",
   "Qwen/Qwen3-1.7B": "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
  },
- "model_revisions_note": "4B, 8B, 14B and 30B-A3B are pinned by scripts/grid/run.sh at the first download (runs-grid/model_revisions.json)",
- "code": {"workers": 8}
+ "model_revisions_note": "4B, 8B, 14B and 30B-A3B are pinned by scripts/grid/run.sh at the first download ($WORK/model-revisions.json)",
+ "code": {
+  "workers": 8
+ }
 }

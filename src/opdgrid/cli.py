@@ -89,9 +89,12 @@ def main(argv=None):
         if args.action == "worker":
             import signal
 
-            def interrupt(signum, frame):  # SIGTERM -> KeyboardInterrupt, so the lease is released
+            def interrupt(signum, frame):  # first SIGINT/SIGTERM -> KeyboardInterrupt, so the lease is released;
+                signal.signal(signal.SIGINT, signal.SIG_IGN)   # a second signal (Ctrl-C plus run.sh's TERM) must
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)  # not abort the release in `finally`
                 raise KeyboardInterrupt(f"signal {signum}")
             signal.signal(signal.SIGTERM, interrupt)
+            signal.signal(signal.SIGINT, interrupt)
             name = leases.worker
             run_queue(ctx, max_tasks=args.max_tasks, stop_file=stop, leases=leases, wait=args.wait, gpus=gpus,
                       log=lambda m: print(f"{time.strftime('%H:%M:%S')} [{name} {gpus}gpu] {m}", flush=True))

@@ -53,13 +53,22 @@ class Leases:
                 continue
         return None
 
+    def _dead_local(self, path):
+        """The lease's owner ran on this host and its process is gone (killed run, closed terminal)."""
+        owner = self._owner(path) or {}
+        parts = str(owner.get("worker", "")).split(":")
+        if len(parts) < 3 or parts[0] != socket.gethostname() or not parts[-1].startswith("pid"):
+            return False
+        pid = parts[-1][3:]
+        return pid.isdigit() and int(pid) != os.getpid() and not os.path.exists(f"/proc/{pid}")
+
     def held(self, t):
         """True when a live worker (other than this one) holds the task."""
         path = self.root / key_of(t)
         if not path.exists():
             return False
         age = self._age(path)
-        if age is not None and age > self.stale:
+        if (age is not None and age > self.stale) or self._dead_local(path):
             return False
         owner = self._owner(path)
         return not (owner and owner.get("worker") == self.worker)
@@ -78,7 +87,7 @@ class Leases:
         path = self.root / key_of(t)
         if path.exists():
             age = self._age(path)
-            if age is None or age <= self.stale:
+            if (age is None or age <= self.stale) and not self._dead_local(path):
                 return None
             # Dead owner. Only the worker holding the takeover lock may remove the lease, and it checks the age
             # again under that lock, so two workers cannot both remove and recreate it.
@@ -94,7 +103,7 @@ class Leases:
                 return None
             try:
                 age = self._age(path)
-                if path.exists() and (age is None or age <= self.stale):
+                if path.exists() and (age is None or age <= self.stale) and not self._dead_local(path):
                     return None
                 shutil.rmtree(path, ignore_errors=True)
                 if path.exists():
@@ -197,6 +206,7 @@ class Leases:
 class Lease:
     def __init__(self, leases, path, t):
         self.leases, self.path, self.task = leases, path, t
+        self.lost = False
         self._stop = threading.Event()
         self._write()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -205,13 +215,16 @@ class Lease:
     def _write(self):
         current = self.leases._owner(self.path)
         if current is not None and current.get("worker") != self.leases.worker:
-            self._stop.set()  # taken over after a stall; stop beating on the other worker's lease
+            self.lost = True  # taken over after a stall: the task must not write its results (execute checks)
+            self._stop.set()
             return
         info = {"worker": self.leases.worker, "task": self.task["id"], "pair": self.task["pair"],
                 "kind": self.task["kind"], "block": self.task["block"], "est_hours": self.task.get("hours"),
                 "started": getattr(self, "started", None) or time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "started_epoch": getattr(self, "started_epoch", None) or time.time(),
                 "beat": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         self.started = info["started"]
+        self.started_epoch = info["started_epoch"]
         tmp = self.path / f"owner.{os.getpid()}.tmp"
         try:
             tmp.write_text(json.dumps(info))

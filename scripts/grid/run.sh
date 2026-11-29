@@ -121,7 +121,7 @@ PY
 }
 
 # Setup lock: $WORK/.setup.lock/owner holds "<host> <pid>" and is touched every 30 s by the node running setup.
-# A lock whose owner is dead on this host, or silent for 2 minutes on any host (killed run, closed terminal),
+# A lock whose owner is dead on this host, or silent for 5 minutes on any host (killed run, closed terminal),
 # is removed and setup starts again here, so nobody waits on a lock nobody holds.
 lock_stale() {
   local lock=$1 owner host pid age
@@ -130,7 +130,7 @@ lock_stale() {
   host=${owner%% *}; pid=${owner##* }
   if [ -n "$owner" ] && [ "$host" = "$HOST" ] && ! kill -0 "$pid" 2>/dev/null; then return 0; fi
   age=$(( $(date +%s) - $(stat -c %Y "$lock/owner" 2>/dev/null || stat -c %Y "$lock" 2>/dev/null || date +%s) ))
-  [ "$age" -gt 120 ]
+  [ "$age" -gt 300 ]   # heartbeat every 30 s; 5 minutes also covers clock skew between nodes and the NFS server
 }
 
 setup() {
@@ -200,8 +200,11 @@ run_workers() {
       ids="${all[$k]}"; k=$((k + 1))
     fi
     local logf=$WORK/logs/$name-$HOST-gpu${ids/,/-}.log
-    ( CUDA_VISIBLE_DEVICES=$ids exec nice -n 5 "$py" -m opdgrid --config "$config" queue worker --wait 2>&1 ) \
-      > >(tee -a "$logf" | sed -u "s/^/[gpu$ids] /") &
+    # own session: Ctrl-C in the terminal reaches only this script, which then sends each worker one TERM (a
+    # worker hit by SIGINT and TERM at once could leave its task lease behind); the log pipe ignores Ctrl-C so the
+    # workers' last lines are kept
+    ( CUDA_VISIBLE_DEVICES=$ids exec setsid nice -n 5 "$py" -m opdgrid --config "$config" queue worker --wait 2>&1 ) \
+      > >(trap '' INT; tee -a "$logf" | sed -u "s/^/[gpu$ids] /") &
     PIDS+=($!)
     sleep 20
   done
@@ -234,7 +237,8 @@ analyze() { "$(python_path)" -m opdgrid --config "$CONFIG" analyze; }
 case "$ACTION" in
   status) OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status "${@:2}" ;;
   retry-failed) queue_cmd "$CONFIG" retry-failed ;;
-  stop) touch runs-grid/STOP; log "runs-grid/STOP created; workers stop after their current task" ;;
+  stop) touch runs-grid/STOP smoke-runs-grid/STOP
+        log "STOP created (runs-grid, smoke-runs-grid): every worker on every node stops after its current task" ;;
   analyze) analyze ;;
   report)
     OUT="$WORK/logs/grid-report-$HOST.txt"
@@ -242,7 +246,9 @@ case "$ACTION" in
       echo; echo "== analysis"; analyze 2>&1 || echo "(analysis failed, rc $?)"
       echo; echo "== status"; OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status 2>&1 || echo "(status failed, rc $?)"
       echo; echo "== measured hours"
-      if [ -f runs-grid/queue.log ]; then tail -c 200000 runs-grid/queue.log; else echo "(no finished task yet)"; fi
+      if ls runs-grid/queue-logs/*.jsonl >/dev/null 2>&1 || [ -f runs-grid/queue.log ]; then
+        cat runs-grid/queue.log runs-grid/queue-logs/*.jsonl 2>/dev/null | tail -c 200000 || true
+      else echo "(no finished task yet)"; fi
       echo; echo "== grid.json"
       if [ -f runs-grid/analysis/grid.json ]; then head -c 400000 runs-grid/analysis/grid.json; else echo "(none)"; fi
     } > "$OUT"
