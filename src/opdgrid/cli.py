@@ -119,14 +119,6 @@ def main(argv=None):
             except KeyboardInterrupt:
                 pass
         return
-            try:
-                while True:
-                    text = show()
-                    print("\033[H\033[2J" + text + f"\n\n({int(args.watch)}초마다 새로 고침 · Ctrl-C 로 끝)", flush=True)
-                    time.sleep(max(5., args.watch))
-            except KeyboardInterrupt:
-                pass
-        return
     if args.command == "analyze":
         from .analysis import write_analysis
         path, result = write_analysis(ctx, args.out)
