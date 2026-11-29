@@ -200,3 +200,21 @@ def test_gsm8k_splits_do_not_repeat_mgsm_items(grid_env, grid_overrides, tmp_pat
         m, g = d.splits(seed, "mgsm-en"), d.splits(seed, "gsm8k")
         mg = {norm(d.mgsm["items"][x]["english_question"]) for x in m["F"] + m["U"]}
         assert not mg & {norm(d.mc["items"][x]["question"]) for x in g["F"] + g["U"]}
+
+
+def test_every_module_compiles_and_cli_commands_run(tmp_path, capsys):
+    """The CLI is what run.sh calls; the other tests import modules directly and would miss a broken cli.py."""
+    import json, py_compile
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    for path in sorted((root / "src" / "opdgrid").rglob("*.py")) + sorted((root / "scripts" / "grid").glob("*.py")):
+        py_compile.compile(str(path), doraise=True)
+    from opdgrid.cli import main
+    config = tmp_path / "c.json"
+    config.write_text(json.dumps({"paths": {"runs": str(tmp_path / "runs")}}))
+    configs = f"{root / 'configs' / 'grid.json'},{config}"
+    for argv in (["queue", "status"], ["queue", "status", "--all-nodes"], ["queue", "dry-run"],
+                 ["queue", "retry-failed"], ["prompts"]):
+        main(["--config", configs, "--root", str(root), *argv])
+    out = capsys.readouterr().out
+    assert "size grid status" in out and "2576 tasks" in out and "cleared 0 failure record(s)" in out
