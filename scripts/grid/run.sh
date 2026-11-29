@@ -218,10 +218,12 @@ case "$ACTION" in
   report)
     OUT="$WORK/logs/grid-report-$HOST.txt"
     { echo "== grid report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
-      echo; echo "== analysis"; analyze 2>&1
-      echo; echo "== status"; OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status 2>&1
-      echo; echo "== measured hours"; cat runs-grid/queue.log 2>/dev/null | tail -c 200000
-      echo; echo "== grid.json"; cat runs-grid/analysis/grid.json 2>/dev/null | head -c 400000
+      echo; echo "== analysis"; analyze 2>&1 || echo "(analysis failed, rc $?)"
+      echo; echo "== status"; OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status 2>&1 || echo "(status failed, rc $?)"
+      echo; echo "== measured hours"
+      if [ -f runs-grid/queue.log ]; then tail -c 200000 runs-grid/queue.log; else echo "(no finished task yet)"; fi
+      echo; echo "== grid.json"
+      if [ -f runs-grid/analysis/grid.json ]; then head -c 400000 runs-grid/analysis/grid.json; else echo "(none)"; fi
     } > "$OUT"
     log "report written: $OUT"
     if [ -n "${OPD_REPORT_TO:-}" ]; then

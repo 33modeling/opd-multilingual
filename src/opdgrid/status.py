@@ -282,6 +282,10 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
         if not w:
             continue
         age = now - float(w.get("time", 0))
+        if short_host(w.get("host")) == short_host(socket.gethostname()) and w.get("pid") and \
+                not Path(f"/proc/{w['pid']}").exists() and w.get("state") != "stopped":
+            w = {**w, "state": "stopped"}   # this host: the process is gone (killed without a last heartbeat)
+            age = max(age, ALIVE_SECONDS + 1)
         mine = [r for r in records if r["state"] == "running" and r["worker"] == w.get("worker")]
         if mine:
             state = "running"

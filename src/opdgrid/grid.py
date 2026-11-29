@@ -293,9 +293,19 @@ def idle_reason(ctx, tasks, leases, gpus):
 def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wait=False, poll=60., gpus=1,
               max_streak=3):
     """Run ready tasks until none is left (with leases: shared with other workers on the same runs/ directory)."""
+    if leases is None:
+        return _run_queue(ctx, max_tasks=max_tasks, log=log, stop_file=stop_file, leases=None, wait=wait, poll=poll,
+                          gpus=gpus, max_streak=max_streak)
+    leases.beat_worker("starting", gpus=gpus)
+    try:
+        return _run_queue(ctx, max_tasks=max_tasks, log=log, stop_file=stop_file, leases=leases, wait=wait, poll=poll,
+                          gpus=gpus, max_streak=max_streak)
+    finally:  # also on Ctrl-C / SIGTERM, so status does not show a stopped worker as live
+        leases.beat_worker("stopped", gpus=gpus)
+
+
+def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_streak):
     finished, streak, skip = 0, 0, set()
-    if leases is not None:
-        leases.beat_worker("starting", gpus=gpus)
     while max_tasks is None or finished < max_tasks:
         if stop_file and Path(stop_file).exists():
             log(f"stop file {stop_file} found; stopping")
@@ -361,8 +371,6 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
                                      "peak_gpu_gb": _peak_gpu_gb(),
                                      "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")}) + "\n")
         finished += 1
-    if leases is not None:
-        leases.beat_worker("stopped", gpus=gpus)
     return finished
 
 
