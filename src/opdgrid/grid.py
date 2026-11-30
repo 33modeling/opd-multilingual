@@ -122,8 +122,10 @@ class Context:
         path = self.runs / PAIR / id / "COMPLETE.json"
         return read_json(path) if path.exists() else None
 
-    def runtime(self, *, student=None, teacher=None, gpus=1):
-        key = (student, teacher, gpus)
+    def runtime(self, *, student=None, teacher=None, gpus=1, lora=None, frozen=None):
+        """lora: adapter settings replacing runtime.lora (design v4 capacity arms); frozen: id of a finished train
+        task whose adapter (runtime.lora shape) stays frozen under the new adapter."""
+        key = (student, teacher, gpus, json.dumps(lora, sort_keys=True), frozen)
         if key not in self._runtime:
             from .runtime import Runtime
             self._runtime.clear()
@@ -137,8 +139,21 @@ class Context:
                     if rev:
                         revisions[repo] = rev
             models = {"student": student, "teacher": teacher, "revisions": revisions}
-            self._runtime[key] = Runtime(models, self.cfg["runtime"], adapter_seed=stable_seed(0, "adapter"),
-                                         load_student=student is not None, load_teacher=teacher is not None, gpus=gpus)
+            settings = dict(self.cfg["runtime"], lora=lora) if lora else self.cfg["runtime"]
+            frozen_state = None
+            if frozen is not None:
+                import torch
+                done = self.complete(frozen)
+                if done is None:
+                    raise RuntimeError(f"{frozen} is not complete")
+                if sha256_file(done["adapter"]) != done["adapter_sha256"]:
+                    raise ValueError(f"{done['adapter']}: sha256 differs from the recorded value")
+                base = self.cfg["runtime"]["lora"]
+                frozen_state = {"state": torch.load(done["adapter"], map_location="cpu", weights_only=False)["adapter"],
+                                "rank": base["rank"], "alpha": base["alpha"]}
+            self._runtime[key] = Runtime(models, settings, adapter_seed=stable_seed(0, "adapter"),
+                                         load_student=student is not None, load_teacher=teacher is not None, gpus=gpus,
+                                         frozen=frozen_state)
         self._runtime[key].on_batch = lambda done, total: self.report(stage="sampling", done=done, total=total)
         return self._runtime[key]
 
@@ -246,6 +261,87 @@ def build_queue(ctx):
             out.append(task(f"{id}/passk", block + "-passk", "eval", deps=[id], student=s, adapter=id, unit=u,
                             samples=passk["samples"], limit=passk["items"],
                             hours=eval_hours(cfg, s, u, passk["samples"], eval_items(ctx, u, passk["items"]))))
+    return out + v4_tasks(ctx)
+
+
+# ================================================================ design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md)
+OBJECTIVES = ("fkl", "rkl_full", "rkl_sample")
+
+
+def v4_arm_id(method, student, teacher, unit, seed, *, objective=None, variant=""):
+    """opd/S/T/T-def+<objective><variant>/u/s<seed> and rl<variant>/S/u/s<seed>; variant "" (v3 adapter, lr),
+    "+r32" (capacity) or "+lr<value>"."""
+    if method == "rl":
+        return f"rl{variant}/{tag(student)}/{unit}/s{seed}"
+    return f"opd/{tag(student)}/{tag(teacher)}/T-def+{objective}{variant}/{unit}/s{seed}"
+
+
+def v4_arms(cfg):
+    """Every new arm as a dict (block, method, objective, student, teacher, unit, seed, variant, lr, lora,
+    snapshot_responses). Arms identical to a v3 run (fkl and rl at the v3 adapter and lr) are not listed: the
+    v3 runs are the controls."""
+    v4 = cfg.get("v4")
+    if not v4:
+        return []
+    g = cfg["grid"]
+    out = []
+
+    def add(block, method, s, t, u, seed, objective=None, variant="", **extra):
+        out.append({"block": block, "method": method, "objective": objective, "student": s, "teacher": t,
+                    "unit": u, "seed": seed, "variant": variant, "lr": extra.get("lr"), "lora": extra.get("lora"),
+                    "snapshot_responses": extra.get("snapshot_responses")})
+
+    for s, t in v4["cells"]:
+        for u in g["units"]:
+            for seed in g["seeds"]:
+                for obj in v4["objective"]["arms"]:
+                    if obj not in OBJECTIVES or obj == "fkl":
+                        raise ValueError(f"v4.objective.arms: {obj!r} (fkl is the v3 control)")
+                    add("v4-objective", "opd", s, t, u, seed, obj)
+                cap = v4.get("capacity")
+                if cap:
+                    for arm in cap["arms"]:
+                        add("v4-capacity", "rl" if arm == "rl" else "opd", s, t, u, seed,
+                            None if arm == "rl" else arm, cap["variant"], lora=cap["lora"],
+                            snapshot_responses=cap.get("snapshot_responses"))
+    lr = v4.get("lr")
+    if lr:
+        for s, t in v4["cells"]:
+            if s not in lr["students"]:
+                continue
+            for u in lr["units"]:
+                for seed in lr["seeds"]:
+                    for value in lr["values"]:
+                        for arm in lr["arms"]:
+                            add("v4-lr", "rl" if arm == "rl" else "opd", s, t, u, seed,
+                                None if arm == "rl" else arm, f"+lr{value:g}", lr=value)
+    return out
+
+
+def v4_tasks(ctx):
+    cfg = ctx.cfg
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    out = []
+    for a in v4_arms(cfg):
+        s, t, u, seed = a["student"], a["teacher"], a["unit"], a["seed"]
+        id = v4_arm_id(a["method"], s, t, u, seed, objective=a["objective"], variant=a["variant"])
+        h = f"handoff/{tag(s)}/s{seed}"
+        opd = a["method"] == "opd"
+        hours = ((e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, t))
+                 * tr["opd"]["updates"] / 128 if opd else e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128)
+        extra = {k: a[k] for k in ("objective", "lr", "lora", "snapshot_responses") if a[k] is not None}
+        if a["lora"]:
+            extra["frozen"] = h          # the handoff adapter stays frozen under the new adapter
+        out.append(task(id, a["block"], "train", deps=[h], hours=hours, gpus=gpus_for(cfg, s, t if opd else None),
+                        plan=a["method"], student=s, teacher=t if opd else None,
+                        condition="T-def" if opd else None, unit=u, seed=seed, start=h, **extra))
+        ev = {k: extra[k] for k in ("lora", "frozen") if k in extra}
+        hours_eval = eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set")))
+        out.append(task(f"{id}/eval", a["block"], "eval", deps=[id], student=s, adapter=id, unit=u,
+                        samples=E["samples"], hours=hours_eval, **ev))
+        for k in a["snapshot_responses"] or ():
+            out.append(task(f"{id}/eval@{k}", a["block"] + "-curve", "eval", deps=[id], student=s, adapter=id,
+                            snapshot=str(k), unit=u, samples=E["samples"], hours=hours_eval, **ev))
     return out
 
 
@@ -592,7 +688,17 @@ def build_plan(ctx, t):
         plan["composition"] = {u: sum(1 for _, m in sequence if m == u) for u in p["units"]}
         return plan
     start = ctx.complete(p["start"])
-    plan["start"] = {"task": p["start"], "adapter": start["adapter"], "sha256": start["adapter_sha256"]}
+    if p.get("frozen"):   # v4 capacity arm: the handoff adapter is frozen in the model, the new adapter starts at B = 0
+        plan["frozen"] = {"task": p["frozen"], "adapter": start["adapter"], "sha256": start["adapter_sha256"]}
+        plan["lora"] = p["lora"]
+    else:
+        plan["start"] = {"task": p["start"], "adapter": start["adapter"], "sha256": start["adapter_sha256"]}
+    if p.get("lr") is not None:
+        plan["lr"] = p["lr"]
+    if p.get("objective") is not None:   # v3 plans carry no key (their plan hashes stay the same)
+        plan["objective"] = p["objective"]
+    if p.get("snapshot_responses"):
+        plan["snapshot_responses"] = list(p["snapshot_responses"])
     method = p["plan"]
     m = tr[method]
     plan["rollout"] = {"samples": m["samples"], "max_new": cfg["lengths"]["rollout"], "tag": "r0"}
@@ -613,7 +719,7 @@ def run_train(ctx, t, out):
         raise RuntimeError(f"{t['id']}: no steps (no verified targets?)")
     p = t["params"]
     runtime = ctx.runtime(student=p["student"], teacher=p.get("teacher") if p["plan"] == "opd" else None,
-                          gpus=t["gpus"])
+                          gpus=t["gpus"], lora=p.get("lora"), frozen=p.get("frozen"))
     return Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier).run()
 
 
@@ -621,11 +727,16 @@ def run_eval(ctx, t, out):
     from .measure import evaluate
     from .train import load_adapter
     p, cfg = t["params"], ctx.cfg
-    runtime = ctx.runtime(student=p["student"])
+    runtime = ctx.runtime(student=p["student"], lora=p.get("lora"), frozen=p.get("frozen"))
     complete = ctx.complete(p["adapter"])
     if complete is None:
         raise RuntimeError(f"{p['adapter']} is not complete")
-    load_adapter(complete["adapter"], runtime, sha256=complete["adapter_sha256"])
+    if p.get("snapshot"):   # v4 learning curve: the adapter saved when the run had used `snapshot` responses
+        snap = complete["snapshots"][p["snapshot"]]
+        load_adapter(snap["adapter"], runtime, sha256=snap["adapter_sha256"])
+        complete = dict(complete, final_policy_hash=snap["policy_hash"])
+    else:
+        load_adapter(complete["adapter"], runtime, sha256=complete["adapter_sha256"])
     problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
     samples = p["samples"]
     summary = evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=samples,

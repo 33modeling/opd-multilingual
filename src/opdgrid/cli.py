@@ -50,6 +50,8 @@ def main(argv=None):
     analyze.add_argument("--out", default=None)
     diag = sub.add_parser("diagnose")
     diag.add_argument("--out", default=None)
+    v4 = sub.add_parser("v4", help="registered analysis of design v4 (reverse KL, capacity, lr, curve)")
+    v4.add_argument("--out", default=None)
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -137,6 +139,17 @@ def main(argv=None):
         for key in ("Q1", "Q2", "Q3"):
             q = result[key]
             print(f"{key} {q.get('status')} estimate={q.get('estimate')} p={q.get('p')} p_holm={q.get('p_holm')}")
+        return
+
+    if args.command == "v4":
+        from .v4 import report, write_v4
+        if not cfg.get("v4"):
+            raise SystemExit("this config has no v4 block (add configs/v4.json)")
+        path, result = write_v4(ctx, args.out)
+        print(report(result["acc"]))
+        print()
+        print(report(result["strict_acc"]))
+        print(path)
         return
 
     if args.command == "diagnose":

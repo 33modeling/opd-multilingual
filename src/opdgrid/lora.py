@@ -33,13 +33,53 @@ class LoRALinear(nn.Module):
         return out + (self.scale * delta).to(out.dtype)
 
 
+class FrozenLoRA(nn.Module):
+    """A Linear plus a frozen earlier adapter (float32 buffers): y = W x + scale * B0 A0 x. Used to start a new adapter
+    of another shape from a trained one without merging into the bf16 weights (a merge would round away most of a
+    small update). Looks like the Linear it wraps (in_features, out_features, weight) so inject() can wrap it."""
+
+    def __init__(self, base, a, b, scale):
+        super().__init__()
+        self.base = base
+        self.in_features, self.out_features = base.in_features, base.out_features
+        self.register_buffer("frozen_A", a.detach().float().to(base.weight.device))
+        self.register_buffer("frozen_B", b.detach().float().to(base.weight.device))
+        self.scale = float(scale)
+
+    @property
+    def weight(self):
+        return self.base.weight
+
+    def forward(self, x):
+        out = self.base(x)
+        delta = (x.to(self.frozen_A.dtype) @ self.frozen_A.t()) @ self.frozen_B.t()
+        return out + (self.scale * delta).to(out.dtype)
+
+
+def attach_frozen(model, state, *, rank, alpha):
+    """Wrap each Linear that has lora_A/lora_B in `state` (names as adapter_state() writes them for an adapter
+    injected straight on the Linear) with FrozenLoRA. Returns the number of wrapped modules."""
+    paths = sorted({k.rsplit(".lora_", 1)[0] for k in state})
+    for path in paths:
+        parent_name, child = path.rsplit(".", 1)
+        parent = model.get_submodule(parent_name)
+        module = getattr(parent, child)
+        if not isinstance(module, nn.Linear):
+            raise ValueError(f"{path}: expected a Linear, found {type(module).__name__}")
+        setattr(parent, child, FrozenLoRA(module, state[path + ".lora_A"], state[path + ".lora_B"], alpha / rank))
+    if not paths:
+        raise ValueError("the frozen adapter state is empty")
+    return len(paths)
+
+
 def inject(model, *, targets=("q_proj", "v_proj"), rank=4, alpha=8, seed=0):
-    """Replace every nn.Linear whose attribute name is in targets; freeze everything else. Returns {name: param}."""
+    """Replace every nn.Linear (or FrozenLoRA) whose attribute name is in targets; freeze everything else.
+    Returns {name: param}."""
     for parameter in model.parameters():
         parameter.requires_grad_(False)
     generator = torch.Generator().manual_seed(int(seed))
     names = sorted(name for name, module in model.named_modules()
-                   if isinstance(module, nn.Linear) and name.rsplit(".", 1)[-1] in targets)
+                   if isinstance(module, (nn.Linear, FrozenLoRA)) and name.rsplit(".", 1)[-1] in targets)
     if not names:
         raise ValueError(f"no Linear modules named {targets}")
     for name in names:

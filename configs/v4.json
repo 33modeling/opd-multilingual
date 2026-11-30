@@ -1,0 +1,23 @@
+{
+ "name": "opdgrid-v4",
+ "note": "design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md), merged over configs/grid.json (+ grid-h100.json and the model pins on H100). The grid block is narrowed to the two v4 cells so the queue lists their v3 runs (already finished: the controls) and the new arms; learning settings, seeds, splits, lengths and the runs directory are the v3 ones.",
+ "grid": {
+  "students": ["Qwen/Qwen3-1.7B", "Qwen/Qwen3-8B"],
+  "teachers": ["Qwen/Qwen3-30B-A3B"],
+  "t_en": null
+ },
+ "eval": {"passk": null},
+ "v4": {
+  "design": "docs/DESIGN-v4-reverse-kl-2026-11-30.md",
+  "cells": [["Qwen/Qwen3-1.7B", "Qwen/Qwen3-30B-A3B"], ["Qwen/Qwen3-8B", "Qwen/Qwen3-30B-A3B"]],
+  "objective": {"arms": ["rkl_sample", "rkl_full"]},
+  "capacity": {"arms": ["rkl_sample", "fkl", "rl"], "variant": "+r32",
+               "lora": {"targets": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+                        "rank": 32, "alpha": 32},
+               "snapshot_responses": [128],
+               "note": "LoRA Without Regret (Thinking Machines 2025): attention-only adapters underperform and distillation needs more capacity than RL; the handoff adapter stays frozen underneath (lora.FrozenLoRA), the new adapter starts at B = 0, lr unchanged (alpha/r = 1 as in that study)"},
+  "lr": {"arms": ["rkl_sample", "fkl", "rl"], "values": [3e-5, 3e-4], "students": ["Qwen/Qwen3-1.7B"],
+         "units": ["gsm8k", "algebra", "mgsm-de"], "seeds": [87, 97],
+         "note": "lr 1e-4 is the v3 value (fkl, rl) and the v4-objective value (rkl_sample); these runs add 3e-5 and 3e-4"}
+ }
+}

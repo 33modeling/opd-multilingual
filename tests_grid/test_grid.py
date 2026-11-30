@@ -362,3 +362,135 @@ def test_model_being_downloaded_is_a_wait_not_a_failure(grid_env, grid_overrides
     left = [t for t in build_queue(ctx) if not ctx.done(t)]
     assert left and all("/4b/" in t["id"] for t in left), [t["id"] for t in left if "/4b/" not in t["id"]][:5]
     assert not any(leases.failed(t) for t in left) and any("WAIT" in x for x in lines)
+
+
+# ================================================================ design v4
+def test_v4_reverse_kl_objectives_match_their_definitions():
+    """rkl_full is sum_v p (log p - log q); the expected gradient of the sampled-token loss (x ~ p) equals the
+    gradient of rkl_full at that position (Thinking Machines on-policy distillation is an unbiased estimate)."""
+    import torch
+    from opdgrid.runtime import _logp_kl_chunk, _logp_rkl_chunk
+    torch.manual_seed(0)
+    V, H = 7, 5
+    h = torch.randn(1, H)
+    weight = torch.randn(V, H, requires_grad=True)
+    logq = torch.randn(1, V).log_softmax(-1)
+    _, rkl = _logp_rkl_chunk(h, weight, None, torch.tensor([0]), logq)
+    p = (h @ weight.t()).log_softmax(-1)
+    manual = (p.exp() * (p - logq)).sum()
+    assert torch.allclose(rkl.sum(), manual, atol=1e-6)
+    _, fkl = _logp_kl_chunk(h, weight, None, torch.tensor([0]), logq)
+    assert torch.allclose(fkl.sum(), (logq.exp() * (logq - p)).sum(), atol=1e-6)
+    full_grad, = torch.autograd.grad(rkl.sum(), weight)
+    expected = torch.zeros_like(weight)
+    for x in range(V):   # exact expectation over the sampled token
+        logp = (h @ weight.t()).log_softmax(-1)[0, x]
+        estimate = logp.detach() - logq[0, x]
+        g, = torch.autograd.grad(estimate * logp, weight)
+        expected += logp.detach().exp() * g
+    assert torch.allclose(expected, full_grad, atol=1e-5)
+
+
+def test_v4_frozen_handoff_adapter_under_a_new_adapter_keeps_the_start_policy(grid_env):
+    """A rank-32-style adapter on every linear layer over the frozen handoff adapter starts at exactly the handoff
+    policy (B = 0) and trains only the new adapter."""
+    import torch
+    from opdgrid import lora
+    from opdgrid.runtime import Runtime
+    m = grid_env["models"]["Qwen3-1.7B"]
+    settings = {"device": "cpu", "dtype": "float32", "lora": {"targets": ["q_proj", "v_proj"], "rank": 4, "alpha": 8},
+                "vocab_chunk": 7, "max_context": 512}
+    a = Runtime({"student": m, "teacher": None}, settings, adapter_seed=1, load_teacher=False)
+    with torch.no_grad():
+        for n, p in lora.adapter_parameters(a.student).items():
+            p.add_(torch.randn_like(p) * 0.05)   # a trained handoff adapter
+    state = lora.adapter_state(a.student)
+    ids = list(range(3, 15))
+    ref = a.sequence_logprob(a.student, ids[:6], ids[6:])
+    big = dict(settings, lora={"targets": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+                               "rank": 8, "alpha": 8})
+    b = Runtime({"student": m, "teacher": None}, big, adapter_seed=2, load_teacher=False,
+                frozen={"state": state, "rank": 4, "alpha": 8})
+    assert torch.allclose(b.sequence_logprob(b.student, ids[:6], ids[6:]), ref, atol=1e-5)
+    names = set(lora.adapter_parameters(b.student))
+    assert any(".k_proj.lora_A" in n for n in names) and any(".down_proj.lora_B" in n for n in names)
+    assert all(not p.requires_grad for n, p in b.student.named_parameters() if "lora_" not in n)
+    assert sum(1 for n, _ in b.student.named_buffers() if n.endswith("frozen_A")) == len(state) // 2
+
+
+def _v4_overrides(env, runs):
+    m = env["models"]
+    cfg = _grid_overrides_v4_base(env, runs)
+    cfg["grid"].update(students=[m["Qwen3-1.7B"]], teachers=[m["Qwen3-30B-A3B"]], units=["mgsm-en", "gsm8k"],
+                       t_en=None)
+    cfg["eval"]["passk"] = None
+    cfg["v4"] = {"design": "docs/DESIGN-v4-reverse-kl-2026-11-30.md",
+                 "cells": [[m["Qwen3-1.7B"], m["Qwen3-30B-A3B"]]],
+                 "objective": {"arms": ["rkl_sample", "rkl_full"]},
+                 "capacity": {"arms": ["rkl_sample", "fkl", "rl"], "variant": "+r32",
+                              "lora": {"targets": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj",
+                                                   "down_proj"], "rank": 4, "alpha": 4},
+                              "snapshot_responses": [4]},
+                 "lr": {"arms": ["rkl_sample", "fkl", "rl"], "values": [3e-4], "students": [m["Qwen3-1.7B"]],
+                        "units": ["gsm8k"], "seeds": [1]}}
+    return cfg
+
+
+def _grid_overrides_v4_base(env, runs):
+    from conftest import _grid_overrides
+    import copy
+    return copy.deepcopy(_grid_overrides(env, runs))
+
+
+def test_v4_queue_end_to_end_controls_arms_curve_and_analysis(grid_env, tmp_path):
+    from opdgrid.analysis import collect as v3_collect
+    from opdgrid.grid import Context, build_plan, build_queue, format_status, load_config, run_queue, status
+    from opdgrid.util import read_json, read_jsonl
+    from opdgrid.v4 import report, write_v4
+    cfg = load_config(overrides=_v4_overrides(grid_env, tmp_path / "runs"))
+    ctx = Context(cfg, root=tmp_path)
+    tasks = build_queue(ctx)
+    ids = {t["id"] for t in tasks}
+    assert "opd/1.7b/30b-a3b/T-def/gsm8k/s1" in ids and "rl/1.7b/gsm8k/s1" in ids   # v3 controls
+    assert "opd/1.7b/30b-a3b/T-def+rkl_sample/gsm8k/s1" in ids and "opd/1.7b/30b-a3b/T-def+rkl_full/mgsm-en/s2" in ids
+    assert "rl+r32/1.7b/gsm8k/s2/eval@4" in ids and "opd/1.7b/30b-a3b/T-def+fkl+r32/mgsm-en/s1/eval@4" in ids
+    assert "rl+lr0.0003/1.7b/gsm8k/s1" in ids and "opd/1.7b/30b-a3b/T-def+rkl_sample+lr0.0003/gsm8k/s1" in ids
+    assert not any("+lr" in i and "s2" in i for i in ids)
+    assert len(ids) == len(tasks)
+    assert run_queue(ctx, log=lambda m: None) == len(tasks)
+    by = {t["id"]: t for t in tasks}
+    v3 = read_json(ctx.runs / "grid" / "opd/1.7b/30b-a3b/T-def/gsm8k/s1" / "plan.json")
+    assert "objective" not in v3 and "frozen" not in v3 and v3["lr"] == cfg["train"]["lr"]   # v3 plan unchanged
+    rk = read_json(ctx.runs / "grid" / "opd/1.7b/30b-a3b/T-def+rkl_sample/gsm8k/s1" / "plan.json")
+    assert rk["objective"] == "rkl_sample" and rk["start"] == v3["start"] and rk["steps"] == v3["steps"]
+    rows = read_jsonl(ctx.runs / "grid" / "opd/1.7b/30b-a3b/T-def+rkl_sample/gsm8k/s1" / "updates.jsonl")
+    assert rows[0]["objective"] == "rkl_sample"
+    v3rows = read_jsonl(ctx.runs / "grid" / "opd/1.7b/30b-a3b/T-def/gsm8k/s1" / "updates.jsonl")
+    assert rows[0]["response_tokens"] == v3rows[0]["response_tokens"]   # same first samples as the v3 control
+    cap = ctx.complete("opd/1.7b/30b-a3b/T-def+fkl+r32/mgsm-en/s1")
+    plan = read_json(ctx.runs / "grid" / "opd/1.7b/30b-a3b/T-def+fkl+r32/mgsm-en/s1" / "plan.json")
+    assert "start" not in plan and plan["frozen"]["task"] == "handoff/1.7b/s1" and plan["lora"]["rank"] == 4
+    assert cap["snapshots"]["4"]["responses"] >= 4 and cap["train_seconds"] > 0
+    rl = ctx.complete("rl+r32/1.7b/gsm8k/s2")
+    assert "4" in rl["snapshots"]
+    lr = read_json(ctx.runs / "grid" / "rl+lr0.0003/1.7b/gsm8k/s1" / "plan.json")
+    assert lr["lr"] == 3e-4 and "objective" not in lr
+    assert build_plan(ctx, by["opd/1.7b/30b-a3b/T-def/gsm8k/s1"]) == v3
+    values = v3_collect(ctx)   # v3 analysis ignores the v4 arms (no key collision with the v3 T-def runs)
+    assert values[("opd", cfg["grid"]["students"][0], cfg["grid"]["teachers"][0], "T-def", "gsm8k", 1)] == \
+        100 * ctx.complete("opd/1.7b/30b-a3b/T-def/gsm8k/s1/eval")["acc"]
+    path, result = write_v4(ctx)
+    acc = result["acc"]
+    assert path.exists() and acc["pairs_expected"] == 4
+    for k in ("R1", "R2"):
+        assert acc["primary"][k]["n"] == 4 and acc["primary"][k]["complete"], acc["primary"][k]
+    assert set(acc["secondary"]) == {"R3", "R4", "R5"} and all(r["n"] == 4 for r in acc["secondary"].values())
+    assert set(acc["table"]["1.7b"]) >= {"start", "fkl", "rl", "rkl_sample", "rkl_full", "rkl_sample+r32", "fkl+r32",
+                                         "rl+r32", "rkl_sample+r32@4", "rl+r32@4", "rl+lr0.0003"}
+    assert acc["lr"]["rl"]["by_lr"]["0.0003"] is not None and acc["curve"]["rl+r32"]["4"] is not None
+    assert acc["table"]["1.7b"]["rkl_sample"]["gpu_hours_per_run"] is not None
+    text = report(acc)
+    print(text)
+    assert "R1" in text and "learning curve" in text and "learning-rate" in text
+    screen = format_status(status(ctx))
+    assert "v4 reverse KL" in screen and "v4 LoRA r32" in screen

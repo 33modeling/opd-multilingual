@@ -1,0 +1,64 @@
+{
+ "name": "prereg-v4",
+ "date": "2026-11-30",
+ "design": "docs/DESIGN-v4-reverse-kl-2026-11-30.md",
+ "registered_before_any_run": true,
+ "after": "v3 size grid finished (2,576/2,576, code ed09c3b); no v4 arm has run",
+ "primary_metric": "lenient pass@1 on E_u (4 samples per item, every item), percentage points",
+ "secondary_metrics": [
+  "strict pass@1"
+ ],
+ "cells": [
+  [
+   "Qwen/Qwen3-1.7B",
+   "Qwen/Qwen3-30B-A3B"
+  ],
+  [
+   "Qwen/Qwen3-8B",
+   "Qwen/Qwen3-30B-A3B"
+  ]
+ ],
+ "units": [
+  "mgsm-en",
+  "mgsm-de",
+  "mgsm-ja",
+  "mgsm-bn",
+  "gsm8k",
+  "algebra",
+  "number_theory",
+  "mbpp",
+  "kc-algorithm"
+ ],
+ "seeds": [
+  87,
+  97,
+  117,
+  127
+ ],
+ "tests": {
+  "R1": "rkl_sample - fkl(v3) over 72 student x unit x seed pairs, one-sided (greater) paired t",
+  "R2": "rkl_sample - rl(v3), one-sided (greater) paired t",
+  "primary_correction": "Holm over R1, R2 at alpha 0.05",
+  "R3": "rkl_full - rkl_sample, two-sided paired t",
+  "R4": "rkl_sample+r32 - rl+r32, one-sided (greater)",
+  "R5": "(rkl_sample+r32 - rkl_sample) - (rl+r32 - rl), one-sided (greater)",
+  "secondary_correction": "Holm over R3, R4, R5 at alpha 0.05",
+  "verdicts": "only when all 72 pairs of a test are present",
+  "sensitivity": "exact sign-flip on the 8 (student, seed) cluster means, reported, not used for verdicts",
+  "descriptive": "learning curve at 128 responses (block B), lr 3e-5/1e-4/3e-4 per method (1.7B, gsm8k, algebra, mgsm-de, seeds 87, 97), measured training GPU-hours, per unit tables"
+ },
+ "no_gates": "every listed task runs; every registered test is reported",
+ "sha256": {
+  "docs/DESIGN-v4-reverse-kl-2026-11-30.md": "7b858ccbfa863cf3c6bdcd82ff7391568324236e2f471634f9b7888eaa1abbbc",
+  "configs/v4.json": "e7e76296c9131239aac711e869a016181acf27e469fc786b7503cf0f34b96659",
+  "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
+  "configs/grid-h100.json": "e29ba50a75e67c3ae93fb78736c5b6eb67bc231b2a7f812e02a1bf692280a635",
+  "src/opdgrid/v4.py": "c73647c6a5c1251637f6027226d48ad9fc3035cb8c2fd06cc92d783dfb1ebc2e",
+  "src/opdgrid/grid.py": "45f36d9f6c5babde5c13e11a5a2134adc9ebbb2d4c086ed014945ad0802b53ac",
+  "src/opdgrid/train.py": "4b53515dc98e1d58a070be3cdcb5264c9269c2bbbe3077da0d1ac5a35714e305",
+  "src/opdgrid/runtime.py": "f2ab4845d8b59b9aaf15854d5e31f649104ca6d1afe7724285dbfaada67ba3c8",
+  "src/opdgrid/lora.py": "88233283493fbb806ba2cc0a9478999820037e9845a70a2f5e48bba836711955",
+  "src/opdgrid/stats.py": "3c34df3109aa19937eb08e26c98f8ad164167a4b86d9dbbdf7abcb293a5f4d0b",
+  "scripts/grid/run.sh": "ccdc4892f659029bf0160babdf6195498598d43b8f3ab941e50f86c799c3dda8"
+ }
+}

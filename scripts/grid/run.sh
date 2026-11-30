@@ -11,6 +11,8 @@
 #   bash scripts/grid/run.sh report     analyze + status + dry-run totals in one file (logs/grid-report-<host>.txt);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
+#   bash scripts/grid/run.sh v4 [status|report|analyze|...]   design v4 (reverse KL, LoRA r32, lr check) in the same
+#                                       runs-grid; models are checked first; the v3 runs of its cells are the controls
 # Workers: GPU pairs for the 2-GPU tasks (large student + 30B-A3B teacher) and single-GPU workers on the rest.
 # PAIRS (default 1 per node) = how many GPU pairs; a pair worker takes 2-GPU tasks first and single tasks when none
 # is ready. Storage: code here, everything else under $OPD_WORK (default /group-volume/<cluster user>/opd-grid).
@@ -18,6 +20,8 @@ set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$REPO"
 [ -f "$REPO/.cluster_env.local.sh" ] && . "$REPO/.cluster_env.local.sh"
+STUDY=grid
+if [ "${1:-}" = v4 ]; then STUDY=v4; shift; fi   # bash scripts/grid/run.sh v4 [status|report|analyze|...]
 ACTION=${1:-all}
 GV=${GROUP_VOLUME:-/group-volume}
 if [ -z "${OPD_USER:-}" ]; then
@@ -49,6 +53,7 @@ PINS=$WORK/model-revisions.json
 [ -f "$PINS" ] || echo '{"model_revisions": {}}' > "$PINS"  # filled by the first model download
 CONFIG=configs/grid.json,configs/grid-h100.json,$PINS
 SMOKE_CONFIG=$CONFIG,configs/grid-smoke.json
+[ "$STUDY" = v4 ] && CONFIG=$CONFIG,configs/v4.json   # design v4: two cells of the v3 grid plus the new arms
 LID_SHA=7e69ec5451bc261cc7844e49e4792a85d7f09c06789ec800fc4a44aec362764e
 log() { echo "$(date +%H:%M:%S) [$HOST] $*"; }
 
@@ -246,7 +251,23 @@ smoke() {
   echo "$(date -Iseconds) $HOST" > "$stamp"
 }
 
-analyze() { "$(python_path)" -m opdgrid --config "$CONFIG" analyze; }
+analyze() {
+  if [ "$STUDY" = v4 ]; then "$(python_path)" -m opdgrid --config "$CONFIG" v4
+  else "$(python_path)" -m opdgrid --config "$CONFIG" analyze; fi
+}
+
+# design v4: every model the queue needs is checked (and fetched if missing) before any GPU work starts; the v3 grid
+# already put 1.7B, 8B and 30B-A3B in $HF_HUB_CACHE, so this normally takes seconds
+fetch_first() {
+  local models
+  models=$("$(python_path)" -c "from opdgrid.grid import load_config
+g = load_config('$CONFIG')['grid']
+print(' '.join(sorted(set(g['students']) | set(g['teachers']) | {g['handoff_teacher']})))")
+  log "models: $models"
+  nice -n 10 "$(python_path)" -m opdgrid.models $models 2>&1 | sed -u "s/^/[download] /" \
+    || { echo "a model could not be fetched; see above" >&2; exit 1; }
+  log "all models present"
+}
 
 case "$ACTION" in
   status) OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status "${@:2}" ;;
@@ -256,17 +277,18 @@ case "$ACTION" in
   analyze) analyze ;;
   diagnose) "$(python_path)" -m opdgrid --config "$CONFIG" diagnose ;;
   report)
-    OUT="$WORK/logs/grid-report-$HOST.txt"
-    { echo "== grid report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
+    OUT="$WORK/logs/$STUDY-report-$HOST.txt"
+    { echo "== $STUDY report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
       echo; echo "== analysis"; analyze 2>&1 || echo "(analysis failed, rc $?)"
-      echo; echo "== diagnosis"; "$(python_path)" -m opdgrid --config "$CONFIG" diagnose 2>&1 || echo "(diagnosis failed, rc $?)"
+      [ "$STUDY" = grid ] && { echo; echo "== diagnosis"; "$(python_path)" -m opdgrid --config "$CONFIG" diagnose 2>&1 || echo "(diagnosis failed, rc $?)"; }
       echo; echo "== status"; OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status 2>&1 || echo "(status failed, rc $?)"
       echo; echo "== measured hours"
       if ls runs-grid/queue-logs/*.jsonl >/dev/null 2>&1 || [ -f runs-grid/queue.log ]; then
         cat runs-grid/queue.log runs-grid/queue-logs/*.jsonl 2>/dev/null | tail -c 200000 || true
       else echo "(no finished task yet)"; fi
       echo; echo "== grid.json"
-      if [ -f runs-grid/analysis/grid.json ]; then head -c 400000 runs-grid/analysis/grid.json; else echo "(none)"; fi
+      J=runs-grid/analysis/grid.json; [ "$STUDY" = v4 ] && J=runs-grid/analysis/v4.json
+      if [ -f "$J" ]; then head -c 400000 "$J"; else echo "(none)"; fi
     } > "$OUT"
     log "report written: $OUT"
     if [ -n "${OPD_REPORT_TO:-}" ]; then
@@ -277,7 +299,7 @@ case "$ACTION" in
     rm -f runs-grid/STOP smoke-runs-grid/STOP
     setup
     PY=$(python_path)
-    prefetch
+    if [ "$STUDY" = v4 ]; then fetch_first; else prefetch; fi
     # the smoke is opt-in (bash scripts/grid/run.sh smoke or SMOKE=1): it needed the 4B and 30B-A3B downloads before
     # any real task could start; a broken cell now only stops its own tasks (2 failures each), the rest keeps running
     if [ "$ACTION" = smoke ] || [ "${SMOKE:-0}" = 1 ]; then smoke; fi

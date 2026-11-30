@@ -34,7 +34,9 @@ def tokenizer_fingerprint(tokenizer):
 
 
 class Runtime:
-    def __init__(self, models, settings, *, adapter_seed, load_teacher=True, load_student=True, gpus=1):
+    def __init__(self, models, settings, *, adapter_seed, load_teacher=True, load_student=True, gpus=1, frozen=None):
+        """frozen: {"state": adapter state, "rank", "alpha"} of an earlier adapter kept frozen under the new one
+        (design v4 capacity arms start from the handoff adapter; see lora.FrozenLoRA)."""
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         self.models, self.settings = models, settings
@@ -64,6 +66,8 @@ class Runtime:
                                                                 revision=rev(models["student"]))
             self.student.to(self.device).eval()
             lora_cfg = settings["lora"]
+            if frozen is not None:
+                lora.attach_frozen(self.student, frozen["state"], rank=frozen["rank"], alpha=frozen["alpha"])
             lora.inject(self.student, targets=tuple(lora_cfg["targets"]), rank=lora_cfg["rank"],
                         alpha=lora_cfg["alpha"], seed=adapter_seed)
             self.initial_adapter = lora.adapter_state(self.student)
@@ -264,7 +268,35 @@ class Runtime:
         mass = rows[:, :width][:, mask[:width]].exp().sum(-1)
         return logq, mass.tolist()
 
-    def student_logprob_and_kl(self, prompt_ids, response_ids, teacher_logq=None):
+    def student_objective(self, prompt_ids, response_ids, teacher_logq, objective="fkl"):
+        """Per-position loss (carries gradients) and per-position divergence record (no gradient) of one response.
+
+        fkl         sum_v q (log q - log p): full-vocabulary forward KL(teacher || student) (design v3).
+        rkl_full    sum_v p (log p - log q): full-vocabulary reverse KL(student || teacher), gradient through p.
+        rkl_sample  Thinking Machines on-policy distillation: advantage a_t = log q(x_t) - log p(x_t) on the token
+                    the student sampled (no gradient through a_t, discount 0), loss_t = -a_t log p(x_t). Its
+                    expected gradient over x_t ~ p equals the gradient of rkl_full at that position; the record is
+                    the one-sample reverse-KL estimate log p(x_t) - log q(x_t).
+        """
+        if objective == "fkl":
+            _, kl = self.student_logprob_and_kl(prompt_ids, response_ids, teacher_logq)
+            return kl, kl.detach()
+        if objective == "rkl_full":
+            _, kl = self.student_logprob_and_kl(prompt_ids, response_ids, teacher_logq, reverse=True)
+            return kl, kl.detach()
+        if objective == "rkl_sample":
+            logp, _ = self.student_logprob_and_kl(prompt_ids, response_ids)
+            tokens = torch.tensor(list(response_ids), device=logp.device)
+            width = teacher_logq.shape[-1]
+            if int(tokens.max()) >= width:
+                raise ValueError("a sampled token is outside the teacher vocabulary")
+            logq = teacher_logq.to(logp.device).float().gather(1, tokens[:, None]).squeeze(1)
+            estimate = (logp.detach() - logq)
+            # loss_t = -a_t log p(x_t) with a_t = log q - log p (detached) = estimate_t * log p(x_t)
+            return estimate * logp, estimate
+        raise ValueError(f"unknown OPD objective {objective!r}")
+
+    def student_logprob_and_kl(self, prompt_ids, response_ids, teacher_logq=None, reverse=False):
         """Student log-prob of each response token and, when teacher_logq is given, the per-position forward KL
         sum_v q(v) (log q(v) - log p(v)). Both carry gradients; computed per vocab_chunk positions with
         activation checkpointing."""
@@ -279,7 +311,8 @@ class Runtime:
                 logps.append(checkpoint(_logp_chunk, h, weight, bias, t, use_reentrant=False))
             else:
                 q = teacher_logq[s:s + self.chunk].to(self.device)
-                lp, kl = checkpoint(_logp_kl_chunk, h, weight, bias, t, q, use_reentrant=False)
+                lp, kl = checkpoint(_logp_rkl_chunk if reverse else _logp_kl_chunk, h, weight, bias, t, q,
+                                    use_reentrant=False)
                 logps.append(lp)
                 kls.append(kl)
         return torch.cat(logps), (torch.cat(kls) if kls else None)
@@ -302,6 +335,17 @@ def _logp_kl_chunk(h, weight, bias, tokens, logq):
     logp = F.linear(h, weight, bias).float().log_softmax(-1)
     width = min(logp.shape[-1], logq.shape[-1])
     kl = (logq[:, :width].exp() * (logq[:, :width] - logp[:, :width])).sum(-1)
+    return logp.gather(1, tokens[:, None]).squeeze(1), kl
+
+
+def _logp_rkl_chunk(h, weight, bias, tokens, logq):
+    logp = F.linear(h, weight, bias).float().log_softmax(-1)
+    width = min(logp.shape[-1], logq.shape[-1])
+    if logp.shape[-1] > width:   # student rows beyond the teacher vocabulary (padding ids): renormalise over the
+        lp = logp[:, :width].log_softmax(-1)   # shared part so p is a distribution on the teacher's support
+    else:
+        lp = logp
+    kl = (lp.exp() * (lp - logq[:, :width].float())).sum(-1)
     return logp.gather(1, tokens[:, None]).squeeze(1), kl
 
 

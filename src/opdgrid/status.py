@@ -32,7 +32,11 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("start", "start eval", "evaluations"), ("opd", "OPD T-def", "tasks (training + its evaluation)"),
           ("t-en", "OPD T-en", "tasks (training + its evaluation)"), ("rl", "RL (GRPO)", "tasks (training + its evaluation)"),
           ("opd-passk", "OPD pass@16", "evaluations"), ("t-en-passk", "T-en pass@16", "evaluations"),
-          ("rl-passk", "RL pass@16", "evaluations"))
+          ("rl-passk", "RL pass@16", "evaluations"),
+          ("v4-objective", "v4 reverse KL", "tasks (training + its evaluation)"),
+          ("v4-capacity", "v4 LoRA r32", "tasks (training + its evaluation)"),
+          ("v4-capacity-curve", "v4 r32 @128", "evaluations"),
+          ("v4-lr", "v4 lr check", "tasks (training + its evaluation)"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}
 ALIVE_SECONDS = 90     # workers rewrite their heartbeat every 15 s
@@ -160,9 +164,9 @@ def parts_of(t):
         return parts[1], seed, "SFT"
     if parts[0] == "start":
         return parts[1], seed, "start"
-    if parts[0] == "rl":
-        return parts[1], seed, "RL"
-    return parts[1], seed, ("T-en" if parts[3] == "T-en" else "T" + parts[2])
+    if parts[0].startswith("rl"):   # rl, rl+r32, rl+lr3e-05 (design v4)
+        return parts[1], seed, "RL" + parts[0][2:]
+    return parts[1], seed, ("T-en" if parts[3] == "T-en" else "T" + parts[2] + parts[3][len("T-def"):])
 
 
 # ================================================================ model

@@ -112,6 +112,7 @@ class Unit:
         steps = self.plan["steps"]
         every = int(self.plan.get("checkpoint_every", 16))
         budget = self.plan.get("rollout_budget")
+        snapshots = {int(x) for x in self.plan.get("snapshot_responses") or ()}
         while step < len(steps):
             left = None if budget is None else budget - sum(r.get("responses", 0) for r in rows)
             if left is not None and left < self.plan["rollout"]["samples"]:
@@ -121,6 +122,11 @@ class Unit:
             rows.append(row)
             step += 1
             self._progress(step, len(steps), rows, budget)
+            used = sum(r.get("responses", 0) for r in rows)
+            for k in snapshots:   # design v4 learning curve: the adapter at the update whose responses first reach k
+                if used - rows[-1].get("responses", 0) < k <= used:   # (same rollout spend for OPD and RL)
+                    save_adapter(self.out / f"adapter@{k}.pt", runtime,
+                                 {"plan_hash": self.plan_hash, "step": step, "responses": used})
             if step % every == 0 or step == len(steps):
                 write_jsonl(self.out / "updates.jsonl", rows)
                 self._checkpoint(optimizer, step)
@@ -132,6 +138,17 @@ class Unit:
                    "start_policy_hash": start_hash, "final_policy_hash": runtime.policy_hash(),
                    "adapter": str(self.out / "adapter.pt"), "adapter_sha256": sha,
                    "records": summarize_updates(rows), "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        if snapshots:
+            summary["snapshots"] = {}
+            for k in sorted(snapshots):
+                path = self.out / f"adapter@{k}.pt"
+                if not path.exists():
+                    raise RuntimeError(f"snapshot at {k} responses is missing ({summary['responses']} used)")
+                state = torch.load(path, map_location="cpu", weights_only=False)
+                summary["snapshots"][str(k)] = {"adapter": str(path), "adapter_sha256": sha256_file(path),
+                                                "policy_hash": state["policy_hash"], "step": state["step"],
+                                                "responses": state["responses"]}
+        summary["train_seconds"] = sum(r.get("seconds", 0.) for r in rows)
         write_json(complete, summary)
         for name in ("latest.pt", "latest.json"):
             (self.out / name).unlink(missing_ok=True)
@@ -245,10 +262,12 @@ class Unit:
             if not s["response_ids"]:
                 continue
             labels = segments(runtime.tokenizer, s["response_ids"], self.eos, unit=unit, first=first)
-            logp, kl = runtime.student_logprob_and_kl(prompt, s["response_ids"], logq)
-            loss = kl.mean() / len(samples)
+            objective, record = runtime.student_objective(prompt, s["response_ids"], logq,
+                                                          self.plan.get("objective", "fkl"))
+            loss = objective.mean() / len(samples)
             loss.backward()
-            detached = kl.detach().cpu().tolist()
+            kl = record
+            detached = record.cpu().tolist()
             for value, lab in zip(detached, labels):
                 kl_seg[lab] += value
                 tok_seg[lab] += 1
@@ -258,6 +277,7 @@ class Unit:
         norm = self._finish(optimizer) if losses else None
         rewards = [s["score"]["strict"] for s in samples]
         return {"item": spec["item"], "unit": unit, "cycle": spec.get("cycle", 0), "condition": condition,
+                "objective": self.plan.get("objective", "fkl"),
                 "responses": len(samples), "loss": sum(losses) / len(losses) if losses else None,
                 "kl_mean": sum(kl_means) / len(kl_means) if kl_means else None,
                 "kl_by_segment": kl_seg, "tokens_by_segment": tok_seg,
