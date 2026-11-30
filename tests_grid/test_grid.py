@@ -290,3 +290,65 @@ def test_single_gpu_worker_does_not_wait_for_two_gpu_work_nobody_can_run(tmp_pat
         assert not worker.is_alive(), "1-GPU worker waited for 2-GPU work with no 2-GPU worker alive"
     finally:
         grid.build_queue = original
+
+
+def test_model_download_on_demand_lock_and_stall_restart(tmp_path, monkeypatch):
+    """Missing models are downloaded by the task under a shared lock; a held lock is a wait, not a failure; a
+    download whose bytes stop growing is killed and started again."""
+    import os
+    from opdgrid import models
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    monkeypatch.setenv("OPDGRID_FETCH", "1")
+    lock = models.state_dir() / "Qwen--Qwen3-8B.lock"
+    lock.mkdir()
+    (lock / "owner").write_text("othernode 1\n")
+    with pytest.raises(models.ModelWait):
+        models.ensure("Qwen/Qwen3-8B")
+    (lock / "owner").write_text(f"{models.HOST} 999999999\n")     # dead process on this host: taken at once
+    blob = tmp_path / "hub" / "models--Qwen--Qwen3-8B"
+    first = tmp_path / "first"
+    stalls = ("import os, sys, time\n"
+              f"blob, first = {str(blob)!r}, {str(first)!r}\n"
+              "os.makedirs(blob, exist_ok=True)\n"
+              "if not os.path.exists(first):\n"
+              "    open(first, 'w').close(); time.sleep(60)\n"      # first try: stuck, never grows
+              "open(os.path.join(blob, 'w.safetensors'), 'wb').write(b'x' * 100000)\n"
+              "print('{\"revision\": \"abc123\"}')\n")
+    lines = []
+    rev = models.download("Qwen/Qwen3-8B", log=lines.append, stall=0.5, tick=0.2, child_code=stalls)
+    assert rev == "abc123" and models.ready("Qwen/Qwen3-8B") == "abc123" and not lock.exists()
+    assert any("stuck" in x for x in lines), lines
+    assert models.ensure("Qwen/Qwen3-8B") == "abc123"
+    with pytest.raises(RuntimeError):
+        models.ensure("Qwen/Qwen3-8B", "different")
+    assert models.ensure(str(tmp_path / "local" / "Qwen3-4B"), "r0") == "r0"   # local paths are never fetched
+    missing = "import sys; print('huggingface_hub.errors.RepositoryNotFoundError: 404'); sys.exit(1)\n"
+    with pytest.raises(models.ModelMissing):
+        models.download("Qwen/Nope-1B", log=lines.append, tick=0.2, child_code=missing)
+    monkeypatch.delenv("OPDGRID_FETCH")
+    assert models.ensure("Qwen/Qwen3-14B", "r1") == "r1"                # off outside run.sh
+
+
+def test_model_being_downloaded_is_a_wait_not_a_failure(grid_env, grid_overrides, tmp_path, monkeypatch):
+    """A task whose model is still downloading (on another node) is skipped without a failure record; the worker
+    runs every other task meanwhile."""
+    from opdgrid import models
+    from opdgrid.grid import Context, build_queue, load_config, run_queue
+    from opdgrid.lease import Leases
+    over = grid_overrides(grid_env, tmp_path / "runs")
+    slow = str(tmp_path / "downloading" / "Qwen3-4B")
+    over["grid"]["teachers"] = over["grid"]["teachers"] + [slow]
+    real = models.ensure
+
+    def ensure(repo, revision=None, **kw):
+        if repo == slow:
+            raise models.ModelWait(f"{repo} is being downloaded on othernode")
+        return real(repo, revision, **kw)
+    monkeypatch.setattr(models, "ensure", ensure)
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    leases = Leases(ctx.runs)
+    lines = []
+    run_queue(ctx, log=lines.append, leases=leases, wait=False, poll=0.2)
+    left = [t for t in build_queue(ctx) if not ctx.done(t)]
+    assert left and all("/4b/" in t["id"] for t in left), [t["id"] for t in left if "/4b/" not in t["id"]][:5]
+    assert not any(leases.failed(t) for t in left) and any("WAIT" in x for x in lines)

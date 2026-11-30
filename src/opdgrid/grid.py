@@ -128,7 +128,15 @@ class Context:
             from .runtime import Runtime
             self._runtime.clear()
             self._gc()
-            models = {"student": student, "teacher": teacher, "revisions": self.cfg.get("model_revisions") or {}}
+            from .models import ensure
+            revisions = dict(self.cfg.get("model_revisions") or {})
+            for repo in (student, teacher):     # downloads a missing model first (run.sh: OPDGRID_FETCH=1)
+                if repo is not None:
+                    self.report(stage=f"model {repo}")
+                    rev = ensure(repo, revisions.get(repo), log=getattr(self, "log", print))
+                    if rev:
+                        revisions[repo] = rev
+            models = {"student": student, "teacher": teacher, "revisions": revisions}
             self._runtime[key] = Runtime(models, self.cfg["runtime"], adapter_seed=stable_seed(0, "adapter"),
                                          load_student=student is not None, load_teacher=teacher is not None, gpus=gpus)
         self._runtime[key].on_batch = lambda done, total: self.report(stage="sampling", done=done, total=total)
@@ -256,6 +264,9 @@ def dry_run(ctx):
     return {"tasks": tasks, "lines": lines, "blocks": blocks, "total_gpu_hours": total, "remaining_gpu_hours": left}
 
 
+from .models import ModelWait  # noqa: E402
+
+
 class LowDisk(RuntimeError):
     """Not a task failure: the worker waits for space instead of recording a failure."""
 
@@ -269,6 +280,18 @@ def family(t):
 def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
     """First ready task that fits `gpus`; tasks that need exactly `gpus` come first, and tasks of a family that
     failed on this worker (`avoid`) only when nothing else is ready."""
+    from . import models
+    have = {}
+
+    def missing(t):   # a model of this task is not downloaded yet (OPDGRID_FETCH=1): ready work first
+        if not models.enabled():
+            return False
+        names = [n for n in (t["params"].get("student"), t["params"].get("teacher")) if models.is_hub_id(n)]
+        for n in names:
+            if n not in have:
+                have[n] = models.ready(n) is not None
+        return not all(have[n] for n in names)
+
     best = {}
     for t in tasks:
         if t["gpus"] > gpus or ctx.done(t) or (t["pair"], t["id"]) in skip:
@@ -276,8 +299,8 @@ def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
         if leases is not None and (leases.failed(t) or leases.held(t)):
             continue
         if all(ctx.complete(d) is not None for d in t["deps"]):
-            rank = (family(t) in avoid, t["gpus"] != gpus)
-            if rank == (False, False):
+            rank = (family(t) in avoid, missing(t), t["gpus"] != gpus)
+            if rank == (False, False, False):
                 return t
             best.setdefault(rank, t)
     return best[min(best)] if best else None
@@ -345,6 +368,7 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
 
 def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_streak):
     finished, streak, skip, avoid, failed_families = 0, 0, set(), set(), set()
+    ctx.log = log
     while max_tasks is None or finished < max_tasks:
         if stop_file and Path(stop_file).exists():
             log(f"stop file {stop_file} found; stopping")
@@ -392,6 +416,12 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         except LowDisk as error:
             log(f"WAIT  {error}; retrying in {poll:.0f} s (not counted as a failure)")
             time.sleep(poll)
+            continue
+        except ModelWait as error:
+            # another node is downloading this model, or the download failed for now: run other work meanwhile
+            log(f"WAIT  {t['id']}: {error} (not counted as a failure; other tasks first)")
+            skip.add((t["pair"], t["id"]))
+            avoid.add(family(t))
             continue
         except Exception as error:  # noqa: BLE001 - recorded, then the worker moves on
             if leases is None:

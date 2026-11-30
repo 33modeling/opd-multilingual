@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Size grid (docs/DESIGN-v3-size-grid-2026-11-29.md) on H100 nodes. The same command on every node:
-#   bash scripts/grid/run.sh            setup (once, shared) -> GPU check -> smoke (once) -> workers -> analysis
+#   bash scripts/grid/run.sh            setup (once, shared, minutes) -> workers at once (models download in the
+#                                       background and on demand) -> analysis; SMOKE=1 runs the smoke first
 #   bash scripts/grid/run.sh status [--watch [s]] [--all-nodes]   time left (KST), stages, every unfinished task by
 #                                       what happens next, student x seed x method grid, nodes (V8 status layout)
 #   bash scripts/grid/run.sh smoke      the smoke queue only (real models, 3 units, few updates; not results)
@@ -36,6 +37,7 @@ RT=$WORK/runtime/$(id -un)/$HOST
 mkdir -p "$WORK/runs-grid" "$WORK/smoke-runs-grid" "$WORK/logs" "$WORK/assets" "$WORK/hf" "$WORK/pylib" "$RT/home" "$RT/tmp" "$RT/cache"
 export HOME=$RT/home TMPDIR=$RT/tmp XDG_CACHE_HOME=$RT/cache PIP_CACHE_DIR=$RT/cache/pip
 export HF_HOME=$WORK/hf HF_HUB_CACHE=$WORK/hf/hub HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
+export OPDGRID_FETCH=1   # a task downloads a missing model itself (src/opdgrid/models.py); setup does not wait for all
 export HF_HUB_DISABLE_TELEMETRY=1 TOKENIZERS_PARALLELISM=false PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-4} MKL_NUM_THREADS=${MKL_NUM_THREADS:-4}
 export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
@@ -70,13 +72,14 @@ code_pytest() {
 
 setup_python() {
   local py venv=$WORK/.venv-cu126
+  log "setup: python environment"
   py=$(python_path)
   if [ -z "$py" ] || ! "$py" -c "import torch, transformers, numpy, fasttext" 2>/dev/null; then
     [ -x "$venv/bin/python" ] || "${BASE_PYTHON:-python3}" -m venv "$venv"
-    "$venv/bin/pip" install -q --upgrade pip
-    "$venv/bin/pip" install -q -c constraints/h100-cu126.txt torch --index-url https://download.pytorch.org/whl/cu126 \
+    "$venv/bin/pip" install -q --timeout 60 --retries 5 --upgrade pip
+    "$venv/bin/pip" install -q --timeout 60 --retries 5 -c constraints/h100-cu126.txt torch --index-url https://download.pytorch.org/whl/cu126 \
         --extra-index-url https://pypi.org/simple
-    "$venv/bin/pip" install -q -c constraints/h100-cu126.txt transformers numpy huggingface-hub safetensors \
+    "$venv/bin/pip" install -q --timeout 60 --retries 5 -c constraints/h100-cu126.txt transformers numpy huggingface-hub safetensors \
         tokenizers fasttext-wheel pytest
     py=$venv/bin/python
   fi
@@ -98,15 +101,6 @@ fetch_lid() {
     fi
   done
   echo "could not fetch lid.176.bin; copy it to $target" >&2; exit 1
-}
-
-fetch_models() {
-  local py=$1 endpoint
-  for endpoint in "$HF_ENDPOINT" https://huggingface.co; do
-    if HF_ENDPOINT=$endpoint "$py" scripts/grid/prefetch_models.py --config configs/grid.json,configs/grid-h100.json --pins "$PINS"; then return; fi
-    log "model download via $endpoint failed"
-  done
-  echo "model download failed; copy the snapshots into $HF_HUB_CACHE" >&2; exit 1
 }
 
 check_data() {
@@ -155,10 +149,11 @@ setup() {
   trap 'kill '"$beat"' 2>/dev/null || true; rm -rf "'"$lock"'"' EXIT
   setup_python
   local py; py=$(python_path)
+  log "setup: language identifier"
   fetch_lid
-  fetch_models "$py"
+  log "setup: data check"
   check_data "$py"
-  log "CPU tests (tests_grid)"
+  log "setup: CPU tests (tests_grid, about a minute); models are downloaded by the tasks that need them"
   if ! nice -n 10 "$py" -m pytest -q -p no:cacheprovider -o addopts="" tests_grid > "$WORK/logs/cpu-tests-$HOST.log" 2>&1; then
     tail -30 "$WORK/logs/cpu-tests-$HOST.log"; echo "CPU tests failed (log above)" >&2; exit 1
   fi
@@ -174,13 +169,31 @@ gpus() {
   nvidia-smi --query-gpu=index --format=csv,noheader | tr '\n' ' '
 }
 
+# Background download on each node: the handoff teacher (30B-A3B, needed by the first tasks) first, then smallest
+# first; a model another node is downloading is skipped and
+# checked again later, so nodes split the downloads. Workers start at once and take tasks whose models are ready
+# (a task whose model is missing downloads it itself). Log: $WORK/logs/prefetch-<host>.log
+PREFETCH=
+prefetch() {
+  local models
+  models=$("$(python_path)" -c "from opdgrid.grid import load_config
+g = load_config('$CONFIG')['grid']
+order = ['0.6B', '1.7B', '4B', '8B', '14B', '30B-A3B']
+m = set(g['students']) | set(g['teachers']) | {g['handoff_teacher']} | ({g['t_en']['teacher']} if g.get('t_en') else set())
+first = [g['handoff_teacher']]   # every task waits on its targets, so the handoff teacher comes first
+print(' '.join(first + sorted(m - set(first), key=lambda r: next((i for i, o in enumerate(order) if r.endswith('-' + o)), 99))))")
+  ( exec setsid nice -n 10 ionice -c3 "$(python_path)" -m opdgrid.models $models ) \
+    > >(trap '' INT; tee -a "$WORK/logs/prefetch-$HOST.log" | sed -u "s/^/[download] /") 2>&1 &
+  PREFETCH=$!
+}
+
 queue_cmd() { local config=$1; shift; "$(python_path)" -m opdgrid --config "$config" queue "$@"; }
 
 PIDS=()
 stop_workers() {
   trap - INT TERM
   log "stopping workers on this node"
-  for pid in "${PIDS[@]:-}"; do [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true; done
+  for pid in "${PIDS[@]:-}" $PREFETCH; do [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
   exit 130
 }
@@ -261,10 +274,14 @@ case "$ACTION" in
     rm -f runs-grid/STOP smoke-runs-grid/STOP
     setup
     PY=$(python_path)
-    if [ "$ACTION" != workers ] && [ "${SKIP_SMOKE:-0}" != 1 ]; then smoke; fi
+    prefetch
+    # the smoke is opt-in (bash scripts/grid/run.sh smoke or SMOKE=1): it needed the 4B and 30B-A3B downloads before
+    # any real task could start; a broken cell now only stops its own tasks (2 failures each), the rest keeps running
+    if [ "$ACTION" = smoke ] || [ "${SMOKE:-0}" = 1 ]; then smoke; fi
     [ "$ACTION" = smoke ] && exit 0
     log "real queue (config $CONFIG)"
     run_workers "$CONFIG" queue || true
+    [ -n "$PREFETCH" ] && kill -TERM "$PREFETCH" 2>/dev/null || true
     queue_cmd "$CONFIG" status
     left=$(unfinished "$CONFIG")
     if [ -z "$left" ]; then log "queue finished; analysis"

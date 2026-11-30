@@ -997,6 +997,14 @@ def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=Non
     # 5. nodes
     wanted = sum(r["state"] in ("running", "ready", "retrying") for r in records)
     out += node_lines(model, width, wanted, all_nodes)
+    try:
+        from .models import downloads
+        flying = downloads()
+    except Exception:  # noqa: BLE001 - status never fails on this
+        flying = []
+    for d in flying:
+        total = f"/{d['total_gb']:.0f}" if d.get("total_gb") else ""
+        out.append(clip(paint(f"   download {d['repo']} on {d['host']}: {d['gb']:.1f}{total} GB", "warn"), width))
 
     out += [""] + health_lines(model, width, root or Path(__file__).resolve().parents[2])
     recent = recent_lines(model, width)

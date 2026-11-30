@@ -96,8 +96,13 @@ def main(argv=None):
             signal.signal(signal.SIGTERM, interrupt)
             signal.signal(signal.SIGINT, interrupt)
             name = leases.worker
-            run_queue(ctx, max_tasks=args.max_tasks, stop_file=stop, leases=leases, wait=args.wait, gpus=gpus,
-                      log=lambda m: print(f"{time.strftime('%H:%M:%S')} [{name} {gpus}gpu] {m}", flush=True))
+            say = lambda m: print(f"{time.strftime('%H:%M:%S')} [{name} {gpus}gpu] {m}", flush=True)  # noqa: E731
+            try:
+                run_queue(ctx, max_tasks=args.max_tasks, stop_file=stop, leases=leases, wait=args.wait, gpus=gpus,
+                          log=say)
+            except KeyboardInterrupt as stopped:   # leases were released in run_queue's finally blocks
+                say(f"stopped ({stopped}); task leases released")
+                raise SystemExit(130)
         elif args.action == "retry-failed":
             print(f"cleared {leases.clear_failures()} failure record(s)")
         else:

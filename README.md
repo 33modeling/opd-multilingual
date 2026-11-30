@@ -93,7 +93,7 @@ pre-registration: `configs/prereg-grid.json`). One package merges the shared cod
 
     PYTHONPATH=src python -m opdgrid --config configs/grid-h100.json queue dry-run
     PYTHONPATH=src python -m pytest -q -o addopts="" tests_grid
-    bash scripts/grid/run.sh          # H100 nodes: setup, smoke, workers (GPU pairs for the 2-GPU tasks), analysis
+    bash scripts/grid/run.sh          # H100 nodes: setup (minutes), workers at once (models download in the background and on demand; GPU pairs for the 2-GPU tasks), analysis; SMOKE=1 runs the smoke first
 
 ## Data licenses
 
