@@ -109,6 +109,16 @@ def test_queue_end_to_end_equal_budget_and_analysis(grid_env, grid_overrides, tm
         assert result[key]["status"] in ("fitted", "insufficient"), (key, result[key])
     assert result["Q1"]["status"] == "fitted" and result["Q3"]["status"] == "fitted"
     assert set(result["records"]) >= {"opd/0.6b", "rl/0.6b", "opd/1.7b", "rl/1.7b"}
+    from opdgrid.diagnose import report, write_diagnosis
+    path, diag = write_diagnosis(ctx, workers=2)
+    assert path.exists() and diag["runs"] > 0
+    assert any(k.startswith("OPD T-def | ") for k in diag["method_student"]) and "RL | 0.6b" in diag["method_student"]
+    assert any(k.startswith("OPD T-def | ") for k in diag["by_unit"]) and diag["train_opd_by_unit"]
+    text = report(diag)
+    print(text)
+    assert "1. method x student" in text and "5. across" in text
+    assert any(v["rollout_trunc"] is not None for v in diag["train_opd_by_unit"].values())
+    assert any(v["kl_share"] for v in diag["train_opd_by_unit"].values())
 
 
 def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):

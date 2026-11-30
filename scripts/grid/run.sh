@@ -7,6 +7,7 @@
 #   bash scripts/grid/run.sh smoke      the smoke queue only (real models, 3 units, few updates; not results)
 #   bash scripts/grid/run.sh workers    the real queue only
 #   bash scripts/grid/run.sh analyze    runs-grid/analysis/grid.json (cells, Q1-Q3, Holm)
+#   bash scripts/grid/run.sh diagnose   exploratory: why OPD falls below the start and RL (also in report)
 #   bash scripts/grid/run.sh report     analyze + status + dry-run totals in one file (logs/grid-report-<host>.txt);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
@@ -253,10 +254,12 @@ case "$ACTION" in
   stop) touch runs-grid/STOP smoke-runs-grid/STOP
         log "STOP created (runs-grid, smoke-runs-grid): every worker on every node stops after its current task" ;;
   analyze) analyze ;;
+  diagnose) "$(python_path)" -m opdgrid --config "$CONFIG" diagnose ;;
   report)
     OUT="$WORK/logs/grid-report-$HOST.txt"
     { echo "== grid report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
       echo; echo "== analysis"; analyze 2>&1 || echo "(analysis failed, rc $?)"
+      echo; echo "== diagnosis"; "$(python_path)" -m opdgrid --config "$CONFIG" diagnose 2>&1 || echo "(diagnosis failed, rc $?)"
       echo; echo "== status"; OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status 2>&1 || echo "(status failed, rc $?)"
       echo; echo "== measured hours"
       if ls runs-grid/queue-logs/*.jsonl >/dev/null 2>&1 || [ -f runs-grid/queue.log ]; then

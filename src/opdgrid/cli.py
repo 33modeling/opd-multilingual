@@ -6,6 +6,7 @@
   queue status          per block: done / ready / waiting / failed, running tasks
   queue retry-failed    clear failure records
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
+  diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   prompts               print every prompt text
 Data: the processed files of both studies are read as they are (python -m mlopd data build; in mathcode/:
 python -m mcopd data build).
@@ -47,6 +48,8 @@ def main(argv=None):
     queue.add_argument("--all-nodes", action="store_true", help="status: also list gone and finished workers")
     analyze = sub.add_parser("analyze")
     analyze.add_argument("--out", default=None)
+    diag = sub.add_parser("diagnose")
+    diag.add_argument("--out", default=None)
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -134,6 +137,13 @@ def main(argv=None):
         for key in ("Q1", "Q2", "Q3"):
             q = result[key]
             print(f"{key} {q.get('status')} estimate={q.get('estimate')} p={q.get('p')} p_holm={q.get('p_holm')}")
+        return
+
+    if args.command == "diagnose":
+        from .diagnose import report, write_diagnosis
+        path, result = write_diagnosis(ctx, args.out)
+        print(report(result))
+        print(path)
         return
 
 
