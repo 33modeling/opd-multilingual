@@ -49,8 +49,8 @@
  },
  "no_gates": "every listed task runs; every registered test is reported",
  "sha256": {
-  "docs/DESIGN-v4-reverse-kl-2026-11-30.md": "7b858ccbfa863cf3c6bdcd82ff7391568324236e2f471634f9b7888eaa1abbbc",
-  "configs/v4.json": "e7e76296c9131239aac711e869a016181acf27e469fc786b7503cf0f34b96659",
+  "docs/DESIGN-v4-reverse-kl-2026-11-30.md": "0a076c4660e37d12bd44b80263d3c965941673681218ca35b0c337a33bce18eb",
+  "configs/v4.json": "ff1217df5cc940ba0c0eefa4d30597afe5f0c4b126c184ed4078b217155bc556",
   "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
   "configs/grid-h100.json": "e29ba50a75e67c3ae93fb78736c5b6eb67bc231b2a7f812e02a1bf692280a635",
   "src/opdgrid/v4.py": "c73647c6a5c1251637f6027226d48ad9fc3035cb8c2fd06cc92d783dfb1ebc2e",
@@ -59,6 +59,9 @@
   "src/opdgrid/runtime.py": "f2ab4845d8b59b9aaf15854d5e31f649104ca6d1afe7724285dbfaada67ba3c8",
   "src/opdgrid/lora.py": "88233283493fbb806ba2cc0a9478999820037e9845a70a2f5e48bba836711955",
   "src/opdgrid/stats.py": "3c34df3109aa19937eb08e26c98f8ad164167a4b86d9dbbdf7abcb293a5f4d0b",
-  "scripts/grid/run.sh": "ccdc4892f659029bf0160babdf6195498598d43b8f3ab941e50f86c799c3dda8"
- }
+  "scripts/grid/run.sh": "9cb419acf991ad1fcb0e948318674fb6abd595cc8b21f235df8657f27dcd3acc"
+ },
+ "amendments": [
+  "v4.1 (2026-11-30, before any v4 run): configs/v4.json no longer narrows the grid; scripts/grid/run.sh always adds the v4 arms to the v3 queue (no 'v4' argument). Arms, plans, tests and analysis unchanged."
+ ]
 }
