@@ -226,7 +226,7 @@ run_workers() {
     ( CUDA_VISIBLE_DEVICES=$ids exec setsid nice -n 5 "$py" -m opdgrid --config "$config" queue worker --wait 2>&1 ) \
       > >(trap '' INT; tee -a "$logf" | sed -u "s/^/[gpu$ids] /") &
     PIDS+=($!)
-    sleep 20
+    sleep 3   # was 20 s per worker (2+ minutes before the last GPU of a node started)
   done
   log "${#PIDS[@]} workers started ($name); logs: $WORK/logs/$name-$HOST-*"
   local rc=0

@@ -115,12 +115,28 @@ class Context:
     def dir(self, t):
         return self.runs / t["pair"] / t["id"]
 
+    # A finished task stays finished, so a positive answer is kept per process: every queue pass used to stat each
+    # COMPLETE.json again (about 3,600 finished v3/v4 tasks before the first v5 task, on NFS, in every worker of
+    # every node), which kept workers in their first scan for minutes.
     def done(self, t):
-        return (self.dir(t) / "COMPLETE.json").exists()
+        key = (t["pair"], t["id"])
+        cache = self.__dict__.setdefault("_done", set())
+        if key in cache:
+            return True
+        if (self.dir(t) / "COMPLETE.json").exists():
+            cache.add(key)
+            return True
+        return False
 
     def complete(self, id):
+        cache = self.__dict__.setdefault("_complete", {})
+        if id in cache:
+            return cache[id]
         path = self.runs / PAIR / id / "COMPLETE.json"
-        return read_json(path) if path.exists() else None
+        if not path.exists():
+            return None
+        cache[id] = read_json(path)
+        return cache[id]
 
     def runtime(self, *, student=None, teacher=None, gpus=1, lora=None, frozen=None):
         """lora: adapter settings replacing runtime.lora (design v4 capacity arms); frozen: id of a finished train
