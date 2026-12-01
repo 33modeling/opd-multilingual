@@ -697,6 +697,7 @@ def grid_lines(model, width):
     students = sorted({r["student"] for r in records if r["student"]}, key=size_key)
     seeds = sorted({r["seed"] for r in records if r["seed"] is not None})
     cols = list(COLUMNS_FIXED)
+    cols += sorted({r["col"] for r in records if r["col"].startswith("RL+")})   # design v4 RL arms (rl+r32, rl+lr...)
     teachers = sorted({r["col"] for r in records if r["col"].startswith("T") and r["col"] != "T-en"},
                       key=lambda c: size_key(c[1:]))
     cols += teachers + (["T-en"] if any(r["col"] == "T-en" for r in records) else [])

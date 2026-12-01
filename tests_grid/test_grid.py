@@ -492,5 +492,7 @@ def test_v4_queue_end_to_end_controls_arms_curve_and_analysis(grid_env, tmp_path
     text = report(acc)
     print(text)
     assert "R1" in text and "learning curve" in text and "learning-rate" in text
-    screen = format_status(status(ctx))
+    screen = format_status(status(ctx), gpus=[], host="here", width=200)
     assert "v4 reverse KL" in screen and "v4 LoRA r32" in screen
+    assert "RL+r32" in screen and "RL+lr0.0003" in screen   # v4 RL arms have their own grid columns
+    assert "screen counts disagree" not in screen, screen
