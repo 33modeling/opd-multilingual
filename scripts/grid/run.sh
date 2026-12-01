@@ -11,7 +11,8 @@
 #   bash scripts/grid/run.sh report     analyze + status + dry-run totals in one file (logs/grid-report-<host>.txt);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
-# Design v4 (reverse KL, LoRA r32, lr check, configs/v4.json) is part of the same queue: the plain commands above run,
+# Designs v4 (reverse KL, LoRA r32, lr check, configs/v4.json) and v5 (reverse KL in the other 13 cells, configs/v5.json)
+# are part of the same queue: the plain commands above run,
 # show and analyse it; the finished v3 runs are its controls. Models are checked before any GPU work.
 # Workers: GPU pairs for the 2-GPU tasks (large student + 30B-A3B teacher) and single-GPU workers on the rest.
 # PAIRS (default 1 per node) = how many GPU pairs; a pair worker takes 2-GPU tasks first and single tasks when none
@@ -53,6 +54,7 @@ PINS=$WORK/model-revisions.json
 CONFIG=configs/grid.json,configs/grid-h100.json,$PINS
 SMOKE_CONFIG=$CONFIG,configs/grid-smoke.json
 CONFIG=$CONFIG,configs/v4.json   # design v4 arms join the same queue (the finished v3 grid runs are their controls)
+CONFIG=$CONFIG,configs/v5.json   # design v5: reverse KL in the other 13 T-def cells, same queue (v3 runs are its controls)
 LID_SHA=7e69ec5451bc261cc7844e49e4792a85d7f09c06789ec800fc4a44aec362764e
 log() { echo "$(date +%H:%M:%S) [$HOST] $*"; }
 
@@ -253,6 +255,7 @@ smoke() {
 analyze() {
   "$(python_path)" -m opdgrid --config "$CONFIG" analyze
   echo; "$(python_path)" -m opdgrid --config "$CONFIG" v4
+  echo; "$(python_path)" -m opdgrid --config "$CONFIG" v5
 }
 
 # every model the queue needs is checked (and fetched if missing) before any GPU work starts; the v3 grid already put
@@ -286,7 +289,7 @@ case "$ACTION" in
         cat runs-grid/queue.log runs-grid/queue-logs/*.jsonl 2>/dev/null | tail -c 200000 || true
       else echo "(no finished task yet)"; fi
       echo; echo "== grid.json"
-      for J in runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
+      for J in runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
         echo "-- $J"; if [ -f "$J" ]; then head -c 300000 "$J"; else echo "(none)"; fi; done
     } > "$OUT"
     log "report written: $OUT"

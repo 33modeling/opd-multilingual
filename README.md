@@ -95,6 +95,8 @@ pre-registration: `configs/prereg-grid.json`). One package merges the shared cod
     PYTHONPATH=src python -m pytest -q -o addopts="" tests_grid
 
 Design v4 (`docs/DESIGN-v4-reverse-kl-2026-11-30.md`, registered in `configs/prereg-v4.json`, tag `prereg-v4`): reverse-KL OPD (Thinking Machines sampled-token and full-vocabulary), LoRA r32 on every linear layer, a learning-rate check and a 128-response learning curve in the 1.7B and 8B x 30B-A3B cells, against the v3 forward-KL OPD and RL runs. H100: the plain `bash scripts/grid/run.sh` runs it with the grid (models checked before any GPU work), `run.sh status`, `run.sh report`; analysis `python -m opdgrid --config configs/grid.json,configs/v4.json v4`.
+
+Design v5 (`docs/DESIGN-v5-reverse-kl-all-cells-2026-12-01.md`, `configs/prereg-v5.json`, tag `prereg-v5`): the sampled-token reverse KL in the other 13 T-def cells of the grid, so all 15 cells have it; registered equivalence test with RL (margin 1 pp) and size slopes. Same plain commands (`run.sh`, `run.sh status`, `run.sh report`); analysis `python -m opdgrid --config configs/grid.json,configs/v4.json,configs/v5.json v5`.
     bash scripts/grid/run.sh          # H100 nodes: setup (minutes), workers at once (models download in the background and on demand; GPU pairs for the 2-GPU tasks), analysis; SMOKE=1 runs the smoke first
 
 ## Data licenses

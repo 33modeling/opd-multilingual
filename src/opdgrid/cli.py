@@ -52,6 +52,8 @@ def main(argv=None):
     diag.add_argument("--out", default=None)
     v4 = sub.add_parser("v4", help="registered analysis of design v4 (reverse KL, capacity, lr, curve)")
     v4.add_argument("--out", default=None)
+    v5 = sub.add_parser("v5", help="registered analysis of design v5 (reverse KL in every T-def cell)")
+    v5.add_argument("--out", default=None)
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -146,6 +148,17 @@ def main(argv=None):
         if not cfg.get("v4"):
             raise SystemExit("this config has no v4 block (add configs/v4.json)")
         path, result = write_v4(ctx, args.out)
+        print(report(result["acc"]))
+        print()
+        print(report(result["strict_acc"]))
+        print(path)
+        return
+
+    if args.command == "v5":
+        from .v5 import report, write_v5
+        if not cfg.get("v5"):
+            raise SystemExit("this config has no v5 block (add configs/v5.json)")
+        path, result = write_v5(ctx, args.out)
         print(report(result["acc"]))
         print()
         print(report(result["strict_acc"]))

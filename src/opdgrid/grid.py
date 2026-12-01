@@ -279,10 +279,9 @@ def v4_arm_id(method, student, teacher, unit, seed, *, objective=None, variant="
 def v4_arms(cfg):
     """Every new arm as a dict (block, method, objective, student, teacher, unit, seed, variant, lr, lora,
     snapshot_responses). Arms identical to a v3 run (fkl and rl at the v3 adapter and lr) are not listed: the
-    v3 runs are the controls."""
-    v4 = cfg.get("v4")
-    if not v4:
-        return []
+    v3 runs are the controls. Design v5 (docs/DESIGN-v5-reverse-kl-all-cells-2026-12-01.md) adds the sampled-token
+    reverse KL to the remaining T-def cells (block v5-objective), same plan as the v4 objective arms."""
+    v4 = cfg.get("v4") or {}
     g = cfg["grid"]
     out = []
 
@@ -291,7 +290,7 @@ def v4_arms(cfg):
                     "unit": u, "seed": seed, "variant": variant, "lr": extra.get("lr"), "lora": extra.get("lora"),
                     "snapshot_responses": extra.get("snapshot_responses")})
 
-    for s, t in v4["cells"]:
+    for s, t in v4.get("cells", []):
         for u in g["units"]:
             for seed in g["seeds"]:
                 for obj in v4["objective"]["arms"]:
@@ -304,6 +303,20 @@ def v4_arms(cfg):
                         add("v4-capacity", "rl" if arm == "rl" else "opd", s, t, u, seed,
                             None if arm == "rl" else arm, cap["variant"], lora=cap["lora"],
                             snapshot_responses=cap.get("snapshot_responses"))
+    v5 = cfg.get("v5")
+    if v5:
+        done = {(s, t) for s, t in v4.get("cells", [])}
+        for s, t in v5["cells"]:
+            if (s, t) in done:
+                raise ValueError(f"v5.cells: {s} x {t} is already a v4 cell")
+            if model_size(t) <= model_size(s):
+                raise ValueError(f"v5.cells: {t} is not larger than {s}")
+            for u in g["units"]:
+                for seed in g["seeds"]:
+                    for obj in v5["arms"]:
+                        if obj not in OBJECTIVES or obj == "fkl":
+                            raise ValueError(f"v5.arms: {obj!r}")
+                        add("v5-objective", "opd", s, t, u, seed, obj)
     lr = v4.get("lr")
     if lr:
         for s, t in v4["cells"]:

@@ -1,0 +1,118 @@
+{
+ "name": "prereg-v5",
+ "date": "2026-12-01",
+ "design": "docs/DESIGN-v5-reverse-kl-all-cells-2026-12-01.md",
+ "registered_before_any_run": true,
+ "after": "v4 finished (3,584/3,584, code c5af4bf); no v5 arm has run",
+ "primary_metric": "lenient pass@1 on E_u (4 samples per item, every item), percentage points",
+ "secondary_metrics": [
+  "strict pass@1"
+ ],
+ "new_cells": [
+  [
+   "Qwen/Qwen3-0.6B",
+   "Qwen/Qwen3-1.7B"
+  ],
+  [
+   "Qwen/Qwen3-0.6B",
+   "Qwen/Qwen3-4B"
+  ],
+  [
+   "Qwen/Qwen3-0.6B",
+   "Qwen/Qwen3-8B"
+  ],
+  [
+   "Qwen/Qwen3-0.6B",
+   "Qwen/Qwen3-14B"
+  ],
+  [
+   "Qwen/Qwen3-0.6B",
+   "Qwen/Qwen3-30B-A3B"
+  ],
+  [
+   "Qwen/Qwen3-1.7B",
+   "Qwen/Qwen3-4B"
+  ],
+  [
+   "Qwen/Qwen3-1.7B",
+   "Qwen/Qwen3-8B"
+  ],
+  [
+   "Qwen/Qwen3-1.7B",
+   "Qwen/Qwen3-14B"
+  ],
+  [
+   "Qwen/Qwen3-4B",
+   "Qwen/Qwen3-8B"
+  ],
+  [
+   "Qwen/Qwen3-4B",
+   "Qwen/Qwen3-14B"
+  ],
+  [
+   "Qwen/Qwen3-4B",
+   "Qwen/Qwen3-30B-A3B"
+  ],
+  [
+   "Qwen/Qwen3-8B",
+   "Qwen/Qwen3-14B"
+  ],
+  [
+   "Qwen/Qwen3-14B",
+   "Qwen/Qwen3-30B-A3B"
+  ]
+ ],
+ "reused_cells": [
+  [
+   "Qwen/Qwen3-1.7B",
+   "Qwen/Qwen3-30B-A3B"
+  ],
+  [
+   "Qwen/Qwen3-8B",
+   "Qwen/Qwen3-30B-A3B"
+  ]
+ ],
+ "arm": "rkl_sample (as v4 block A: handoff rank-4 adapter, lr 1e-4, 512 responses)",
+ "units": [
+  "mgsm-en",
+  "mgsm-de",
+  "mgsm-ja",
+  "mgsm-bn",
+  "gsm8k",
+  "algebra",
+  "number_theory",
+  "mbpp",
+  "kc-algorithm"
+ ],
+ "seeds": [
+  87,
+  97,
+  117,
+  127
+ ],
+ "tests": {
+  "E1": "equivalence of rkl_sample and rl(v3) over all 15 T-def cells: TOST with margin 1.0 pp on the 180 student x unit x seed means of D_r = rkl_sample - rl (teachers of one student, unit, seed averaged first); p = max of the two one-sided p",
+  "E2": "D_r ~ log S + log(T/S), random intercepts unit and student x unit x seed (v3 Q1 model); two-sided t on log S with df = students - 2",
+  "E3": "Acc(rkl_sample) ~ log T + student fixed effects, same random intercepts (v3 Q2 model), students with >= 2 teachers; two-sided",
+  "correction": "Holm over E1, E2, E3 at alpha 0.05",
+  "verdicts": "only when all 540 pairs (15 cells x 9 units x 4 seeds) are present",
+  "sensitivity": "exact sign-flip on the 20 (student, seed) cluster means of the E1 values, reported, not used for verdicts",
+  "descriptive": "per cell D_r (two-sided paired t, TOST p), rkl_sample - fkl, rkl_sample - start, training GPU-hours, strict tables"
+ },
+ "no_gates": "every listed task runs; every registered test is reported",
+ "cost": "dry-run 712 GPU-hours by the planning rule; measured/planned 0.24 (v3) and 0.27 (v4) give about 185 (150-250)",
+ "sha256": {
+  "docs/DESIGN-v5-reverse-kl-all-cells-2026-12-01.md": "75363ac583a068bfadb0c37f97f8f9f9191e2126631ba1d6e4fcf2e8951b0451",
+  "configs/v5.json": "74c6ba03763299d9d0a1dffa4fa5ce12cd230c16ec26f93d1ba1c7a6b53715ec",
+  "configs/v4.json": "ff1217df5cc940ba0c0eefa4d30597afe5f0c4b126c184ed4078b217155bc556",
+  "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
+  "configs/grid-h100.json": "e29ba50a75e67c3ae93fb78736c5b6eb67bc231b2a7f812e02a1bf692280a635",
+  "src/opdgrid/v5.py": "0c062f4fdd9bf83e32513ad0a1fd787bacf99881c96397ad2e914eb7650cf75a",
+  "src/opdgrid/grid.py": "b9d4c6774a5790440b4542b8585ab2c54bf4aff45a3283355b877f2e59412cb1",
+  "src/opdgrid/train.py": "4b53515dc98e1d58a070be3cdcb5264c9269c2bbbe3077da0d1ac5a35714e305",
+  "src/opdgrid/runtime.py": "f2ab4845d8b59b9aaf15854d5e31f649104ca6d1afe7724285dbfaada67ba3c8",
+  "src/opdgrid/analysis.py": "f7b2ec7be71662844d9eecc858e065eabc08a3176a3611c577b4c9a9ad15a0ba",
+  "src/opdgrid/stats.py": "3c34df3109aa19937eb08e26c98f8ad164167a4b86d9dbbdf7abcb293a5f4d0b",
+  "scripts/grid/run.sh": "27e11e94cbaa145ed2b590ee2e3789eb187b51938c7644dd2960d74cd48d03ca"
+ }
+}

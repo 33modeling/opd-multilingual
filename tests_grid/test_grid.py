@@ -496,3 +496,72 @@ def test_v4_queue_end_to_end_controls_arms_curve_and_analysis(grid_env, tmp_path
     assert "v4 reverse KL" in screen and "v4 LoRA r32" in screen
     assert "RL+r32" in screen and "RL+lr0.0003" in screen   # v4 RL arms have their own grid columns
     assert "screen counts disagree" not in screen, screen
+
+
+def _v5_overrides(env, runs):
+    m = env["models"]
+    cfg = _grid_overrides_v4_base(env, runs)
+    cfg["grid"].update(students=[m["Qwen3-0.6B"], m["Qwen3-1.7B"]], teachers=[m["Qwen3-1.7B"], m["Qwen3-30B-A3B"]],
+                       units=["mgsm-en", "gsm8k"], t_en=None)
+    cfg["eval"]["passk"] = None
+    cfg["v4"] = {"design": "docs/DESIGN-v4-reverse-kl-2026-11-30.md", "cells": [[m["Qwen3-1.7B"], m["Qwen3-30B-A3B"]]],
+                 "objective": {"arms": ["rkl_sample"]}}
+    cfg["v5"] = {"design": "docs/DESIGN-v5-reverse-kl-all-cells-2026-12-01.md", "arms": ["rkl_sample"], "margin_pp": 1.0,
+                 "cells": [[m["Qwen3-0.6B"], m["Qwen3-1.7B"]], [m["Qwen3-0.6B"], m["Qwen3-30B-A3B"]]]}
+    return cfg
+
+
+def test_v5_reverse_kl_in_every_cell_queue_analysis_and_status(grid_env, tmp_path):
+    import pytest
+    from opdgrid.analysis import collect as v3_collect
+    from opdgrid.grid import Context, build_plan, build_queue, format_status, load_config, run_queue, status
+    from opdgrid.util import read_json
+    from opdgrid.v4 import write_v4
+    from opdgrid.v5 import report, write_v5
+    cfg = load_config(overrides=_v5_overrides(grid_env, tmp_path / "runs"))
+    ctx = Context(cfg, root=tmp_path)
+    tasks = build_queue(ctx)
+    ids = {t["id"] for t in tasks}
+    assert "opd/0.6b/1.7b/T-def+rkl_sample/gsm8k/s1" in ids and "opd/0.6b/30b-a3b/T-def+rkl_sample/mgsm-en/s2" in ids
+    assert "opd/1.7b/30b-a3b/T-def+rkl_sample/gsm8k/s1" in ids and len(ids) == len(tasks)
+    assert {t["block"] for t in tasks if "rkl_sample" in t["id"] and t["id"].startswith("opd/0.6b")} == {"v5-objective"}
+    assert run_queue(ctx, log=lambda m: None) == len(tasks)
+    by = {t["id"]: t for t in tasks}
+    v3 = read_json(ctx.runs / "grid" / "opd/0.6b/1.7b/T-def/gsm8k/s1" / "plan.json")
+    rk = read_json(ctx.runs / "grid" / "opd/0.6b/1.7b/T-def+rkl_sample/gsm8k/s1" / "plan.json")
+    assert rk["objective"] == "rkl_sample" and rk["start"] == v3["start"] and rk["steps"] == v3["steps"]
+    assert build_plan(ctx, by["opd/0.6b/1.7b/T-def/gsm8k/s1"]) == v3 and "objective" not in v3
+    values = v3_collect(ctx)   # the v3 analysis ignores the v5 arms
+    assert values[("opd", cfg["grid"]["students"][0], cfg["grid"]["teachers"][0], "T-def", "gsm8k", 1)] == \
+        100 * ctx.complete("opd/0.6b/1.7b/T-def/gsm8k/s1/eval")["acc"]
+    _, v4r = write_v4(ctx)   # v4 still sees only its own cell
+    assert v4r["acc"]["pairs_expected"] == 4 and v4r["acc"]["primary"]["R1"]["n"] == 4
+    path, result = write_v5(ctx)
+    acc = result["acc"]
+    assert path.exists() and acc["complete"] and acc["pairs"] == acc["pairs_expected"] == 3 * 2 * 2
+    assert [(r["student"], r["teacher"], r["new"]) for r in acc["cells"]] == \
+        [("0.6b", "1.7b", True), ("0.6b", "30b-a3b", True), ("1.7b", "30b-a3b", False)]
+    e1 = acc["tests"]["E1"]
+    assert e1["n"] == 8 and e1["p"] == max(e1["p_lower"], e1["p_upper"]) and e1["signflip"]["clusters"] == 4
+    assert acc["tests"]["E2"]["status"] == "fitted" and acc["tests"]["E3"]["status"] == "fitted"
+    assert all(r["verdict"] for r in acc["tests"].values())
+    # D_r of one cell equals rkl_sample - rl from the completion records
+    r0 = acc["cells"][0]
+    d = [100 * (ctx.complete(f"opd/0.6b/1.7b/T-def+rkl_sample/{u}/s{s}/eval")["acc"] -
+                ctx.complete(f"rl/0.6b/{u}/s{s}/eval")["acc"]) for u in ("mgsm-en", "gsm8k") for s in (1, 2)]
+    assert r0["D_r"]["mean"] == pytest.approx(sum(d) / 4)
+    text = report(acc)
+    print(text)
+    assert "E1" in text and "0.6b x 1.7b" in text
+    screen = format_status(status(ctx), gpus=[], host="here", width=200)
+    assert "v5 rKL cells" in screen and "screen counts disagree" not in screen, screen
+
+
+def test_v5_tost_and_signflip():
+    from opdgrid.v5 import signflip, tost
+    t = tost([0.1, -0.2, 0.05, 0.0, 0.15, -0.1, 0.2, -0.05], 1.0)
+    assert t["p"] < 0.001 and t["p"] == max(t["p_lower"], t["p_upper"])
+    t = tost([2.1, 1.8, 2.3, 1.9, 2.2, 2.0], 1.0)
+    assert t["p"] > 0.5                     # clearly outside the margin
+    s = signflip([1.0, 1.0, 1.0, 1.0])
+    assert s["p"] == 2 / 16 and s["clusters"] == 4

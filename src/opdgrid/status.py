@@ -36,7 +36,8 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v4-objective", "v4 reverse KL", "tasks (training + its evaluation)"),
           ("v4-capacity", "v4 LoRA r32", "tasks (training + its evaluation)"),
           ("v4-capacity-curve", "v4 r32 @128", "evaluations"),
-          ("v4-lr", "v4 lr check", "tasks (training + its evaluation)"))
+          ("v4-lr", "v4 lr check", "tasks (training + its evaluation)"),
+          ("v5-objective", "v5 rKL cells", "tasks (training + its evaluation)"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}
 ALIVE_SECONDS = 90     # workers rewrite their heartbeat every 15 s

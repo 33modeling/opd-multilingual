@@ -1,0 +1,65 @@
+{
+ "name": "opdgrid-v5",
+ "note": "design v5 (docs/DESIGN-v5-reverse-kl-all-cells-2026-12-01.md), merged over configs/grid.json and configs/v4.json by scripts/grid/run.sh by default: the sampled-token reverse KL (as the v4 objective arms: rank-4 handoff adapter, lr 1e-4, 512 responses) in the 13 T-def cells that v4 did not cover; the v3 forward-KL OPD and RL runs of the same student, unit and seed are the controls.",
+ "v5": {
+  "design": "docs/DESIGN-v5-reverse-kl-all-cells-2026-12-01.md",
+  "cells": [
+   [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B"
+   ],
+   [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-4B"
+   ],
+   [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-8B"
+   ],
+   [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-14B"
+   ],
+   [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-30B-A3B"
+   ],
+   [
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B"
+   ],
+   [
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-8B"
+   ],
+   [
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-14B"
+   ],
+   [
+    "Qwen/Qwen3-4B",
+    "Qwen/Qwen3-8B"
+   ],
+   [
+    "Qwen/Qwen3-4B",
+    "Qwen/Qwen3-14B"
+   ],
+   [
+    "Qwen/Qwen3-4B",
+    "Qwen/Qwen3-30B-A3B"
+   ],
+   [
+    "Qwen/Qwen3-8B",
+    "Qwen/Qwen3-14B"
+   ],
+   [
+    "Qwen/Qwen3-14B",
+    "Qwen/Qwen3-30B-A3B"
+   ]
+  ],
+  "arms": [
+   "rkl_sample"
+  ],
+  "margin_pp": 1.0
+ }
+}
