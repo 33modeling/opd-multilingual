@@ -17,6 +17,14 @@ responses of skipped RL candidates included. OPD uses 128 updates x 4 = 512; an 
 are used, so it makes at most 128 updates and fewer when candidates are skipped. Each update row records its
 "responses".
 
+Design v6: plan["snapshot_every"] = N keeps the adapter after every N-th update (adapter@u<N>.pt, listed with its
+sha256 in COMPLETE.json "update_snapshots") for the held-out curve; plan["rollout_budget"] = None lets an RL run make
+all its scheduled updates however many responses dynamic sampling uses.
+
+Design v7: plan["objective"] = "rkl_sample_rew" adds the group-normalised strict reward advantage of the same 4 OPD
+samples (grpo_advantages, weight plan["reward_weight"]) to the sampled-token reverse-KL advantage; plan["rollout"]
+["max_new"] may be the unit's evaluation cap (length arms); plan["lr"] may come from the S0 selection task.
+
 Rollout seeds are stable_seed(seed, tag, item, unit, cycle, j), so two arms with the same seed, items, order and
 rollout tag draw from the same seeds (the first update of an OPD and an RL arm sees identical samples).
 """
@@ -113,6 +121,7 @@ class Unit:
         every = int(self.plan.get("checkpoint_every", 16))
         budget = self.plan.get("rollout_budget")
         snapshots = {int(x) for x in self.plan.get("snapshot_responses") or ()}
+        snap_every = int(self.plan.get("snapshot_every") or 0)   # design v6: kept adapter every N updates
         while step < len(steps):
             left = None if budget is None else budget - sum(r.get("responses", 0) for r in rows)
             if left is not None and left < self.plan["rollout"]["samples"]:
@@ -127,6 +136,9 @@ class Unit:
                 if used - rows[-1].get("responses", 0) < k <= used:   # (same rollout spend for OPD and RL)
                     save_adapter(self.out / f"adapter@{k}.pt", runtime,
                                  {"plan_hash": self.plan_hash, "step": step, "responses": used})
+            if snap_every and step % snap_every == 0:
+                save_adapter(self.out / f"adapter@u{step}.pt", runtime,
+                             {"plan_hash": self.plan_hash, "step": step, "responses": used})
             if step % every == 0 or step == len(steps):
                 write_jsonl(self.out / "updates.jsonl", rows)
                 self._checkpoint(optimizer, step)
@@ -148,6 +160,19 @@ class Unit:
                 summary["snapshots"][str(k)] = {"adapter": str(path), "adapter_sha256": sha256_file(path),
                                                 "policy_hash": state["policy_hash"], "step": state["step"],
                                                 "responses": state["responses"]}
+        if snap_every:   # design v6 recording: every kept adapter, for the held-out curve (curve task)
+            summary["snapshot_every"] = snap_every
+            summary["update_snapshots"] = {}
+            for k in range(snap_every, len(rows) + 1, snap_every):
+                path = self.out / f"adapter@u{k}.pt"
+                if not path.exists():
+                    raise RuntimeError(f"adapter at update {k} is missing ({len(rows)} updates)")
+                state = torch.load(path, map_location="cpu", weights_only=False)
+                if state.get("plan_hash") != self.plan_hash or state.get("step") != k:
+                    raise RuntimeError(f"{path}: written by another plan or step")
+                summary["update_snapshots"][str(k)] = {"adapter": str(path), "adapter_sha256": sha256_file(path),
+                                                       "policy_hash": state["policy_hash"], "step": k,
+                                                       "responses": state["responses"]}
         summary["train_seconds"] = sum(r.get("seconds", 0.) for r in rows)
         write_json(complete, summary)
         for name in ("latest.pt", "latest.json"):
@@ -258,12 +283,20 @@ class Unit:
         kl_seg = {k: 0. for k in SEGMENTS}
         tok_seg = {k: 0 for k in SEGMENTS}
         losses, kl_means, mass = [], [], []
-        for s, (logq, teacher_mass) in zip(samples, teacher):
+        name = self.plan.get("objective", "fkl")
+        rewards = [s["score"]["strict"] for s in samples]
+        # design v7 rkl_sample_rew: the strict reward of the same samples, group-normalised as in rl_step
+        advantages = grpo_advantages(rewards).tolist() if name == "rkl_sample_rew" else [None] * len(samples)
+        weight = float(self.plan.get("reward_weight", 1.0))
+        token_adv = []
+        for s, (logq, teacher_mass), adv in zip(samples, teacher, advantages):
             if not s["response_ids"]:
                 continue
             labels = segments(runtime.tokenizer, s["response_ids"], self.eos, unit=unit, first=first)
-            objective, record = runtime.student_objective(prompt, s["response_ids"], logq,
-                                                          self.plan.get("objective", "fkl"))
+            objective, record = runtime.student_objective(prompt, s["response_ids"], logq, name,
+                                                          advantage=adv, weight=weight)
+            if adv is not None:
+                token_adv.append(float(record.abs().mean()))
             loss = objective.mean() / len(samples)
             loss.backward()
             kl = record
@@ -275,14 +308,19 @@ class Unit:
             kl_means.append(sum(detached) / len(detached))
             mass.append(sum(teacher_mass) / len(teacher_mass) if teacher_mass else None)
         norm = self._finish(optimizer) if losses else None
-        rewards = [s["score"]["strict"] for s in samples]
-        return {"item": spec["item"], "unit": unit, "cycle": spec.get("cycle", 0), "condition": condition,
-                "objective": self.plan.get("objective", "fkl"),
-                "responses": len(samples), "loss": sum(losses) / len(losses) if losses else None,
-                "kl_mean": sum(kl_means) / len(kl_means) if kl_means else None,
-                "kl_by_segment": kl_seg, "tokens_by_segment": tok_seg,
-                "teacher_mass": [x for x in mass if x is not None],
-                "strict_rewards": rewards, "gradient_norm": norm, **self._common(samples)}
+        row = {"item": spec["item"], "unit": unit, "cycle": spec.get("cycle", 0), "condition": condition,
+               "objective": name,
+               "responses": len(samples), "loss": sum(losses) / len(losses) if losses else None,
+               "kl_mean": sum(kl_means) / len(kl_means) if kl_means else None,
+               "kl_by_segment": kl_seg, "tokens_by_segment": tok_seg,
+               "teacher_mass": [x for x in mass if x is not None],
+               "strict_rewards": rewards, "gradient_norm": norm, **self._common(samples)}
+        if name == "rkl_sample_rew":   # design v7 records: |a_t| mean, |A_hat| mean, rewards mixed in the group
+            row.update(reward_weight=weight, advantages=advantages,
+                       token_advantage_abs_mean=sum(token_adv) / len(token_adv) if token_adv else None,
+                       reward_advantage_abs_mean=sum(abs(a) for a in advantages) / len(advantages),
+                       mixed_rewards=int(len(set(rewards)) > 1))
+        return row
 
     # ---------------------------------------------------------------- RL
     def rl_step(self, optimizer, spec, budget_left=None):

@@ -105,3 +105,34 @@ class Dataset:
         f = draw(rest, s["F"], seed, "F", unit, label="mcopd")
         u = draw(sorted(set(rest) - set(f)), s["U"], seed, "U", unit, label="mcopd")
         return {"S0": s0, "F": f, "U": u}
+
+    # ------------------------------------------------------------ design v7 dev split
+    @staticmethod
+    def english_text(problem):
+        """The English question of a problem (MGSM: the MGSM8KInstruct English source; math: the question; code: the
+        task text), normalised as in the gsm8k split rule."""
+        if problem.get("domain") == "mgsm":
+            return _norm(problem.get("english_question") or "")
+        return _norm(problem.get("question") or problem.get("task") or problem.get("prompt") or "")
+
+    def dev_problems(self, unit, *, exclude_seeds=(), units=()):
+        """Design v7 dev items: the fixed S0 split of `unit` (independent of the seed, never in any seed's F or U of
+        the same unit, not the evaluation set), minus every item whose English question equals the English question
+        of an F or U item of any of `units` at `exclude_seeds` (MGSM8KInstruct translates GSM8K train)."""
+        cache = self.__dict__.setdefault("_dev_taken", {})
+        key = (tuple(exclude_seeds), tuple(units))
+        if key not in cache:
+            taken = set()
+            for seed in exclude_seeds:
+                for v in units:
+                    try:
+                        sp = self.splits(seed, v)
+                    except RuntimeError:   # no processed data for this unit
+                        continue
+                    for x in sp["F"] + sp["U"]:
+                        text = self.english_text(self.problem(x, v))
+                        if text:
+                            taken.add(text)
+            cache[key] = taken
+        s0 = self.splits(exclude_seeds[0] if exclude_seeds else 0, unit)["S0"]
+        return [p for p in self.problems(s0, unit) if self.english_text(p) not in cache[key]]

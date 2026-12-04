@@ -37,7 +37,25 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v4-capacity", "v4 LoRA r32", "tasks (training + its evaluation)"),
           ("v4-capacity-curve", "v4 r32 @128", "evaluations"),
           ("v4-lr", "v4 lr check", "tasks (training + its evaluation)"),
-          ("v5-objective", "v5 rKL cells", "tasks (training + its evaluation)"))
+          ("v5-objective", "v5 rKL cells", "tasks (training + its evaluation)"),
+          ("v6-setup", "v6 new-seed setup", "tasks (targets, handoff SFT, start evaluation)"),
+          ("v6-updates", "v6 RL 128 updates", "tasks (training + its evaluation)"),
+          ("v6-updates-curve", "v6 RL u128 curve", "held-out curves"),
+          ("v6-replicate", "v6 new seeds", "tasks (training + its evaluation)"),
+          ("v6-replicate-curve", "v6 new-seed curve", "held-out curves"),
+          ("v6-long", "v6 2048 responses", "tasks (training + its evaluation)"),
+          ("v6-long-curve", "v6 2048 curve", "held-out curves"),
+          ("v7-repair", "v7 rKL + reward", "tasks (training + its evaluation)"),
+          ("v7-repair-curve", "v7 repair curve", "held-out curves"),
+          ("v7-length", "v7 rollout cap", "tasks (training + its evaluation)"),
+          ("v7-length-curve", "v7 length curve", "held-out curves"),
+          ("v7-lr-a", "v7 lr seeds A", "tasks (training + its evaluation)"),
+          ("v7-lr-a-curve", "v7 lr-A curve", "held-out curves"),
+          ("v7-lr-dev", "v7 S0 dev eval", "evaluations on S0"),
+          ("v7-lr-select", "v7 lr choice", "selections (CPU)"),
+          ("v7-setup", "v7 new-seed setup", "tasks (handoff SFT, start evaluation)"),
+          ("v7-lr-b", "v7 lr* seeds B", "tasks (training + its evaluation)"),
+          ("v7-lr-b-curve", "v7 lr-B curve", "held-out curves"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}
 ALIVE_SECONDS = 90     # workers rewrite their heartbeat every 15 s
@@ -161,6 +179,8 @@ def parts_of(t):
     seed = next((int(x[1:]) for x in parts if re.fullmatch(r"s\d+", x)), t["params"].get("seed"))
     if parts[0] == "targets":
         return None, seed, "targets"
+    if parts[0] == "v7":              # design v7 learning-rate selection (CPU): one line under the grid
+        return None, None, "lr select"
     if parts[0] == "handoff":
         return parts[1], seed, "SFT"
     if parts[0] == "start":
@@ -695,6 +715,12 @@ def grid_lines(model, width):
         lines.append("   30B-A3B teacher targets  " + paint(text, style))
         for k, v in cell_counts(text).items():
             drawn[k] += v
+    select = [r for r in records if r["col"] == "lr select"]
+    if select:
+        text, style = grid_cell(select)
+        lines.append("   v7 learning-rate choice on S0  " + paint(text, style))
+        for k, v in cell_counts(text).items():
+            drawn[k] += v
     students = sorted({r["student"] for r in records if r["student"]}, key=size_key)
     seeds = sorted({r["seed"] for r in records if r["seed"] is not None})
     cols = list(COLUMNS_FIXED)
@@ -826,7 +852,7 @@ def results_lines(model, ctx, width):
     """Interim lenient pass@1 means per student and arm from the finished evaluations (preview, not a result)."""
     table = {}
     for r in model["records"]:
-        if r["kind"] != "eval" or r["state"] != "done" or r["id"].endswith("/passk"):
+        if r["kind"] != "eval" or r["state"] != "done" or r["id"].endswith(("/passk", "/dev")):
             continue
         c = ctx.complete(r["id"]) or {}
         if c.get("acc") is None:

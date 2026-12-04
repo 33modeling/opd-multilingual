@@ -1,0 +1,50 @@
+{
+ "name": "opdgrid-v7",
+ "note": "design v7 (docs/DESIGN-v7-followup-2026-12-03.md), merged over configs/grid.json, configs/v4.json, configs/v5.json and configs/v6.json by scripts/grid/run.sh by default: (F1) rollout cap raised to the evaluation cap for reverse-KL OPD and RL, (F2) sampled-token reverse KL plus the group-normalised strict reward (w = 1), (F4) learning rate chosen per method on the fixed S0 split with seeds 87/97 and tested on new seeds 501-531. Primary metric strict pass@1 (answer line), secondary lenient (last number). Every v7 training run keeps its adapter every 25 updates with a held-out curve task (v6 recording rule). v3-v6 task ids, plans and analyses are unchanged.",
+ "v7": {
+  "design": "docs/DESIGN-v7-followup-2026-12-03.md",
+  "primary_metric": "strict_acc",
+  "secondary_metric": "acc",
+  "alpha": 0.05,
+  "record": {
+   "snapshot_every": 25,
+   "max_gap_updates": 25,
+   "curve_items": 64,
+   "curve_samples": 4,
+   "note": "same recording rule as v6 (AGENTS.md): adapters every 25 updates, held-out curve on the first 64 items of E_u x 4 samples at update 0, every kept adapter and the end"
+  },
+  "length": {
+   "variant": "+lenE",
+   "arms": ["rkl_sample", "rl"],
+   "rollout_max_new": "eval",
+   "units": ["number_theory", "mgsm-bn", "algebra"],
+   "test_cell": ["Qwen/Qwen3-4B", "Qwen/Qwen3-8B"],
+   "test_seeds": [87, 97, 117, 127, 501, 511, 521, 531],
+   "k1_seeds": [501, 511, 521, 531],
+   "measured_cells": [["Qwen/Qwen3-0.6B", "Qwen/Qwen3-1.7B"]],
+   "measured_seeds": [87, 97, 117, 127],
+   "note": "rollout cap = the unit's evaluation cap (lengths.eval: 1024 for number_theory and algebra, 768 for mgsm-bn); controls at 512 tokens: v5 rkl_sample and v3 rl (grid seeds), v6-replicate rkl_sample and rl (seeds 501-531, start from v6-setup). K1 needs the v6-replicate runs of 4B x 8B and rl/4b. K1/K4 use only k1_seeds (501-531): the 4B x 8B cell was chosen from the v5 strict result at seeds 87-127, so their 512-token controls may be low by chance (regression to the mean) and the 24-pair dD over test_seeds is reported as measured only."
+  },
+  "repair": {
+   "objective": "rkl_sample_rew",
+   "reward_weight": 1.0,
+   "cells": [["Qwen/Qwen3-0.6B", "Qwen/Qwen3-1.7B"], ["Qwen/Qwen3-4B", "Qwen/Qwen3-8B"], ["Qwen/Qwen3-14B", "Qwen/Qwen3-30B-A3B"]],
+   "seeds": [87, 97, 117, 127],
+   "matched_updates_control": "rl+u128",
+   "note": "loss_t = -(a_t + w * A_hat) log p(x_t), a_t = log q - log p (detached), A_hat = group-normalised strict reward of the 4 samples (train.grpo_advantages); w = 1 fixed (no tuning): the rkl_sample loss plus the rl_step loss. Cells: the three cells where v5 strict rkl_sample was more than 2 pp below RL (chosen from the v5 results). K2's control rl (v3) has the same 512 responses but 28-52 updates and no teacher pass (measured 8B: rkl_sample 0.60 vs rl 0.25 GPU-h per run); K8 compares with rl+u128 (v6-updates, 128 updates, students 0.6B, 4B, 14B at the same seeds)."
+  },
+  "lr": {
+   "candidates": [3e-05, 0.0001, 0.0003],
+   "existing": 0.0001,
+   "arm_cells": [["rkl_sample", "Qwen/Qwen3-0.6B", "Qwen/Qwen3-8B"], ["rkl_sample", "Qwen/Qwen3-8B", "Qwen/Qwen3-30B-A3B"], ["rl", "Qwen/Qwen3-0.6B", null], ["rl", "Qwen/Qwen3-8B", null]],
+   "pairs": [[["rkl_sample", "Qwen/Qwen3-0.6B", "Qwen/Qwen3-8B"], ["rl", "Qwen/Qwen3-0.6B", null]], [["rkl_sample", "Qwen/Qwen3-8B", "Qwen/Qwen3-30B-A3B"], ["rl", "Qwen/Qwen3-8B", null]]],
+   "seeds_a": [87, 97],
+   "seeds_b": [501, 511, 521, 531],
+   "select_metric": "strict_acc",
+   "rule": "per arm-cell: the candidate with the highest mean S0 strict pass@1 over 9 units x seeds A; ties: 1e-4 first, then the lower lr",
+   "dev": {"split": "S0", "exclude_seeds": [87, 97], "samples": 4, "note": "fixed S0 split (never in any seed's F/U, not E_u); items whose normalised English question equals one in the F or U of any unit at seeds 87/97 are left out (MGSM8KInstruct translates GSM8K train); evaluation cap as E_u"},
+   "variant_selected": "+lrsel",
+   "note": "lr 1e-4 at seeds A already exists (v5 0.6B x 8B, v4 8B x 30B-A3B, v3 rl/0.6b and rl/8b) and is evaluated on S0 only; 3e-5 and 3e-4 are new runs (+lr<value>). Seeds B are v6's new seeds: 8B handoff/start from v6-setup, 0.6B handoff/start from v7-setup. grid.seeds unchanged."
+  }
+ }
+}

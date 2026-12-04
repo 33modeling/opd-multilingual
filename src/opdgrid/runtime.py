@@ -268,7 +268,7 @@ class Runtime:
         mass = rows[:, :width][:, mask[:width]].exp().sum(-1)
         return logq, mass.tolist()
 
-    def student_objective(self, prompt_ids, response_ids, teacher_logq, objective="fkl"):
+    def student_objective(self, prompt_ids, response_ids, teacher_logq, objective="fkl", advantage=None, weight=1.0):
         """Per-position loss (carries gradients) and per-position divergence record (no gradient) of one response.
 
         fkl         sum_v q (log q - log p): full-vocabulary forward KL(teacher || student) (design v3).
@@ -277,6 +277,10 @@ class Runtime:
                     the student sampled (no gradient through a_t, discount 0), loss_t = -a_t log p(x_t). Its
                     expected gradient over x_t ~ p equals the gradient of rkl_full at that position; the record is
                     the one-sample reverse-KL estimate log p(x_t) - log q(x_t).
+        rkl_sample_rew  design v7: rkl_sample plus the group-normalised strict reward advantage of this response
+                    (`advantage`, the same A_hat as train.grpo_advantages), loss_t = -(a_t + weight * A_hat) log p(x_t).
+                    Averaged over positions this is the rkl_sample loss plus weight x the rl_step loss; A_hat = 0
+                    gives rkl_sample exactly. The record is the rkl_sample record.
         """
         if objective == "fkl":
             _, kl = self.student_logprob_and_kl(prompt_ids, response_ids, teacher_logq)
@@ -284,7 +288,7 @@ class Runtime:
         if objective == "rkl_full":
             _, kl = self.student_logprob_and_kl(prompt_ids, response_ids, teacher_logq, reverse=True)
             return kl, kl.detach()
-        if objective == "rkl_sample":
+        if objective in ("rkl_sample", "rkl_sample_rew"):
             logp, _ = self.student_logprob_and_kl(prompt_ids, response_ids)
             tokens = torch.tensor(list(response_ids), device=logp.device)
             width = teacher_logq.shape[-1]
@@ -293,7 +297,11 @@ class Runtime:
             logq = teacher_logq.to(logp.device).float().gather(1, tokens[:, None]).squeeze(1)
             estimate = (logp.detach() - logq)
             # loss_t = -a_t log p(x_t) with a_t = log q - log p (detached) = estimate_t * log p(x_t)
-            return estimate * logp, estimate
+            if objective == "rkl_sample":
+                return estimate * logp, estimate
+            if advantage is None:
+                raise ValueError("rkl_sample_rew needs the reward advantage of the response")
+            return (estimate - float(weight) * float(advantage)) * logp, estimate
         raise ValueError(f"unknown OPD objective {objective!r}")
 
     def student_logprob_and_kl(self, prompt_ids, response_ids, teacher_logq=None, reverse=False):

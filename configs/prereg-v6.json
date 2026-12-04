@@ -1,0 +1,59 @@
+{
+ "name": "prereg-v6",
+ "date": "2026-12-03",
+ "design": "docs/DESIGN-v6-budget-replication-2026-12-03.md",
+ "registered_before_any_run": true,
+ "after": "v5 finished (grid 4,520/4,520 tasks, cluster report 2026-12-03, code 8385b66 which is not on origin; v6 built on origin/main 3d99f88, last code commit 2424238); no v6 task has run",
+ "primary_metric": "lenient pass@1 on E_u (4 samples per item, every item), percentage points",
+ "secondary_metrics": [
+  "strict pass@1 (registered in H2)"
+ ],
+ "blocks": {
+  "v6-updates": "rl+u128: GRPO, v3 start/items/order/rollout seeds/dynamic sampling, 128 gradient updates, no response cap (at most 4,096); students 0.6B-14B x 9 units x seeds 87, 97, 117, 127 (180 runs)",
+  "v6-replicate": "new seeds 501, 511, 521, 531 (new F/U splits, targets, handoff, start; same E_u): rkl_sample in the 10 T-def cells of students 1.7B-14B and RL (v3 plan, 512 responses) per student (504 runs)",
+  "v6-long": "2048 responses: rkl_sample+b2048 (512 updates) and rl+b2048 (until 2048 responses) in 0.6B x 30B-A3B and 1.7B x 30B-A3B, seeds 87, 97 (72 runs)"
+ },
+ "recording": {
+  "train_batch": "every update in updates.jsonl (OPD: strict/lenient rewards of its samples; RL: rewards of the group used for the gradient and of the first try)",
+  "heldout_eval": "adapters kept every 25 updates (sha256 in COMPLETE.json); curve task: first 64 items of E_u x 4 samples, final-evaluation seeds, at update 0, every kept adapter and the end",
+  "heldout_eval_full": "E_u, 4 samples, at the end",
+  "export": "runs-grid/analysis/v6-records.jsonl (series kept apart; unmeasured points status missing, no value)",
+  "check": "python -m opdgrid v6 --records (run.sh records); run.sh runs tests_grid -k v6 before starting workers on each code version"
+ },
+ "tests": {
+  "H1": "new seeds, students 1.7B-14B: TOST margin 1.0 pp on the 144 student x unit x seed means (teachers averaged) of rkl_sample - rl, lenient; p = max of the two one-sided p",
+  "H2": "as H1 on strict pass@1",
+  "H3": "grid seeds, all 15 T-def cells: rkl_sample (v4/v5 runs) - rl+u128 > -1.0 pp, one-sided t on the 180 student x unit x seed means (teachers averaged), lenient",
+  "H4": "grid seeds, 5 students: rl+u128 - rl > 0, one-sided paired t on 180 pairs, lenient",
+  "correction": "Holm over H1-H4 at alpha 0.05; verdicts only when every pair of H1-H4 is present",
+  "secondary": "L1 (0.6B x 30B-A3B), L2 (1.7B x 30B-A3B): rkl_sample+b2048 - rl+b2048, two-sided paired t on 18 unit x seed pairs; Holm over two",
+  "sensitivity": "exact sign-flip test on (student, seed) cluster means, reported, not used for verdicts",
+  "measured_only": "held-out curves, training-batch rewards by 25-update window, equal-update and equal-GPU-hour comparisons within blocks B and C, updates/responses/GPU-hours per run, strict/format/truncation tables"
+ },
+ "margin_pp": 1.0,
+ "no_gates": "every listed task runs; every registered test is reported",
+ "cost": "dry-run 2,364 GPU-hours by the planning rule (2,464 tasks); measured/planned 0.24 (v3), 0.27 (v4), about 0.26 (v5) give about 615 (570-710); rl+u128 responses per update are a guess (factor 3.2), up to about +210 if every update uses 8 candidates",
+ "sha256": {
+  "docs/DESIGN-v6-budget-replication-2026-12-03.md": "fcaedae1dcaf19b5b93e2f8f09721a99a3cd35c5a3945cd78ccb3defe49d3f53",
+  "configs/v6.json": "75fb93572f7596b8a60a05833cd34da08592432d78807b450ee821ce3e72d455",
+  "configs/v5.json": "74c6ba03763299d9d0a1dffa4fa5ce12cd230c16ec26f93d1ba1c7a6b53715ec",
+  "configs/v4.json": "ff1217df5cc940ba0c0eefa4d30597afe5f0c4b126c184ed4078b217155bc556",
+  "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
+  "configs/grid-h100.json": "e29ba50a75e67c3ae93fb78736c5b6eb67bc231b2a7f812e02a1bf692280a635",
+  "data/processed/processed.json": "d3002ead945f25a9429c67a528a6afcbfa2ccba574e6a239d2c5eeb07a61167d",
+  "data/processed/manifest.json": "dc32a786856d68e07a5aeafe24c82094b254aae910e0594b086dc0d9bb6f1cf0",
+  "mathcode/data/processed/processed.json": "3492813b35eb0b9e55ee0eb975afe0b1caa1eda5760d78e4c54606e26ec4d230",
+  "mathcode/data/processed/manifest.json": "28882d0f998080c2020c990ea12a1fa1dd0961075054e1ddc2c4cf505adbef43",
+  "src/opdgrid/v6.py": "c971836276b28ad7d65f880c1a13607cd8d7852b46e7fa51bccfe35081746354",
+  "src/opdgrid/grid.py": "3422edc8c93500e268769c03018de49c978004c1904e2b255bf6eca50b05502a",
+  "src/opdgrid/train.py": "5e38b9df535929ed5fb6d162caa9e39174dd8cc4691aac8bbe8f453cb97fd233",
+  "src/opdgrid/runtime.py": "f2ab4845d8b59b9aaf15854d5e31f649104ca6d1afe7724285dbfaada67ba3c8",
+  "src/opdgrid/measure.py": "1980f913fc678fc38434a020aee670e6160938ee64afa59e45ea36c53a3f9b4a",
+  "src/opdgrid/data.py": "c1b825a20453468679671d3e75a77388f4dc31ebfb8726b6db5aaaf4d4182fd4",
+  "src/opdgrid/analysis.py": "243306b1d83c28fe87abac6616227018c453f71944ac5c3c0716da0fd2891d12",
+  "src/opdgrid/v4.py": "5c93d54bad36580ebd6a613ed387d84352a300c05744cbdefa64a88bac98a90b",
+  "src/opdgrid/v5.py": "56cd6904af5ea50149e46e138654d5d8f6796d302d7c05680ef7d212686c2833",
+  "src/opdgrid/stats.py": "3c34df3109aa19937eb08e26c98f8ad164167a4b86d9dbbdf7abcb293a5f4d0b",
+  "scripts/grid/run.sh": "8fa542f657df3d1f5bb82c96936c15be75b4c9be45e81d9d0715280035b4a48d"
+ }
+}

@@ -13,6 +13,11 @@ Tasks (S = student tag, T = teacher tag, u = unit, s = seed)
   .../eval                     the trained checkpoint on E_u (4 samples per item: lenient and strict pass@1)
   .../passk                    the trained checkpoint on the first items of E_u with 16 samples (pass@16, secondary)
 
+Designs v4-v7 add arms to the same queue (v4_tasks, v6_tasks, v7_tasks); design v6 adds .../curve tasks (kind eval,
+params curve): the fixed first items of E_u at update 0, at every kept adapter (every 25 updates) and at the end.
+Design v7 adds .../dev tasks (kind eval, params split "dev": the fixed S0 split) and v7/select/... tasks (kind
+select, CPU: the learning rate picked on S0, read by the +lrsel runs when their plan is built).
+
 GPUs: a task needs 2 GPUs when 2 bytes x (student + teacher parameters) exceeds runtime.one_gpu_limit_gb (training
 only); its worker must see two devices (student on the first, teacher on the second). A worker takes tasks that fit
 its GPU count and prefers tasks that need exactly that many.
@@ -277,7 +282,8 @@ def build_queue(ctx):
             out.append(task(f"{id}/passk", block + "-passk", "eval", deps=[id], student=s, adapter=id, unit=u,
                             samples=passk["samples"], limit=passk["items"],
                             hours=eval_hours(cfg, s, u, passk["samples"], eval_items(ctx, u, passk["items"]))))
-    return out + v4_tasks(ctx)
+    out = out + v4_tasks(ctx) + v6_tasks(ctx)
+    return out + v7_tasks(ctx, {t["id"] for t in out})
 
 
 # ================================================================ design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md)
@@ -372,6 +378,410 @@ def v4_tasks(ctx):
             out.append(task(f"{id}/eval@{k}", a["block"] + "-curve", "eval", deps=[id], student=s, adapter=id,
                             snapshot=str(k), unit=u, samples=E["samples"], hours=hours_eval, **ev))
     return out
+
+
+# ================================================================ design v6 (docs/DESIGN-v6-budget-replication-2026-12-03.md)
+def v6_arms(cfg):
+    """Every v6 training run as a dict (block, method, objective, student, teacher, unit, seed, variant, updates,
+    rollout_budget or absent). Blocks:
+      v6-updates    rl+u128/S/u/s<seed>: GRPO with 128 gradient updates (no response cap), grid seeds
+      v6-replicate  opd/S/T/T-def+rkl_sample/u/s<new seed> and rl/S/u/s<new seed> (v3/v4 plans), new seeds
+      v6-long       opd/S/T/T-def+rkl_sample+b2048/u/s<seed>, rl+b2048/S/u/s<seed>: 2048 responses"""
+    v6 = cfg.get("v6") or {}
+    g = cfg["grid"]
+    out = []
+
+    def add(block, method, s, t, u, seed, objective=None, variant="", **extra):
+        out.append({"block": block, "method": method, "objective": objective, "student": s, "teacher": t, "unit": u,
+                    "seed": seed, "variant": variant, **extra})
+
+    A = v6.get("updates")
+    if A:
+        if A.get("arm", "rl") != "rl":
+            raise ValueError("v6.updates.arm: only rl")
+        for s in A["students"]:
+            for u in g["units"]:
+                for seed in A["seeds"]:
+                    add("v6-updates", "rl", s, None, u, seed, None, A["variant"], updates=int(A["updates"]),
+                        rollout_budget=A.get("rollout_budget"))
+    B = v6.get("replicate")
+    if B:
+        overlap = set(B["seeds"]) & set(g["seeds"])
+        if overlap:
+            raise ValueError(f"v6.replicate.seeds {sorted(overlap)} are grid seeds (the replication needs new ones)")
+        for s in B["students"]:
+            teachers = [t for t in g["teachers"] if model_size(t) > model_size(s)]
+            for u in g["units"]:
+                for seed in B["seeds"]:
+                    for arm in B["arms"]:
+                        if arm == "rl":
+                            add("v6-replicate", "rl", s, None, u, seed)
+                        elif arm in OBJECTIVES and arm != "fkl":
+                            for t in teachers:
+                                add("v6-replicate", "opd", s, t, u, seed, arm)
+                        else:
+                            raise ValueError(f"v6.replicate.arms: {arm!r}")
+    C = v6.get("long")
+    if C:
+        rl_students = []
+        for s, t in C["cells"]:
+            if model_size(t) <= model_size(s):
+                raise ValueError(f"v6.long.cells: {t} is not larger than {s}")
+            for u in g["units"]:
+                for seed in C["seeds"]:
+                    for arm in C["arms"]:
+                        if arm == "rl":
+                            continue
+                        add("v6-long", "opd", s, t, u, seed, arm, C["variant"], updates=int(C["updates"]),
+                            rollout_budget=int(C["rollout_budget"]))
+            if "rl" in C["arms"] and s not in rl_students:
+                rl_students.append(s)
+        for s in rl_students:   # one RL run per student, unit and seed (RL has no teacher)
+            for u in g["units"]:
+                for seed in C["seeds"]:
+                    add("v6-long", "rl", s, None, u, seed, None, C["variant"], updates=int(C["updates"]),
+                        rollout_budget=int(C["rollout_budget"]))
+    return out
+
+
+def v6_seed_tasks(ctx):
+    """Teacher targets, handoff SFT and start evaluations of the new replication seeds (same plans as the grid)."""
+    cfg = ctx.cfg
+    B = (cfg.get("v6") or {}).get("replicate")
+    if not B:
+        return []
+    g, E, T, e = cfg["grid"], cfg["eval"], cfg["teacher_targets"], cfg["estimates_hours"]
+    ht = g["handoff_teacher"]
+    out = []
+    for seed in B["seeds"]:
+        for u in g["units"]:
+            items = cfg["splits"]["mgsm" if u.startswith("mgsm-") else "mathcode"]["F"]
+            out.append(task(f"targets/{tag(ht)}/{u}/s{seed}", "v6-setup", "teacher_targets",
+                            hours=e["teacher_per_1000_responses"] * items * T["samples"] / 1000 * size_factor(cfg, ht),
+                            teacher=ht, unit=u, seed=seed))
+        for s in B["students"]:
+            h = f"handoff/{tag(s)}/s{seed}"
+            out.append(task(h, "v6-setup", "train", deps=[f"targets/{tag(ht)}/{u}/s{seed}" for u in g["units"]],
+                            hours=e["sft_32x8"] * size_factor(cfg, s) * cfg["train"]["handoff"]["updates"] / 32,
+                            plan="handoff", student=s, seed=seed, units=g["units"]))
+            for u in g["units"]:
+                out.append(task(f"start/{tag(s)}/s{seed}/{u}", "v6-setup", "eval", deps=[h],
+                                hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))),
+                                student=s, adapter=h, unit=u, samples=E["samples"]))
+    return out
+
+
+def v6_run_id(a):
+    return v4_arm_id(a["method"], a["student"], a["teacher"], a["unit"], a["seed"], objective=a["objective"],
+                     variant=a["variant"])
+
+
+def v6_tasks(ctx):
+    cfg = ctx.cfg
+    v6 = cfg.get("v6")
+    if not v6:
+        return []
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    R = v6["record"]
+    factor = float((v6.get("updates") or {}).get("plan_responses_factor", 1.))
+    out = v6_seed_tasks(ctx)
+    for a in v6_arms(cfg):
+        s, t, u, seed = a["student"], a["teacher"], a["unit"], a["seed"]
+        id = v6_run_id(a)
+        h = f"handoff/{tag(s)}/s{seed}"
+        opd = a["method"] == "opd"
+        if opd:
+            updates = a.get("updates") or tr["opd"]["updates"]
+            hours = (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, t)) * updates / 128
+        else:
+            # planning rule: rl_128 per 512 responses; budget-capped runs by their budget, the uncapped 128-update
+            # arm by the responses it is expected to use (plan_responses_factor x 512)
+            budget = a["rollout_budget"] if "rollout_budget" in a else tr["rollout_budget"]
+            spent = budget / tr["rollout_budget"] if budget else factor
+            hours = e["rl_128"] * size_factor(cfg, s) * spent
+        extra = {k: a[k] for k in ("objective", "updates") if a.get(k) is not None}
+        if "rollout_budget" in a:
+            extra["rollout_budget"] = a["rollout_budget"]
+        out.append(task(id, a["block"], "train", deps=[h], hours=hours, gpus=gpus_for(cfg, s, t if opd else None),
+                        plan=a["method"], student=s, teacher=t if opd else None, condition="T-def" if opd else None,
+                        unit=u, seed=seed, start=h, snapshot_every=int(R["snapshot_every"]), **extra))
+        out.append(task(f"{id}/eval", a["block"], "eval", deps=[id], student=s, adapter=id, unit=u,
+                        samples=E["samples"],
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set")))))
+        steps = a.get("updates") or tr[a["method"]]["updates"]
+        points = 2 + steps // int(R["snapshot_every"])   # start, every kept adapter, final (planning)
+        out.append(task(f"{id}/curve", a["block"] + "-curve", "eval", deps=[id], student=s, adapter=id, unit=u,
+                        curve=True, samples=int(R["curve_samples"]), limit=int(R["curve_items"]),
+                        hours=points * eval_hours(cfg, s, u, int(R["curve_samples"]),
+                                                  eval_items(ctx, u, int(R["curve_items"])))))
+    return out
+
+
+# ================================================================ design v7 (docs/DESIGN-v7-followup-2026-12-03.md)
+V7_OBJECTIVES = ("rkl_sample", "rkl_sample_rew")
+
+
+def v7_select_id(arm, student, teacher=None):
+    """CPU task that picks the learning rate of one arm-cell on the S0 split: v7/select/<arm>/<S>[/<T>]."""
+    return f"v7/select/{arm}/{tag(student)}" + (f"/{tag(teacher)}" if teacher else "")
+
+
+def select_lr(means, prefer=1e-4):
+    """The registered rule: the candidate with the highest mean; ties go to `prefer` (1e-4), then to the lower lr.
+    means: {lr: mean or None}; None when a candidate has no value (no choice is made then)."""
+    if not means or any(v is None for v in means.values()):
+        return None
+    best = max(means.values())
+    tied = [lr for lr, v in means.items() if v == best]
+    for lr in tied:
+        if math.isclose(lr, prefer, rel_tol=1e-9):
+            return lr
+    return min(tied)
+
+
+def v7_arms(cfg):
+    """Every v7 training run as a dict (block, method, objective, student, teacher, unit, seed, variant, plus
+    rollout_max_new / reward_weight / lr / lr_select). Order = queue order: v7-repair, v7-length (grid seeds
+    first), v7-lr-a; the seed-B runs (v7-lr-b) wait on their selection task.
+      v7-repair  opd/S/T/T-def+rkl_sample_rew/u/s<seed>          reverse KL + strict reward advantage (w fixed)
+      v7-length  opd/S/T/T-def+rkl_sample+lenE/u/s<seed>, rl+lenE/S/u/s<seed>   rollout cap = evaluation cap
+      v7-lr-a    opd/S/T/T-def+rkl_sample+lr<v>/u/s<seed>, rl+lr<v>/S/u/s<seed>  seeds A, lr != the existing 1e-4
+      v7-lr-b    opd/S/T/T-def+rkl_sample+lrsel/u/s<seed>, rl+lrsel/S/u/s<seed>  seeds B, lr read from the selection"""
+    v7 = cfg.get("v7") or {}
+    g = cfg["grid"]
+    out = []
+
+    def add(block, method, s, t, u, seed, objective=None, variant="", **extra):
+        if t is not None and model_size(t) <= model_size(s):
+            raise ValueError(f"v7: teacher {t} is not larger than {s}")
+        out.append({"block": block, "method": method, "objective": objective if method == "opd" else None,
+                    "student": s, "teacher": t if method == "opd" else None, "unit": u, "seed": seed,
+                    "variant": variant, **extra})
+
+    R = v7.get("repair")
+    if R:
+        if R["objective"] not in V7_OBJECTIVES or R["objective"] == "rkl_sample":
+            raise ValueError(f"v7.repair.objective: {R['objective']!r}")
+        for s, t in R["cells"]:
+            for u in g["units"]:
+                for seed in R["seeds"]:
+                    add("v7-repair", "opd", s, t, u, seed, R["objective"], reward_weight=float(R["reward_weight"]))
+    L = v7.get("length")
+    if L:
+        if L.get("rollout_max_new", "eval") != "eval":
+            raise ValueError("v7.length.rollout_max_new: only 'eval' (the unit's evaluation cap)")
+        missing = set(L["units"]) - set(g["units"])
+        if missing:
+            raise ValueError(f"v7.length.units {sorted(missing)} are not grid units")
+        groups = [([L["test_cell"]], L["test_seeds"])] + [([c], L["measured_seeds"]) for c in L.get("measured_cells", [])]
+        runs = []
+        for cells, seeds in groups:
+            for s, t in cells:
+                for seed in seeds:
+                    runs.append((seed not in g["seeds"], s, t, seed))
+        seen_rl = set()
+        for new, s, t, seed in sorted(runs, key=lambda r: r[0]):   # grid seeds first (stable otherwise)
+            for u in L["units"]:
+                cap = max_new(cfg, "eval", u)
+                for arm in L["arms"]:
+                    if arm == "rl":
+                        if (s, u, seed) in seen_rl:
+                            continue
+                        seen_rl.add((s, u, seed))
+                        add("v7-length", "rl", s, None, u, seed, None, L["variant"], rollout_max_new=cap)
+                    elif arm in V7_OBJECTIVES:
+                        add("v7-length", "opd", s, t, u, seed, arm, L["variant"], rollout_max_new=cap)
+                    else:
+                        raise ValueError(f"v7.length.arms: {arm!r}")
+    F = v7.get("lr")
+    if F:
+        overlap = set(F["seeds_b"]) & (set(g["seeds"]) | set(F["seeds_a"]))
+        if overlap:
+            raise ValueError(f"v7.lr.seeds_b {sorted(overlap)} are not new seeds")
+        existing = float(F["existing"])
+        for arm, s, t in F["arm_cells"]:
+            method = "rl" if arm == "rl" else "opd"
+            for value in F["candidates"]:
+                if math.isclose(float(value), existing, rel_tol=1e-9):
+                    continue
+                for u in g["units"]:
+                    for seed in F["seeds_a"]:
+                        add("v7-lr-a", method, s, t, u, seed, None if arm == "rl" else arm, f"+lr{value:g}",
+                            lr=float(value))
+        for arm, s, t in F["arm_cells"]:
+            method = "rl" if arm == "rl" else "opd"
+            for u in g["units"]:
+                for seed in F["seeds_b"]:
+                    add("v7-lr-b", method, s, t, u, seed, None if arm == "rl" else arm, F["variant_selected"],
+                        lr_select=v7_select_id(arm, s, t))
+    return out
+
+
+def v7_run_id(a):
+    return v4_arm_id(a["method"], a["student"], a["teacher"], a["unit"], a["seed"], objective=a["objective"],
+                     variant=a["variant"])
+
+
+def v7_dev_runs(cfg):
+    """{select task id: (arm, student, teacher, {lr: [train ids at seeds A, every unit]})}: the runs evaluated on S0.
+    The lr equal to `existing` is the finished v3/v4/v5 run (no variant)."""
+    F = (cfg.get("v7") or {}).get("lr")
+    if not F:
+        return {}
+    g = cfg["grid"]
+    out = {}
+    for arm, s, t in F["arm_cells"]:
+        method = "rl" if arm == "rl" else "opd"
+        by = {}
+        for value in F["candidates"]:
+            same = math.isclose(float(value), float(F["existing"]), rel_tol=1e-9)
+            by[float(value)] = [v4_arm_id(method, s, t, u, seed, objective=None if arm == "rl" else arm,
+                                          variant="" if same else f"+lr{value:g}")
+                                for u in g["units"] for seed in F["seeds_a"]]
+        out[v7_select_id(arm, s, t)] = (arm, s, t, by)
+    return out
+
+
+def dev_items(ctx, unit):
+    """Number of S0 dev items of a unit after the v7 exclusion (planning; cached per process)."""
+    cache = ctx.__dict__.setdefault("_dev_items", {})
+    if unit not in cache:
+        try:
+            cache[unit] = len(v7_dev_problems(ctx, unit))
+        except (RuntimeError, KeyError):
+            cache[unit] = ctx.cfg["splits"]["mgsm" if unit.startswith("mgsm-") else "mathcode"]["S0"]
+    return cache[unit]
+
+
+def v7_dev_problems(ctx, unit):
+    D = ctx.cfg["v7"]["lr"]["dev"]
+    units = [u for u in ctx.cfg["grid"]["units"]]
+    return ctx.dataset.dev_problems(unit, exclude_seeds=D["exclude_seeds"], units=units)
+
+
+def v7_seed_tasks(ctx, have):
+    """Targets, handoff SFT and start evaluations for the new seeds v7 needs that no earlier block provides (`have`:
+    ids already in the queue). With the registered configs: handoff/0.6b/s<seed B> and its 9 start evaluations."""
+    cfg = ctx.cfg
+    g, E, T, e = cfg["grid"], cfg["eval"], cfg["teacher_targets"], cfg["estimates_hours"]
+    ht = g["handoff_teacher"]
+    need = []
+    for a in v7_arms(cfg):
+        if a["seed"] not in g["seeds"] and (a["student"], a["seed"]) not in need:
+            need.append((a["student"], a["seed"]))
+    out, made = [], set(have)
+    for s, seed in sorted(need, key=lambda x: (x[1], model_size(x[0]))):
+        for u in g["units"]:
+            id = f"targets/{tag(ht)}/{u}/s{seed}"
+            if id not in made:
+                items = cfg["splits"]["mgsm" if u.startswith("mgsm-") else "mathcode"]["F"]
+                out.append(task(id, "v7-setup", "teacher_targets",
+                                hours=e["teacher_per_1000_responses"] * items * T["samples"] / 1000 * size_factor(cfg, ht),
+                                teacher=ht, unit=u, seed=seed))
+                made.add(id)
+        h = f"handoff/{tag(s)}/s{seed}"
+        if h in made:
+            continue
+        out.append(task(h, "v7-setup", "train", deps=[f"targets/{tag(ht)}/{u}/s{seed}" for u in g["units"]],
+                        hours=e["sft_32x8"] * size_factor(cfg, s) * cfg["train"]["handoff"]["updates"] / 32,
+                        plan="handoff", student=s, seed=seed, units=g["units"]))
+        made.add(h)
+        for u in g["units"]:
+            out.append(task(f"start/{tag(s)}/s{seed}/{u}", "v7-setup", "eval", deps=[h],
+                            hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))),
+                            student=s, adapter=h, unit=u, samples=E["samples"]))
+    return out
+
+
+def v7_tasks(ctx, have=()):
+    """Design v7 tasks in queue order (after v6): v7-repair, v7-length, v7-lr-a (each with eval and curve),
+    v7-lr-dev (S0 evaluations of every seed-A run), v7-lr-select (CPU), v7-setup, v7-lr-b."""
+    cfg = ctx.cfg
+    v7 = cfg.get("v7")
+    if not v7:
+        return []
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    R = v7["record"]
+    have = set(have)
+    arms = v7_arms(cfg)
+    out = []
+
+    def run_tasks(a):
+        s, t, u, seed = a["student"], a["teacher"], a["unit"], a["seed"]
+        id = v7_run_id(a)
+        h = f"handoff/{tag(s)}/s{seed}"
+        opd = a["method"] == "opd"
+        factor = a.get("rollout_max_new", cfg["lengths"]["rollout"]) / cfg["lengths"]["rollout"]   # tokens
+        if opd:
+            hours = (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, t)) \
+                * tr["opd"]["updates"] / 128 * factor
+        else:
+            hours = e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128 * factor
+        extra = {k: a[k] for k in ("objective", "lr", "reward_weight", "rollout_max_new", "lr_select")
+                 if a.get(k) is not None}
+        deps = [h] + ([a["lr_select"]] if a.get("lr_select") else [])
+        block = a["block"]
+        res = [task(id, block, "train", deps=deps, hours=hours, gpus=gpus_for(cfg, s, t if opd else None),
+                    plan=a["method"], student=s, teacher=t if opd else None, condition="T-def" if opd else None,
+                    unit=u, seed=seed, start=h, snapshot_every=int(R["snapshot_every"]), **extra),
+               task(f"{id}/eval", block, "eval", deps=[id], student=s, adapter=id, unit=u, samples=E["samples"],
+                    hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))))]
+        points = 2 + tr[a["method"]]["updates"] // int(R["snapshot_every"])
+        res.append(task(f"{id}/curve", block + "-curve", "eval", deps=[id], student=s, adapter=id, unit=u,
+                        curve=True, samples=int(R["curve_samples"]), limit=int(R["curve_items"]),
+                        hours=points * eval_hours(cfg, s, u, int(R["curve_samples"]),
+                                                  eval_items(ctx, u, int(R["curve_items"])))))
+        return res
+
+    for a in arms:
+        if a["block"] != "v7-lr-b":
+            out += run_tasks(a)
+    F = v7.get("lr")
+    if F:
+        ids = have | {t["id"] for t in out}
+        D = F["dev"]
+        for sel, (arm, s, t, by) in v7_dev_runs(cfg).items():
+            for value, runs in by.items():
+                for run in runs:
+                    if run not in ids:
+                        raise ValueError(f"v7.lr: {run} (lr {value:g}) is not in the queue (the seed-A control runs "
+                                         "come from v3/v4/v5; merge their configs)")
+                    u = run.split("/")[-2]
+                    out.append(task(f"{run}/dev", "v7-lr-dev", "eval", deps=[run], student=s, adapter=run, unit=u,
+                                    split="dev", samples=int(D["samples"]),
+                                    hours=eval_hours(cfg, s, u, int(D["samples"]), dev_items(ctx, u))))
+        for sel, (arm, s, t, by) in v7_dev_runs(cfg).items():
+            out.append(task(sel, "v7-lr-select", "select", deps=[f"{r}/dev" for runs in by.values() for r in runs],
+                            hours=0.001, arm=arm, cell=[s, t], metric=F["select_metric"],
+                            prefer=float(F["existing"]),
+                            dev={f"{v:g}": [f"{r}/dev" for r in runs] for v, runs in by.items()}))
+        out += v7_seed_tasks(ctx, have | {t["id"] for t in out})
+        for a in arms:
+            if a["block"] == "v7-lr-b":
+                out += run_tasks(a)
+    else:
+        out += v7_seed_tasks(ctx, have | {t["id"] for t in out})
+    return out
+
+
+def run_select(ctx, t, out):
+    """Design v7 learning-rate choice of one arm-cell: mean S0 value of each candidate over its seed-A runs (every
+    unit and seed), then select_lr. Reads only finished S0 evaluations (its dependencies)."""
+    p = t["params"]
+    metric = p["metric"]
+    by, n = {}, {}
+    for value, ids in p["dev"].items():
+        vals = []
+        for id in ids:
+            c = ctx.complete(id)
+            if c is None:
+                raise RuntimeError(f"{id} is not complete")
+            vals.append(100 * c[metric])
+        by[value], n[value] = sum(vals) / len(vals), len(vals)
+    chosen = select_lr({float(k): v for k, v in by.items()}, float(p["prefer"]))
+    write_json(out / "selection.json", {"by_lr": by, "n": n, "lr": chosen})
+    return {"lr": chosen, "by_lr": by, "n": n, "metric": metric, "arm": p["arm"], "cell": p["cell"],
+            "rule": "highest mean S0 value; ties: 1e-4, then the lower lr", "split": "dev"}
 
 
 def dry_run(ctx):
@@ -631,7 +1041,9 @@ def execute(ctx, t):
     write_json(out / "task.json", t)
     ctx.progress = None if t["kind"] == "train" else out / "progress.json"
     ctx.report(stage="loading")
-    result = {"teacher_targets": run_teacher_targets, "train": run_train, "eval": run_eval}[t["kind"]](ctx, t, out)
+    run = run_curve if t["kind"] == "eval" and t["params"].get("curve") else \
+        {"teacher_targets": run_teacher_targets, "train": run_train, "eval": run_eval, "select": run_select}[t["kind"]]
+    result = run(ctx, t, out)
     lease = getattr(ctx, "lease", None)
     if lease is not None and lease.lost:
         raise RuntimeError(f"{t['id']}: lease taken over by another worker during the run; results not written")
@@ -716,6 +1128,12 @@ def build_plan(ctx, t):
                          for k in range(len(sequence) // h["batch"])]
         plan["composition"] = {u: sum(1 for _, m in sequence if m == u) for u in p["units"]}
         return plan
+    if p.get("lr_select"):               # design v7 seed-B runs: the lr picked on S0 by the selection task
+        chosen = (ctx.complete(p["lr_select"]) or {}).get("lr")
+        if chosen is None:
+            raise RuntimeError(f"{p['lr_select']} has not picked a learning rate")
+        plan["lr"] = float(chosen)
+        plan["lr_select"] = p["lr_select"]
     start = ctx.complete(p["start"])
     if p.get("frozen"):   # v4 capacity arm: the handoff adapter is frozen in the model, the new adapter starts at B = 0
         plan["frozen"] = {"task": p["frozen"], "adapter": start["adapter"], "sha256": start["adapter_sha256"]}
@@ -728,13 +1146,22 @@ def build_plan(ctx, t):
         plan["objective"] = p["objective"]
     if p.get("snapshot_responses"):
         plan["snapshot_responses"] = list(p["snapshot_responses"])
+    if p.get("snapshot_every"):          # design v6: adapters kept every N updates (held-out curve)
+        plan["snapshot_every"] = int(p["snapshot_every"])
+    if p.get("reward_weight") is not None:   # design v7 rkl_sample_rew: weight of the strict-reward advantage
+        plan["reward_weight"] = float(p["reward_weight"])
     method = p["plan"]
     m = tr[method]
     plan["rollout"] = {"samples": m["samples"], "max_new": cfg["lengths"]["rollout"], "tag": "r0"}
-    plan["rollout_budget"] = tr["rollout_budget"]
+    if p.get("rollout_max_new"):         # design v7 length arms: rollout cap = the unit's evaluation cap
+        plan["rollout"]["max_new"] = int(p["rollout_max_new"])
+    # design v6: "rollout_budget" in the task (None = no response cap, RL stops after its updates) and "updates"
+    # replace the v3 values; v3-v5 tasks carry neither key, so their plans are unchanged
+    plan["rollout_budget"] = p["rollout_budget"] if "rollout_budget" in p else tr["rollout_budget"]
+    updates = int(p.get("updates") or m["updates"])
     order = ctx.stage2_order(seed, p["unit"])
     plan["steps"] = [{"method": method, "item": order[k % len(order)], "unit": p["unit"], "cycle": k // len(order),
-                      "condition": p.get("condition") or "T-def"} for k in range(m["updates"])]
+                      "condition": p.get("condition") or "T-def"} for k in range(updates)]
     if method == "rl":
         for k, s in enumerate(plan["steps"]):
             s["candidates"] = rl_candidates(cfg, order, k)
@@ -752,6 +1179,53 @@ def run_train(ctx, t, out):
     return Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier).run()
 
 
+def curve_points(complete):
+    """(update, adapter, sha256, policy hash) of every point of a v6 run's held-out curve: the start (update 0),
+    every kept adapter and the final adapter (when it is not one of them)."""
+    pts = []
+    for k, snap in sorted((complete.get("update_snapshots") or {}).items(), key=lambda x: int(x[0])):
+        pts.append((int(k), snap["adapter"], snap["adapter_sha256"], snap["policy_hash"]))
+    if not pts or pts[-1][0] != complete["updates"]:
+        pts.append((int(complete["updates"]), complete["adapter"], complete["adapter_sha256"],
+                    complete["final_policy_hash"]))
+    return pts
+
+
+def run_curve(ctx, t, out):
+    """Design v6 held-out curve: the fixed first `limit` items of E_u (final-evaluation seeds) at update 0 (start
+    adapter), at every kept adapter and at the end. One file pair curve-u<k>.rows.jsonl.gz / .json per point;
+    points already written are kept when the task is resumed."""
+    from .measure import evaluate
+    from .train import load_adapter
+    from .util import read_json as _read
+    p, cfg = t["params"], ctx.cfg
+    runtime = ctx.runtime(student=p["student"])
+    complete = ctx.complete(p["adapter"])
+    if complete is None:
+        raise RuntimeError(f"{p['adapter']} is not complete")
+    plan = _read(ctx.runs / PAIR / p["adapter"] / "plan.json")
+    start = ctx.complete(plan["start"]["task"])
+    points = [(0, start["adapter"], start["adapter_sha256"], start["final_policy_hash"])] + curve_points(complete)
+    problems = ctx.dataset.eval_problems(p["unit"], limit=p["limit"])
+    result = {}
+    for k, adapter, sha, policy in points:
+        name = f"curve-u{k}"
+        if not (out / f"{name}.json").exists():
+            load_adapter(adapter, runtime, sha256=sha)
+            evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=p["samples"],
+                     max_new=max_new(cfg, "eval", p["unit"]), out_dir=out, name=name, executor=ctx.executor,
+                     identifier=ctx.identifier, batch_seqs=cfg["runtime"]["sample_batch"], ks=(1,),
+                     meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"], "update": k,
+                           "policy_hash": policy})
+        c = _read(out / f"{name}.json")["combined"]
+        result[str(k)] = {"update": k, "acc": c["acc"], "strict_acc": c["strict_acc"], "format": c.get("format"),
+                          "truncated": c.get("truncated"), "mean_tokens": c.get("mean_tokens"),
+                          "items": c["items"], "responses": c["responses"],
+                          "rows_sha256": sha256_file(out / f"{name}.rows.jsonl.gz")}
+    return {"curve": True, "points": result, "items": len(problems), "samples": p["samples"],
+            "updates": complete["updates"], "series": "heldout_eval"}
+
+
 def run_eval(ctx, t, out):
     from .measure import evaluate
     from .train import load_adapter
@@ -766,7 +1240,10 @@ def run_eval(ctx, t, out):
         complete = dict(complete, final_policy_hash=snap["policy_hash"])
     else:
         load_adapter(complete["adapter"], runtime, sha256=complete["adapter_sha256"])
-    problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
+    if p.get("split") == "dev":   # design v7 learning-rate choice: the fixed S0 split, not E_u
+        problems = v7_dev_problems(ctx, p["unit"])
+    else:
+        problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
     samples = p["samples"]
     summary = evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=samples,
                        max_new=max_new(cfg, "eval", p["unit"]), out_dir=out, name="eval", executor=ctx.executor,
@@ -775,6 +1252,9 @@ def run_eval(ctx, t, out):
                        meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"],
                              "policy_hash": complete["final_policy_hash"]})
     c = summary["combined"]
-    return {"acc": c["acc"], "strict_acc": c["strict_acc"], "combined": c, "per_set": summary["per_set"],
-            "samples": samples, "items": c["items"], "rows": str(out / "eval.rows.jsonl.gz"),
-            "rows_sha256": sha256_file(out / "eval.rows.jsonl.gz")}
+    result = {"acc": c["acc"], "strict_acc": c["strict_acc"], "combined": c, "per_set": summary["per_set"],
+              "samples": samples, "items": c["items"], "rows": str(out / "eval.rows.jsonl.gz"),
+              "rows_sha256": sha256_file(out / "eval.rows.jsonl.gz")}
+    if p.get("split") == "dev":
+        result.update(split="dev", item_ids=[x["id"] for x in problems])
+    return result

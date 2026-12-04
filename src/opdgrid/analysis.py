@@ -41,7 +41,7 @@ def collect(ctx, metric="acc"):
     for t in tasks:
         if t["kind"] != "eval" or t["id"].startswith("start/") or t["id"].endswith("/passk") != passk:
             continue
-        if t["block"].startswith(("v4", "v5")):   # design v4/v5 arms: opdgrid.v4 / opdgrid.v5, not the v3 Q1-Q3
+        if t["block"].startswith(("v4", "v5", "v6", "v7")):   # design v4-v7 arms: opdgrid.v4-v7, not the v3 Q1-Q3
             continue
         value = _metric(ctx.complete(t["id"]), metric)
         p = trains.get(t["params"]["adapter"])
@@ -54,7 +54,7 @@ def collect(ctx, metric="acc"):
 def start_acc(ctx):
     out = {}
     for t in build_queue(ctx):
-        if t["id"].startswith("start/"):
+        if t["id"].startswith("start/") and not t["block"].startswith(("v6", "v7")):   # new-seed starts: opdgrid.v6/v7
             c = ctx.complete(t["id"])
             if c is not None:
                 p = t["params"]

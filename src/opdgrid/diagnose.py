@@ -66,7 +66,8 @@ def _key(t):
 
 def collect(ctx, workers=16):
     tasks = build_queue(ctx)
-    evals = [t for t in tasks if t["kind"] == "eval" and not t["id"].endswith("/passk") and ctx.done(t)]
+    evals = [t for t in tasks if t["kind"] == "eval" and not t["id"].endswith("/passk") and not t["block"].startswith(("v6", "v7"))
+             and ctx.done(t)]
     by_id = {t["id"]: t for t in tasks}
 
     def load(t):

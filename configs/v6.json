@@ -1,0 +1,79 @@
+{
+ "name": "opdgrid-v6",
+ "note": "design v6 (docs/DESIGN-v6-budget-replication-2026-12-03.md), merged over configs/grid.json, configs/v4.json and configs/v5.json by scripts/grid/run.sh by default: (A) GRPO with as many gradient updates as OPD (128, no response cap; dynamic sampling as in v3), (B) a confirmatory replication of reverse-KL OPD vs equal-budget RL on four new seeds for students of 1.7B or more, (C) a 2048-response learning curve in two cells. Every v6 training run keeps its adapter every 25 updates, and a fixed held-out subset is evaluated at each of them (curve task); training-batch rewards stay in updates.jsonl. v3/v4/v5 runs and analyses are unchanged.",
+ "v6": {
+  "design": "docs/DESIGN-v6-budget-replication-2026-12-03.md",
+  "margin_pp": 1.0,
+  "record": {
+   "snapshot_every": 25,
+   "max_gap_updates": 25,
+   "curve_items": 64,
+   "curve_samples": 4,
+   "note": "AGENTS.md recording rule: adapters and held-out values at least every 25 updates; the held-out curve uses the first 64 items of E_u (MGSM: first 32 MGSM + 32 MSVAMP) with the final-evaluation seeds; the full E_u is evaluated at the end as in v3-v5"
+  },
+  "updates": {
+   "arm": "rl",
+   "variant": "+u128",
+   "updates": 128,
+   "rollout_budget": null,
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B",
+    "Qwen/Qwen3-8B",
+    "Qwen/Qwen3-14B"
+   ],
+   "seeds": [
+    87,
+    97,
+    117,
+    127
+   ],
+   "plan_responses_factor": 3.2,
+   "note": "same start, items, order, rollout seeds and dynamic sampling (up to 8 candidates per update) as the v3 RL run; it stops after 128 gradient updates instead of after 512 responses (at most 4096). plan_responses_factor = 512 / (4 x 40), the planning guess of responses per update from the v5 report (RL made about 28-52 updates with 512 responses); cost only"
+  },
+  "replicate": {
+   "seeds": [
+    501,
+    511,
+    521,
+    531
+   ],
+   "students": [
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B",
+    "Qwen/Qwen3-8B",
+    "Qwen/Qwen3-14B"
+   ],
+   "arms": [
+    "rkl_sample",
+    "rl"
+   ],
+   "note": "new seeds (never used in this repository: grid 87-127, grid_extra 137/147, block C 401-471): new F/U splits, teacher targets, handoff and start per seed; E_u is the same fixed evaluation set. rkl_sample in every T-def cell of these students (10 cells), RL (v3 plan, 512 responses) per student"
+  },
+  "long": {
+   "cells": [
+    [
+     "Qwen/Qwen3-0.6B",
+     "Qwen/Qwen3-30B-A3B"
+    ],
+    [
+     "Qwen/Qwen3-1.7B",
+     "Qwen/Qwen3-30B-A3B"
+    ]
+   ],
+   "arms": [
+    "rkl_sample",
+    "rl"
+   ],
+   "variant": "+b2048",
+   "rollout_budget": 2048,
+   "updates": 512,
+   "seeds": [
+    87,
+    97
+   ],
+   "note": "four times the v3 budget: OPD 512 updates x 4 responses, RL until 2048 responses (at most 512 updates); the first 512 responses repeat the v4/v5 runs of the same seed (same plan prefix)"
+  }
+ }
+}

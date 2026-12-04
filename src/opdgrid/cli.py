@@ -6,6 +6,7 @@
   queue status          per block: done / ready / waiting / failed, running tasks
   queue retry-failed    clear failure records
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
+  v4 | v5 | v6 | v7     registered analyses of designs v4-v7 (v6/v7 --records: intermediate records export + check)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   prompts               print every prompt text
 Data: the processed files of both studies are read as they are (python -m mlopd data build; in mathcode/:
@@ -54,6 +55,14 @@ def main(argv=None):
     v4.add_argument("--out", default=None)
     v5 = sub.add_parser("v5", help="registered analysis of design v5 (reverse KL in every T-def cell)")
     v5.add_argument("--out", default=None)
+    v6 = sub.add_parser("v6", help="design v6: registered analysis, intermediate records export and check")
+    v6.add_argument("--out", default=None)
+    v6.add_argument("--records", action="store_true",
+                    help="only export runs-grid/analysis/v6-records.jsonl and verify it (exit 1 on a problem)")
+    v7 = sub.add_parser("v7", help="design v7: registered analysis (K1-K8), intermediate records export and check")
+    v7.add_argument("--out", default=None)
+    v7.add_argument("--records", action="store_true",
+                    help="only export runs-grid/analysis/v7-records.jsonl and verify it (exit 1 on a problem)")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -163,6 +172,47 @@ def main(argv=None):
         print()
         print(report(result["strict_acc"]))
         print(path)
+        return
+
+    if args.command == "v6":
+        if not cfg.get("v6"):
+            raise SystemExit("this config has no v6 block (add configs/v6.json)")
+        from .v6 import check_records, export_records, report, write_v6
+        if args.records:
+            path, rows = export_records(ctx)
+            check = check_records(ctx, path)
+        else:
+            path, result = write_v6(ctx, args.out)
+            print(report(result["acc"]))
+            print()
+            print(report(result["strict_acc"]))
+            print(path)
+            check = result["records"]
+        print(f"v6 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
+              f"{check['missing']} not finished (status missing); file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
+
+    if args.command == "v7":
+        if not cfg.get("v7"):
+            raise SystemExit("this config has no v7 block (add configs/v7.json)")
+        from .v7 import records, report, write_v7
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v7(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v7 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
+              f"{check['missing']} not finished (status missing); file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
         return
 
     if args.command == "diagnose":

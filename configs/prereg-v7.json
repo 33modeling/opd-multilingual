@@ -1,0 +1,104 @@
+{
+ "name": "prereg-v7",
+ "date": "2026-12-04",
+ "design": "docs/DESIGN-v7-followup-2026-12-03.md",
+ "registered_before_any_run": true,
+ "after": "v5 finished (4,520/4,520 tasks, code 8385b66 = private 2424238, 912 GPU-h measured; numbers only from paper/evidence/h100-v5-report-2026-12-03-summary.md); design v6 registered on origin/main 53242d6 and not yet run; v7 built on origin/main 430e7d3; no v7 task has run",
+ "primary_metric": "strict pass@1 (answer line) on E_u, 4 samples per item, every item, percentage points",
+ "secondary_metrics": [
+  "lenient pass@1 (last number)"
+ ],
+ "not_duplicating_v6": "the equal-update / equal-GPU-hour comparison (v6-updates, v6-replicate, v6-long) and the new-seed replication of reverse-KL OPD vs RL are v6's; v7 adds rollout length (F1), the answer-line reward term (F2) and the learning rate chosen on S0 (F4); F3 (equal compute) is dropped",
+ "blocks": {
+  "v7-length": "rkl_sample+lenE and rl+lenE, rollout cap = evaluation cap (number_theory, algebra 1024; mgsm-bn 768): 4B x 8B seeds 87, 97, 117, 127, 501, 511, 521, 531 (tested), 0.6B x 1.7B seeds 87-127 (measured only); 72 runs, 216 tasks",
+  "v7-repair": "rkl_sample_rew (w = 1 fixed): 0.6B x 1.7B, 4B x 8B, 14B x 30B-A3B x 9 units x seeds 87-127; 108 runs, 324 tasks",
+  "v7-lr-a / v7-lr-dev / v7-lr-select": "lr 3e-5 and 3e-4 for rkl_sample 0.6B x 8B, rkl_sample 8B x 30B-A3B, RL 0.6B, RL 8B at seeds 87, 97 (144 runs); every seed-A run of the three candidates (1e-4 = the existing v3/v4/v5 runs) evaluated on S0 (216); 4 CPU selection tasks",
+  "v7-setup / v7-lr-b": "0.6B handoff and start for seeds 501-531 (40 tasks; 8B from v6-setup); each arm-cell at its selected lr on seeds 501-531 (144 runs)"
+ },
+ "dev_split": "S0 of each unit (fixed split seed, never in any seed's F/U, not E_u) minus items whose normalised English question equals one in the F or U of any unit at seeds 87/97; with the processed data 160 of 256 MGSM items and 94 of 128 gsm8k items remain, other units 128 of 128",
+ "selection_rule": "per arm-cell: the candidate with the highest mean S0 strict pass@1 over 9 units x seeds 87, 97; ties: 1e-4 first, then the lower lr; the lenient test K7 uses the same lr",
+ "recording": "as v6: adapters every 25 updates, curve task on the first 64 E_u items x 4 samples at update 0, every kept adapter and the end; runs-grid/analysis/v7-records.jsonl (run.sh records); run.sh runs tests_grid -k 'v6 or v7' before starting workers",
+ "tests": {
+  "K1": "4B x 8B, 3 units x seeds 501-531 (length.k1_seeds): dD = [rkl_sample+lenE - rl+lenE] - [rkl_sample - rl] > 0, one-sided paired t on 12 pairs, strict. Seeds 87-127 are left out: the cell was chosen from the v5 strict result at those seeds, so their 512-token controls may be low by chance and push dD up (regression to the mean)",
+  "K2": "rkl_sample_rew - rl > 0, one-sided paired t on 108 pairs (3 cells x 9 units x 4 seeds), strict",
+  "K3": "seeds 501-531: rkl_sample+lrsel - rl+lrsel of the same student (0.6B x 8B with RL 0.6B, 8B x 30B-A3B with RL 8B), two-sided paired t on 72 pairs, strict",
+  "K4": "K1 on lenient, the same 12 pairs, two-sided",
+  "K5": "rkl_sample_rew - rkl_sample > 0, one-sided, strict (cells chosen from v5 strict results: may be inflated by regression to the mean)",
+  "K6": "K2 on lenient, two-sided",
+  "K7": "K3 on lenient, two-sided",
+  "correction": "Holm over K1-K3 (alpha 0.05) and separately over K4-K8 (alpha 0.05); verdicts only when every pair of every test in the family is present; missing values are not filled",
+  "sensitivity": "exact sign-flip test on (cell, seed) cluster means (K1 4, K2 12, K3 8 clusters), reported, not used for verdicts",
+  "measured_only": "4B x 8B dD over all 8 seeds (24 pairs) and over seeds 87-127 (12 pairs) with the regression-to-the-mean caveat, 0.6B x 1.7B length table, per-unit dD and D_r, training and evaluation truncation and length, F2 |a_t| / |A_hat| / mixed groups / answer KL share, S0 table and E_u by lr at seeds A, 8B seed-B lr* - v6 lr 1e-4 runs, training GPU-hours per run",
+  "K8": "rkl_sample_rew - rl+u128 (v6-updates: 128 updates, students 0.6B, 4B, 14B, seeds 87-127), two-sided paired t on 108 pairs, strict (repair.matched_updates_control); waits for v6 block A",
+  "cost_matching": "OPD and RL have the same 512 responses, not the same updates or GPU-hours (OPD 128 updates plus teacher passes; RL 28-52 updates; measured 8B training run 0.60 vs 0.25 GPU-h); K8 is the equal-update comparison for F2; F1 and F4 have none (design section 10)"
+ },
+ "mde_pp_first_holm_step": {
+  "K1": 5.82,
+  "K2": 4.17,
+  "K3": 2.86,
+  "K4": 5.55,
+  "K5": 4.46,
+  "K6": 1.64,
+  "K7": 2.86,
+  "K8": 4.82
+ },
+ "no_gates": "every listed task runs; every registered test is reported; K1 waits for the v6-replicate runs of 4B x 8B and rl/4b, K8 for the v6-updates runs",
+ "cost": "1,664 tasks (F1 216, F2 324, F4 1,124); dry-run 1,203 GPU-hours by the planning rule; design section 7 upper bound 372.6 GPU-h from measured v5 unit costs (eval at planning x 0.26), expected about 340 (300-375), limit 400; cut order if over: seed-A E_u evaluations of F4 (22.8), then the 0.6B x 1.7B measured cell of F1 (about 13.5)",
+ "sha256": {
+  "docs/DESIGN-v7-followup-2026-12-03.md": "d4135e0ba529efaaec3212d4264d39e080613afc34e3e21071e47142a2b3221d",
+  "configs/v7.json": "7d9b02d0a455c0adc9cace4775f1c9e7f4ab0e0a5a4340dcd8a681f3bd50f12e",
+  "configs/v6.json": "75fb93572f7596b8a60a05833cd34da08592432d78807b450ee821ce3e72d455",
+  "configs/v5.json": "74c6ba03763299d9d0a1dffa4fa5ce12cd230c16ec26f93d1ba1c7a6b53715ec",
+  "configs/v4.json": "ff1217df5cc940ba0c0eefa4d30597afe5f0c4b126c184ed4078b217155bc556",
+  "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
+  "configs/grid-h100.json": "e29ba50a75e67c3ae93fb78736c5b6eb67bc231b2a7f812e02a1bf692280a635",
+  "data/processed/processed.json": "d3002ead945f25a9429c67a528a6afcbfa2ccba574e6a239d2c5eeb07a61167d",
+  "data/processed/manifest.json": "dc32a786856d68e07a5aeafe24c82094b254aae910e0594b086dc0d9bb6f1cf0",
+  "mathcode/data/processed/processed.json": "3492813b35eb0b9e55ee0eb975afe0b1caa1eda5760d78e4c54606e26ec4d230",
+  "mathcode/data/processed/manifest.json": "28882d0f998080c2020c990ea12a1fa1dd0961075054e1ddc2c4cf505adbef43",
+  "src/opdgrid/v7.py": "f172defb17bf9c1eb977728f1083385cbc27b5ec4d92522c74c6427d662ae3e2",
+  "src/opdgrid/v6.py": "8911336caa6ffb04eeb4ec5ff6d1133a918371e0723db768fb2adad107935af0",
+  "src/opdgrid/grid.py": "89dac63ee8c3928be39ca0f35bb91ebe039e2af2d2cfecd21c8b7a7463ab88c0",
+  "src/opdgrid/train.py": "a72d7639d6a6565ca4b7ee9696cd80f3b369badb954b4ea96c67c68efefb14b5",
+  "src/opdgrid/runtime.py": "92ddba568c8dc362a51926fd61a623f2e8bfcfb4c6b735ab7b300523aad3fe27",
+  "src/opdgrid/measure.py": "1980f913fc678fc38434a020aee670e6160938ee64afa59e45ea36c53a3f9b4a",
+  "src/opdgrid/data.py": "fdecd77442ed00ff69c369eeaa99ab4c6197bce401ce823c38adb58103982679",
+  "src/opdgrid/analysis.py": "4a5f439fd2528005c00c1ee28b796198aca237d84e579b4833fcfff104a8799a",
+  "src/opdgrid/v4.py": "6a4fe87090a0087372cc27b5334adce825b1f4af3afa09bc79480d75a6e6319a",
+  "src/opdgrid/v5.py": "e7420917d238a022ca8067073cf08236979f30daceb01ad6982edad1995c56ff",
+  "src/opdgrid/stats.py": "3c34df3109aa19937eb08e26c98f8ad164167a4b86d9dbbdf7abcb293a5f4d0b",
+  "src/opdgrid/status.py": "52f0f0f0c556cbc93bd24a4ecc2c65275d361d8a7ebc24d28cc3ce32ba5b8e2b",
+  "src/opdgrid/cli.py": "7a7cff358b89df6e0640dd4a98ef598bde4cbfe9b25774728bf29becc4b21e7d",
+  "scripts/grid/run.sh": "aa2a625a65467d737d2272482e1fc8dbd853d76519490a9cf861199b542c5dee"
+ },
+ "lr_1e-4_runs": "the seed-A lr 1e-4 runs are the existing v3 (RL), v4 and v5 runs trained by their code; 3e-5 and 3e-4 are new runs on this code; plan parameters differ only in lr and snapshot_every; train.py/runtime.py from the v5 run code (2424238) to this code add only the v6 adapter snapshots and the rkl_sample_rew branch; not rerun (limitation, design section 10)",
+ "v6_unchanged": {
+  "changed_files": [
+   "src/opdgrid/v6.py",
+   "src/opdgrid/grid.py",
+   "src/opdgrid/train.py",
+   "src/opdgrid/runtime.py",
+   "src/opdgrid/data.py",
+   "src/opdgrid/analysis.py",
+   "src/opdgrid/v4.py",
+   "src/opdgrid/v5.py",
+   "scripts/grid/run.sh"
+  ],
+  "note": "files listed in configs/prereg-v6.json whose sha256 changed before any v6 task ran (design v7 section 11); the fingerprint below (tests_grid registration_fingerprint: v3-v6 queue, 2,400 training plans, v3-v6 registered analyses on synthetic records, floats rounded to 4 decimals) is the same from `git archive prereg-v6` and from this code with the v7 tasks and records present; test_prereg_fingerprint_designs_3_to_6_unchanged checks it",
+  "fingerprint": {
+   "tasks": 6984,
+   "queue": "d95720968a0f5b514f61e50b120b1241eb533da5b4ef7b4901da5d6c5c409c7b",
+   "plans": "887f25db18613bc9e0b27e8ef312d8d5c39d5e7b04ed4bd33dea7f358e4eba38",
+   "n_plans": 2400,
+   "analyses": {
+    "v3": "ad8e798b03dca70ca283a1f4a8ddee885a644d7fe554c915ca55aedb27e2b2b1",
+    "v4": "4550478e2016c613a6fcf5eb54855e0af3d98cbdec9edc9bb71a8021e0a5df31",
+    "v4s": "df434dbbbaf785b748fddb07be86def25362db8126c27648e384c6f076eb1c18",
+    "v5": "fac61c0fce2329ffa7eb39568e2ec5938c35f7ef31095c5272e59b450d2b9151",
+    "v5s": "bc3470f8389682185655feceda563c1380d1a8dc20c99917edf7f99e752c74ec",
+    "v6": "b8652b57dc80c45ce24ac460e6fce7b8e2e0b66f2d342cd549b67675ccc6c783",
+    "v6s": "25a95fce066a5b64e8561087877a9eb04fa7201295a5c58abae49d091a8dad0c"
+   }
+  }
+ }
+}

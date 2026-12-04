@@ -8,12 +8,17 @@
 #   bash scripts/grid/run.sh workers    the real queue only
 #   bash scripts/grid/run.sh analyze    runs-grid/analysis/grid.json (cells, Q1-Q3, Holm)
 #   bash scripts/grid/run.sh diagnose   exploratory: why OPD falls below the start and RL (also in report)
-#   bash scripts/grid/run.sh report     analyze + status + dry-run totals in one file (logs/grid-report-<host>.txt);
+#   bash scripts/grid/run.sh report     analyze + status + dry-run totals in a new file every time
+#                                       (logs/grid-report-<host>-<UTC time>.txt, logs/grid-report-latest.txt points to it);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
-# Designs v4 (reverse KL, LoRA r32, lr check, configs/v4.json) and v5 (reverse KL in the other 13 cells, configs/v5.json)
-# are part of the same queue: the plain commands above run,
-# show and analyse it; the finished v3 runs are its controls. Models are checked before any GPU work.
+#   bash scripts/grid/run.sh records    design v6/v7 intermediate records: export runs-grid/analysis/v6-records.jsonl
+#                                       and v7-records.jsonl and verify them (every update, adapters and held-out
+#                                       points every <= 25 updates)
+# Designs v4 (reverse KL, LoRA r32, lr check, configs/v4.json), v5 (reverse KL in the other 13 cells, configs/v5.json),
+# v6 (RL at 128 updates, new-seed replication, 2048 responses, configs/v6.json) and v7 (rollout cap = evaluation cap,
+# reverse KL + strict reward, lr chosen on S0 and tested on new seeds, configs/v7.json) are part of the same queue:
+# the plain commands above run, show and analyse it; the finished v3 runs are its controls. Models are checked before any GPU work.
 # Workers: GPU pairs for the 2-GPU tasks (large student + 30B-A3B teacher) and single-GPU workers on the rest.
 # PAIRS (default 1 per node) = how many GPU pairs; a pair worker takes 2-GPU tasks first and single tasks when none
 # is ready. Storage: code here, everything else under $OPD_WORK (default /group-volume/<cluster user>/opd-grid).
@@ -55,6 +60,8 @@ CONFIG=configs/grid.json,configs/grid-h100.json,$PINS
 SMOKE_CONFIG=$CONFIG,configs/grid-smoke.json
 CONFIG=$CONFIG,configs/v4.json   # design v4 arms join the same queue (the finished v3 grid runs are their controls)
 CONFIG=$CONFIG,configs/v5.json   # design v5: reverse KL in the other 13 T-def cells, same queue (v3 runs are its controls)
+CONFIG=$CONFIG,configs/v6.json   # design v6: RL at 128 updates, new-seed replication, 2048-response curves
+CONFIG=$CONFIG,configs/v7.json   # design v7: rollout length, answer-line reward term, lr chosen on S0 (after v6)
 LID_SHA=7e69ec5451bc261cc7844e49e4792a85d7f09c06789ec800fc4a44aec362764e
 log() { echo "$(date +%H:%M:%S) [$HOST] $*"; }
 
@@ -252,10 +259,33 @@ smoke() {
   echo "$(date -Iseconds) $HOST" > "$stamp"
 }
 
+# Every analysis runs even if an earlier one exits non-zero (e.g. a v6 records PROBLEM); the first non-zero code is
+# returned at the end.
 analyze() {
-  "$(python_path)" -m opdgrid --config "$CONFIG" analyze
-  echo; "$(python_path)" -m opdgrid --config "$CONFIG" v4
-  echo; "$(python_path)" -m opdgrid --config "$CONFIG" v5
+  local rc=0 py
+  py=$(python_path)
+  "$py" -m opdgrid --config "$CONFIG" analyze || rc=$?
+  echo; "$py" -m opdgrid --config "$CONFIG" v4 || { [ "$rc" != 0 ] || rc=$?; }
+  echo; "$py" -m opdgrid --config "$CONFIG" v5 || { [ "$rc" != 0 ] || rc=$?; }
+  echo; "$py" -m opdgrid --config "$CONFIG" v6 || { [ "$rc" != 0 ] || rc=$?; }
+  echo; "$py" -m opdgrid --config "$CONFIG" v7 || { [ "$rc" != 0 ] || rc=$?; }
+  return "$rc"
+}
+
+# Design v6/v7 recording check before the first v6/v7 task on this code: the CPU tests of the v6 and v7 arms run a tiny
+# queue (training, kept adapters every N updates, held-out curve, S0 lr choice, records export) and verify the
+# exported records. The stamp holds the code version, so a new commit runs the check again (a few minutes).
+v6_ready() {
+  local stamp=$WORK/.v6-ready code
+  code=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)
+  if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$code" ]; then log "v6/v7 recording check passed for $code"; return; fi
+  log "v6/v7 recording check (CPU tests of the v6 and v7 arms and their records)"
+  if ! nice -n 10 "$(python_path)" -m pytest -q -p no:cacheprovider -o addopts="" tests_grid -k "v6 or v7" \
+      > "$WORK/logs/v6-ready-$HOST.log" 2>&1; then
+    tail -30 "$WORK/logs/v6-ready-$HOST.log"; echo "v6/v7 recording check failed (log above); no worker started" >&2; exit 1
+  fi
+  tail -1 "$WORK/logs/v6-ready-$HOST.log"
+  echo "$code" > "$stamp"
 }
 
 # every model the queue needs is checked (and fetched if missing) before any GPU work starts; the v3 grid already put
@@ -278,8 +308,16 @@ case "$ACTION" in
         log "STOP created (runs-grid, smoke-runs-grid): every worker on every node stops after its current task" ;;
   analyze) analyze ;;
   diagnose) "$(python_path)" -m opdgrid --config "$CONFIG" diagnose ;;
+  records) rc=0; "$(python_path)" -m opdgrid --config "$CONFIG" v6 --records || rc=$?
+           "$(python_path)" -m opdgrid --config "$CONFIG" v7 --records || rc=$?; exit $rc ;;
   report)
-    OUT="$WORK/logs/grid-report-$HOST.txt"
+    # A new file per report (UTC time in the name): with one fixed name per host an old report could be sent again
+    # when the new one was not written; the first line printed below shows the report time.
+    STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+    LOGDIR=$WORK/logs
+    { : > "$LOGDIR/.report-write-test.$$" && rm -f "$LOGDIR/.report-write-test.$$"; } 2>/dev/null \
+      || { log "cannot write in $LOGDIR; writing the report to $RT instead"; LOGDIR=$RT; }
+    OUT="$LOGDIR/grid-report-$HOST-$STAMP.txt"
     { echo "== grid report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
       echo; echo "== analysis"; analyze 2>&1 || echo "(analysis failed, rc $?)"
       echo; echo "== diagnosis"; "$(python_path)" -m opdgrid --config "$CONFIG" diagnose 2>&1 || echo "(diagnosis failed, rc $?)"
@@ -289,10 +327,15 @@ case "$ACTION" in
         cat runs-grid/queue.log runs-grid/queue-logs/*.jsonl 2>/dev/null | tail -c 200000 || true
       else echo "(no finished task yet)"; fi
       echo; echo "== grid.json"
-      for J in runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
+      echo; echo "== v6 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v6 --records 2>&1 | tail -20 || true
+      echo; echo "== v7 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v7 --records 2>&1 | tail -20 || true
+      for J in runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
         echo "-- $J"; if [ -f "$J" ]; then head -c 300000 "$J"; else echo "(none)"; fi; done
-    } > "$OUT"
-    log "report written: $OUT"
+    } > "$OUT.part" || { echo "report could not be written to $OUT.part" >&2; exit 1; }
+    mv "$OUT.part" "$OUT"
+    ln -sfn "$(basename "$OUT")" "$LOGDIR/grid-report-latest.txt" 2>/dev/null || true
+    log "report written: $OUT ($(wc -c < "$OUT") bytes)"
+    log "first line: $(head -1 "$OUT")"
     if [ -n "${OPD_REPORT_TO:-}" ]; then
       tailscale file cp "$OUT" "$OPD_REPORT_TO:" 2>/dev/null || sudo -n tailscale file cp "$OUT" "$OPD_REPORT_TO:" \
         || log "could not send with tailscale; the file is at $OUT"
@@ -301,6 +344,7 @@ case "$ACTION" in
     rm -f runs-grid/STOP smoke-runs-grid/STOP
     setup
     PY=$(python_path)
+    CUDA_VISIBLE_DEVICES= v6_ready
     fetch_first
     # the smoke is opt-in (bash scripts/grid/run.sh smoke or SMOKE=1): it needed the 4B and 30B-A3B downloads before
     # any real task could start; a broken cell now only stops its own tasks (2 failures each), the rest keeps running
@@ -314,5 +358,5 @@ case "$ACTION" in
     if [ -z "$left" ]; then log "queue finished; analysis"
     else log "$left task(s) not finished (STOPPED ones and what waits on them are listed in status above); analysis of what is done"; fi
     analyze || true ;;
-  *) sed -n '2,14p' "$0"; exit 2 ;;
+  *) sed -n '2,17p' "$0"; exit 2 ;;
 esac

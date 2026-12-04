@@ -63,6 +63,8 @@ def collect(ctx, metric="acc"):
     gpus = {t["id"]: t["gpus"] for t in tasks if t["kind"] == "train"}
     values, cost = {}, {}
     for t in tasks:
+        if t["block"].startswith(("v6", "v7")):   # design v6/v7 tasks are read by opdgrid.v6/v7 only
+            continue
         arm = arm_of(t, trains)
         if arm is None:
             continue

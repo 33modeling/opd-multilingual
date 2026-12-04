@@ -565,3 +565,544 @@ def test_v5_tost_and_signflip():
     assert t["p"] > 0.5                     # clearly outside the margin
     s = signflip([1.0, 1.0, 1.0, 1.0])
     assert s["p"] == 2 / 16 and s["clusters"] == 4
+
+
+def _v6_overrides(env, runs):
+    m = env["models"]
+    cfg = _v5_overrides(env, runs)
+    cfg["v6"] = {"design": "docs/DESIGN-v6-budget-replication-2026-12-03.md", "margin_pp": 1.0,
+                 "record": {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2},
+                 "updates": {"arm": "rl", "variant": "+u128", "updates": 4, "rollout_budget": None,
+                             "students": [m["Qwen3-0.6B"], m["Qwen3-1.7B"]], "seeds": [1, 2],
+                             "plan_responses_factor": 3.2},
+                 "replicate": {"seeds": [3], "students": [m["Qwen3-1.7B"]], "arms": ["rkl_sample", "rl"]},
+                 "long": {"cells": [[m["Qwen3-0.6B"], m["Qwen3-30B-A3B"]]], "arms": ["rkl_sample", "rl"],
+                          "variant": "+b16", "rollout_budget": 16, "updates": 8, "seeds": [1]}}
+    return cfg
+
+
+def test_v6_arms_records_curves_analysis_and_isolation(grid_env, tmp_path):
+    import pytest
+    from opdgrid.analysis import collect as v3_collect
+    from opdgrid.grid import Context, build_plan, build_queue, format_status, load_config, run_queue, status
+    from opdgrid.util import read_json, read_jsonl
+    from opdgrid.v4 import write_v4
+    from opdgrid.v5 import write_v5
+    from opdgrid.v6 import check_records, export_records, report, write_v6
+    cfg = load_config(overrides=_v6_overrides(grid_env, tmp_path / "runs"))
+    ctx = Context(cfg, root=tmp_path)
+    tasks = build_queue(ctx)
+    ids = {t["id"] for t in tasks}
+    by = {t["id"]: t for t in tasks}
+    assert len(ids) == len(tasks)
+    for i in ("rl+u128/0.6b/gsm8k/s1", "rl+u128/1.7b/mgsm-en/s2/curve", "targets/30b-a3b/gsm8k/s3", "handoff/1.7b/s3",
+              "start/1.7b/s3/mgsm-en", "opd/1.7b/30b-a3b/T-def+rkl_sample/gsm8k/s3", "rl/1.7b/gsm8k/s3/curve",
+              "opd/0.6b/30b-a3b/T-def+rkl_sample+b16/gsm8k/s1/curve", "rl+b16/0.6b/mgsm-en/s1/eval"):
+        assert i in ids, i
+    assert not any(i.startswith(("handoff/0.6b/s3", "rl/0.6b/gsm8k/s3")) for i in ids)   # replication: >= 1.7B only
+    assert all(by[i]["params"].get("snapshot_every") == 2 for i in ids if by[i]["block"].startswith("v6")
+               and by[i]["kind"] == "train" and not i.startswith("handoff/"))
+    # part of the queue first: unfinished runs are exported as missing, never with values
+    run_queue(ctx, max_tasks=40, log=lambda m: None)
+    path, rows = export_records(ctx)
+    check = check_records(ctx, path)
+    assert check["ok"], check["problems"]
+    assert check["missing"] > 0 and all(r.get("acc") is None for r in rows if r["status"] == "missing")
+    assert run_queue(ctx, log=lambda m: None) == len(tasks) - 40
+    # plans: v3 plans unchanged; v6 RL keeps the v3 start, items, order and candidates, only its length changes
+    v3 = read_json(ctx.runs / "grid" / "rl/0.6b/gsm8k/s1" / "plan.json")
+    u = read_json(ctx.runs / "grid" / "rl+u128/0.6b/gsm8k/s1" / "plan.json")
+    assert build_plan(ctx, by["rl/0.6b/gsm8k/s1"]) == v3 and "snapshot_every" not in v3
+    assert v3["rollout_budget"] == 8 and u["rollout_budget"] is None and u["snapshot_every"] == 2
+    assert u["steps"] == v3["steps"] and u["start"] == v3["start"]
+    first_v3 = read_jsonl(ctx.runs / "grid" / "rl/0.6b/gsm8k/s1" / "updates.jsonl")[0]
+    first_u = read_jsonl(ctx.runs / "grid" / "rl+u128/0.6b/gsm8k/s1" / "updates.jsonl")[0]
+    assert first_u["tries"][0]["response_tokens"] == first_v3["tries"][0]["response_tokens"]   # same first samples
+    cu = ctx.complete("rl+u128/0.6b/gsm8k/s1")
+    assert cu["updates"] == 4 and cu["rollout_budget"] is None and sorted(cu["update_snapshots"]) == ["2", "4"]
+    lo = ctx.complete("opd/0.6b/30b-a3b/T-def+rkl_sample+b16/gsm8k/s1")
+    assert lo["updates"] == 8 and lo["responses"] == 16
+    rlong = ctx.complete("rl+b16/0.6b/gsm8k/s1")
+    assert rlong["responses"] <= 16 and rlong["rollout_budget"] == 16
+    rep = read_json(ctx.runs / "grid" / "opd/1.7b/30b-a3b/T-def+rkl_sample/gsm8k/s3" / "plan.json")
+    assert rep["start"]["task"] == "handoff/1.7b/s3" and rep["objective"] == "rkl_sample"
+    curve = ctx.complete("opd/0.6b/30b-a3b/T-def+rkl_sample+b16/gsm8k/s1/curve")
+    assert sorted(int(k) for k in curve["points"]) == [0, 2, 4, 6, 8] and "acc" not in curve
+    c0 = ctx.complete("opd/1.7b/30b-a3b/T-def+rkl_sample/gsm8k/s3/curve")["points"]["0"]
+    r0 = ctx.complete("rl/1.7b/gsm8k/s3/curve")["points"]["0"]
+    assert c0["rows_sha256"] == r0["rows_sha256"]   # update 0 = the same start adapter, same evaluation seeds
+    # records: export and verify; a removed kept adapter is found
+    path, rows = export_records(ctx)
+    check = check_records(ctx, path)
+    assert check["ok"], check["problems"]
+    assert check["missing"] == 0 and check["finished"] == check["runs"] == check["curves"]
+    tb = [r for r in rows if r["run"] == "rl+u128/0.6b/gsm8k/s1" and r["series"] == "train_batch"]
+    he = [r for r in rows if r["run"] == "rl+u128/0.6b/gsm8k/s1" and r["series"] == "heldout_eval"]
+    assert [r["update"] for r in tb] == [1, 2, 3, 4] and [r["update"] for r in he] == [0, 2, 4]
+    assert all(r["train_first_try_strict_reward"] is not None for r in tb)
+    snap = ctx.runs / "grid" / "rl+u128/0.6b/gsm8k/s1" / "adapter@u2.pt"
+    moved = snap.with_name("moved.pt")
+    snap.rename(moved)
+    bad = check_records(ctx, path)
+    assert not bad["ok"] and any("adapter at update 2" in p for p in bad["problems"])
+    moved.rename(snap)
+    # v3, v4 and v5 analyses do not read v6 tasks
+    values = v3_collect(ctx)
+    assert all(k[5] in (1, 2) for k in values)
+    assert values[("rl", cfg["grid"]["students"][0], None, None, "gsm8k", 1)] == \
+        100 * ctx.complete("rl/0.6b/gsm8k/s1/eval")["acc"]
+    _, v4r = write_v4(ctx)
+    assert v4r["acc"]["pairs_expected"] == 4 and not any("u128" in a or "b16" in a for a in v4r["acc"]["table"]["1.7b"])
+    _, v5r = write_v5(ctx)
+    assert v5r["acc"]["pairs"] == v5r["acc"]["pairs_expected"] == 12
+    # v6 analysis
+    path, result = write_v6(ctx)
+    acc = result["acc"]
+    assert path.exists() and acc["complete"] and result["records"]["ok"]
+    t = acc["tests"]
+    assert (t["H1"]["pairs_expected"], t["H2"]["pairs_expected"], t["H3"]["pairs_expected"],
+            t["H4"]["pairs_expected"]) == (2, 2, 12, 8)
+    assert t["H1"]["metric"] == "acc" and t["H2"]["metric"] == "strict_acc"
+    assert all(r["p_holm"] is not None or r["p"] is None for r in t.values())
+    d = [100 * (ctx.complete(f"rl+u128/{s}/{u}/s{e}/eval")["acc"] - ctx.complete(f"rl/{s}/{u}/s{e}/eval")["acc"])
+         for s in ("0.6b", "1.7b") for u in ("mgsm-en", "gsm8k") for e in (1, 2)]
+    assert t["H4"]["mean"] == pytest.approx(sum(d) / 8)
+    assert acc["secondary"]["L1"]["pairs"] == 2 and acc["secondary"]["L1"]["cell"] == ["0.6b", "30b-a3b"]
+    assert {r["block"] for r in result["matched"]} == {"v6-replicate", "v6-long"}
+    assert result["matched"][0]["equal_updates"]["0"][0] == result["matched"][0]["equal_updates"]["0"][1]
+    text = report(acc)
+    print(text)
+    assert "H1" in text and "H4" in text and "L1" in text and "held-out curve" in text
+    screen = format_status(status(ctx), gpus=[], host="here", width=200)
+    assert "v6 RL 128 updates" in screen and "v6 new seeds" in screen and "screen counts disagree" not in screen, screen
+
+
+def test_v6_series_signflip_and_planning_without_runs(tmp_path):
+    from opdgrid.grid import Context, build_queue, load_config, v6_arms
+    from opdgrid.v6 import signflip, train_series
+    rows = [{"method": "opd", "responses": 4, "strict_rewards": [1, 0, 0, 1], "lenient": [1, 1, 0, 1], "seconds": 2.},
+            {"method": "rl", "responses": 8, "rewards": [1, 0, 0, 0], "lenient": [1, 0, 0, 0],
+             "tries": [{"rewards": [0, 0, 0, 0]}, {"rewards": [1, 0, 0, 0]}], "zero_advantage": 0, "seconds": 3.}]
+    s = train_series(rows)
+    assert [r["update"] for r in s] == [1, 2] and [r["responses_cum"] for r in s] == [4, 12]
+    assert s[0]["train_strict_reward"] == 0.5 and s[1]["train_strict_reward"] == 0.25
+    assert s[1]["train_first_try_strict_reward"] == 0. and s[0]["train_first_try_strict_reward"] is None
+    f = signflip([(("a", "u", 1), 1.), (("a", "u", 2), 1.), (("b", "u", 1), 1.), (("b", "u", 2), 1.)], "greater")
+    assert f["clusters"] == 4 and f["p"] == 1 / 16
+    # the registered configuration: task counts of each v6 block (no model or data needed)
+    cfg = load_config("configs/v4.json,configs/v5.json,configs/v6.json", {"paths": {"runs": str(tmp_path / "r")}})
+    arms = v6_arms(cfg)
+    count = lambda b: sum(a["block"] == b for a in arms)  # noqa: E731
+    assert count("v6-updates") == 5 * 9 * 4 and count("v6-long") == (2 + 2) * 9 * 2
+    assert count("v6-replicate") == (10 + 4) * 9 * 4      # 10 rkl_sample cells + RL of 4 students
+    assert cfg["v6"]["record"]["snapshot_every"] <= cfg["v6"]["record"]["max_gap_updates"] <= 25
+    tasks = build_queue(Context(cfg, root="."))
+    assert len({t["id"] for t in tasks}) == len(tasks)
+    v6 = [t for t in tasks if t["block"].startswith("v6")]
+    assert len(v6) == 196 + 3 * (180 + 504 + 72)
+    assert all(t["params"]["snapshot_every"] == 25 for t in v6 if t["kind"] == "train" and t["block"] != "v6-setup")
+
+
+def test_v6_teacher_averaged_differences_and_registered_tests_on_synthetic_values():
+    import pytest
+    from opdgrid.stats import noninferiority
+    from opdgrid.v5 import tost
+    from opdgrid.v6 import plain_diffs, teacher_mean_diffs
+    S, T1, T2 = "Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B"
+    cfg = {"grid": {"teachers": ["Qwen/Qwen3-1.7B", T1, T2], "units": ["a", "b"]}}
+    values = {}
+    for k, (u, seed) in enumerate([("a", 1), ("a", 2), ("b", 1), ("b", 2)]):
+        values[("rl", S, None, u, seed)] = 50. + k
+        values[("rkl_sample", S, T1, u, seed)] = 50. + k + 0.2 * (k % 2)
+        values[("rkl_sample", S, T2, u, seed)] = 50. + k - 0.4 + 0.1 * k
+        values[("rl+u128", S, None, u, seed)] = 51. + k + 0.3 * (k % 2)
+    diffs, found, expected = teacher_mean_diffs(values, cfg, [S], [1, 2], "rkl_sample", "rl")
+    assert (found, expected) == (8, 8) and len(diffs) == 4          # teachers averaged per student, unit and seed
+    assert dict(diffs)[(S, "a", 2)] == pytest.approx((0.2 + (-0.4 + 0.1)) / 2)
+    t = tost([d for _, d in diffs], 1.0)
+    assert t["p"] < 0.01 and abs(t["mean"]) < 1                       # all differences far inside +-1 pp
+    del values[("rkl_sample", S, T2, "b", 2)]
+    _, found, expected = teacher_mean_diffs(values, cfg, [S], [1, 2], "rkl_sample", "rl")
+    assert (found, expected) == (7, 8)                                # a missing run is counted, never filled
+    up = plain_diffs(values, cfg, [S], [1, 2], "rl+u128", "rl")
+    assert [d for _, d in up] == pytest.approx([1., 1.3, 1., 1.3])
+    h3 = teacher_mean_diffs(values, cfg, [S], [1, 2], "rkl_sample", "rl+u128")[0]
+    assert noninferiority([d for _, d in h3], 1.0)["mean"] < -1       # OPD more than 1 pp below RL at 128 updates
+
+
+# ================================================================ design v7
+def test_v7_reward_objective_equals_reverse_kl_plus_rl_loss(grid_env):
+    """rkl_sample_rew with A_hat = 0 is rkl_sample exactly; with w = 1 its loss and gradient are the rkl_sample loss
+    plus the rl_step loss (-A_hat mean log p) of the same response."""
+    import torch
+    from opdgrid import lora
+    from opdgrid.runtime import Runtime
+    from opdgrid.train import grpo_advantages
+    m = grid_env["models"]
+    settings = {"device": "cpu", "dtype": "float32", "lora": {"targets": ["q_proj", "v_proj"], "rank": 4, "alpha": 8},
+                "vocab_chunk": 7, "max_context": 512}
+    rt = Runtime({"student": m["Qwen3-0.6B"], "teacher": m["Qwen3-1.7B"]}, settings, adapter_seed=1)
+    with torch.no_grad():
+        for p in lora.adapter_parameters(rt.student).values():
+            p.add_(torch.randn_like(p) * 0.05)
+    prompt, resp = list(range(3, 9)), list(range(9, 17))
+    logq, _ = rt.teacher_logprobs(prompt, resp)
+    params = list(lora.adapter_parameters(rt.student).values())
+
+    def loss_and_grad(objective, **kw):
+        loss, record = rt.student_objective(prompt, resp, logq, objective, **kw)
+        total = loss.mean()
+        grads = torch.autograd.grad(total, params)
+        return total.detach(), grads, record
+
+    base, gb, rb = loss_and_grad("rkl_sample")
+    zero, gz, rz = loss_and_grad("rkl_sample_rew", advantage=0.0, weight=1.0)
+    assert torch.allclose(base, zero) and all(torch.allclose(a, b) for a, b in zip(gb, gz)) and torch.equal(rb, rz)
+    adv = grpo_advantages([1, 0, 0, 1])
+    a = float(adv[0])
+    assert a > 0 and float(grpo_advantages([1, 1, 1, 1]).abs().max()) == 0.
+    rew, gr, _ = loss_and_grad("rkl_sample_rew", advantage=a, weight=1.0)
+    logp, _ = rt.student_logprob_and_kl(prompt, resp)
+    rl = -a * logp.mean()
+    grl = torch.autograd.grad(rl, params)
+    assert torch.allclose(rew, base + rl.detach(), atol=1e-6)
+    assert all(torch.allclose(x, y + z, atol=1e-6) for x, y, z in zip(gr, gb, grl))
+    import pytest
+    with pytest.raises(ValueError):
+        rt.student_objective(prompt, resp, logq, "rkl_sample_rew")
+
+
+def test_v7_select_rule_ties_and_missing():
+    from opdgrid.grid import select_lr
+    assert select_lr({3e-5: 50., 1e-4: 52., 3e-4: 51.}) == 1e-4
+    assert select_lr({3e-5: 50., 1e-4: 49., 3e-4: 51.}) == 3e-4
+    assert select_lr({3e-5: 51., 1e-4: 51., 3e-4: 51.}) == 1e-4          # tie: 1e-4 first
+    assert select_lr({3e-5: 51., 1e-4: 49., 3e-4: 51.}) == 3e-5          # then the lower lr
+    assert select_lr({3e-5: 51., 1e-4: None, 3e-4: 51.}) is None         # no choice without every candidate
+
+
+def test_v7_registered_queue_counts_ids_and_isolation(tmp_path):
+    """The registered configs: 1,664 v7 tasks (F1 216, F2 324, F4 1,124), v3-v6 tasks unchanged (ids, params, order),
+    grid.seeds unchanged, F1 rollout caps = evaluation caps, seed-B runs wait on their selection."""
+    import json
+    from collections import Counter
+    from opdgrid.grid import Context, build_queue, load_config, max_new, v7_arms
+    over = {"paths": {"runs": str(tmp_path / "r")}}
+    before = load_config("configs/v4.json,configs/v5.json,configs/v6.json", over)
+    cfg = load_config("configs/v4.json,configs/v5.json,configs/v6.json,configs/v7.json", over)
+    old = build_queue(Context(before, root=tmp_path))
+    tasks = build_queue(Context(cfg, root=tmp_path))
+    assert json.dumps(tasks[:len(old)], sort_keys=True) == json.dumps(old, sort_keys=True)
+    assert len({t["id"] for t in tasks}) == len(tasks)
+    assert cfg["grid"]["seeds"] == before["grid"]["seeds"] == [87, 97, 117, 127]
+    v7 = tasks[len(old):]
+    assert all(t["block"].startswith("v7") for t in v7)
+    fam = Counter("F1" if "length" in t["block"] else "F2" if "repair" in t["block"] else "F4" for t in v7)
+    assert fam == {"F1": 216, "F2": 324, "F4": 1124} and len(v7) == 1664
+    kinds = Counter(t["kind"] for t in v7)
+    assert kinds == {"train": 468 + 4, "eval": 468 + 468 + 216 + 36, "select": 4}
+    by = {t["id"]: t for t in tasks}
+    for t in v7:
+        if t["kind"] == "train" and t["params"].get("rollout_max_new"):
+            u = t["params"]["unit"]
+            assert t["params"]["rollout_max_new"] == max_new(cfg, "eval", u) == (768 if u == "mgsm-bn" else 1024)
+        if t["kind"] == "train" and t["block"] != "v7-setup":
+            assert t["params"]["snapshot_every"] == 25
+        for d in t["deps"]:
+            assert d in by, (t["id"], d)
+    seeds_b = [t for t in v7 if t["block"] == "v7-lr-b" and t["kind"] == "train"]
+    assert len(seeds_b) == 144 and all(t["deps"][1].startswith("v7/select/") for t in seeds_b)
+    assert all(t["params"].get("lr") is None and t["params"]["lr_select"] == t["deps"][1] for t in seeds_b)
+    setup = [t["id"] for t in v7 if t["block"] == "v7-setup"]
+    assert sorted({i.split("/")[1] for i in setup}) == ["0.6b"] and len(setup) == 40
+    assert "handoff/8b/s501" in by and by["handoff/8b/s501"]["block"] == "v6-setup"
+    sel = by["v7/select/rkl_sample/0.6b/8b"]
+    assert len(sel["deps"]) == 3 * 9 * 2 and "opd/0.6b/8b/T-def+rkl_sample/gsm8k/s87/dev" in sel["deps"]
+    assert by["opd/0.6b/8b/T-def+rkl_sample/gsm8k/s87"]["block"] == "v5-objective"      # existing 1e-4 control
+    assert by["opd/8b/30b-a3b/T-def+rkl_sample/gsm8k/s97"]["block"] == "v4-objective"
+    assert by["rl/8b/gsm8k/s87/dev"]["params"]["split"] == "dev"
+    for i in ("opd/4b/8b/T-def+rkl_sample+lenE/number_theory/s501", "rl+lenE/0.6b/algebra/s127/curve",
+              "opd/14b/30b-a3b/T-def+rkl_sample_rew/kc-algorithm/s127", "rl+lr0.0003/8b/mbpp/s97",
+              "opd/0.6b/8b/T-def+rkl_sample+lr3e-05/mgsm-ja/s87/dev", "rl+lrsel/0.6b/mgsm-bn/s531/eval",
+              "opd/8b/30b-a3b/T-def+rkl_sample+lrsel/algebra/s511/curve"):
+        assert i in by, i
+    assert by["opd/14b/30b-a3b/T-def+rkl_sample_rew/mbpp/s87"]["gpus"] == 2
+    assert by["opd/4b/8b/T-def+rkl_sample+lenE/algebra/s87"]["gpus"] == 1
+    # queue order: v7-repair, v7-length (grid seeds before new seeds), lr-a, dev, select, setup, lr-b
+    order = [t["block"].replace("-curve", "") for t in v7]
+    firsts = [order.index(b) for b in ("v7-repair", "v7-length", "v7-lr-a", "v7-lr-dev", "v7-lr-select", "v7-setup",
+                                       "v7-lr-b")]
+    assert firsts == sorted(firsts)
+    length = [t["params"]["seed"] for t in v7 if t["block"] == "v7-length" and t["kind"] == "train"]
+    assert max(i for i, s in enumerate(length) if s < 500) < min(i for i, s in enumerate(length) if s > 500)
+    assert sum(a["block"] == "v7-lr-a" for a in v7_arms(cfg)) == 144
+
+
+def _v7_overrides(env, runs):
+    m = env["models"]
+    cfg = _v5_overrides(env, runs)
+    cfg["lengths"]["eval"] = {"mgsm": 7, "gsm8k": 8, "math": 8, "code": 8}   # rollout cap 6 -> evaluation cap
+    cfg["v6"] = {"design": "docs/DESIGN-v6-budget-replication-2026-12-03.md", "margin_pp": 1.0,
+                 "record": {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2},
+                 "replicate": {"seeds": [3], "students": [m["Qwen3-1.7B"]], "arms": ["rkl_sample", "rl"]}}
+    cfg["v7"] = {"design": "docs/DESIGN-v7-followup-2026-12-03.md", "alpha": 0.05,
+                 "record": {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2},
+                 "length": {"variant": "+lenE", "arms": ["rkl_sample", "rl"], "rollout_max_new": "eval",
+                            "units": ["mgsm-en", "gsm8k"], "test_cell": [m["Qwen3-0.6B"], m["Qwen3-1.7B"]],
+                            "test_seeds": [1, 2], "measured_cells": [], "measured_seeds": []},
+                 "repair": {"objective": "rkl_sample_rew", "reward_weight": 1.0,
+                            "cells": [[m["Qwen3-0.6B"], m["Qwen3-1.7B"]]], "seeds": [1, 2]},
+                 "lr": {"candidates": [1e-4, 1e-3], "existing": 1e-4,
+                        "arm_cells": [["rkl_sample", m["Qwen3-0.6B"], m["Qwen3-1.7B"]], ["rl", m["Qwen3-0.6B"], None]],
+                        "pairs": [[["rkl_sample", m["Qwen3-0.6B"], m["Qwen3-1.7B"]], ["rl", m["Qwen3-0.6B"], None]]],
+                        "seeds_a": [1, 2], "seeds_b": [3], "select_metric": "strict_acc",
+                        "dev": {"split": "S0", "exclude_seeds": [1, 2], "samples": 2}, "variant_selected": "+lrsel"}}
+    return cfg
+
+
+def test_v7_queue_end_to_end_plans_selection_analysis_records_status(grid_env, tmp_path, capsys):
+    import json
+    import pytest
+    from opdgrid.analysis import collect as v3_collect
+    from opdgrid.cli import main
+    from opdgrid.grid import (Context, build_plan, build_queue, format_status, load_config, next_task, run_queue,
+                              select_lr, status, v7_dev_problems)
+    from opdgrid.util import read_json, read_jsonl
+    from opdgrid.v5 import write_v5
+    from opdgrid.v6 import write_v6
+    from opdgrid.v7 import records, report, write_v7
+    over = _v7_overrides(grid_env, tmp_path / "runs")
+    cfg = load_config(overrides=over)
+    ctx = Context(cfg, root=tmp_path)
+    tasks = build_queue(ctx)
+    by = {t["id"]: t for t in tasks}
+    assert len(by) == len(tasks)
+    without = load_config(overrides={k: v for k, v in over.items() if k != "v7"})
+    assert [t["id"] for t in build_queue(Context(without, root=tmp_path))] == [t["id"] for t in tasks
+                                                                              if not t["block"].startswith("v7")]
+    v7 = [t for t in tasks if t["block"].startswith("v7")]
+    assert len(v7) == 12 + 24 + 24 + 16 + 2 + 3 + 12
+    assert [t["id"] for t in v7 if t["block"] == "v7-setup"] == ["handoff/0.6b/s3", "start/0.6b/s3/mgsm-en",
+                                                                 "start/0.6b/s3/gsm8k"]
+    # dev items: S0 only, never in F/U (any unit, seeds A) by id or English question, never E_u
+    ds = ctx.dataset
+    for u in cfg["grid"]["units"]:
+        dev = v7_dev_problems(ctx, u)
+        assert dev and {p["id"] for p in dev} <= set(ds.splits(1, u)["S0"])
+        taken = {ds.english_text(ds.problem(x, v)) for v in cfg["grid"]["units"] for seed in (1, 2)
+                 for x in ds.splits(seed, v)["F"] + ds.splits(seed, v)["U"]}
+        assert not {ds.english_text(p) for p in dev} & taken
+        assert not {p["id"] for p in dev} & {p["id"] for p in ds.eval_problems(u)}
+    assert len(v7_dev_problems(ctx, "gsm8k")) < len(ds.splits(1, "gsm8k")["S0"])   # translated MGSM F/U removed
+    # seed-B runs wait for their selection
+    lrsel = by["opd/0.6b/1.7b/T-def+rkl_sample+lrsel/gsm8k/s3"]
+    assert "v7/select/rkl_sample/0.6b/1.7b" in lrsel["deps"]
+    assert run_queue(ctx, max_tasks=60, log=lambda m: None) == 60
+    if ctx.complete("v7/select/rkl_sample/0.6b/1.7b") is None:
+        with pytest.raises(RuntimeError):
+            build_plan(ctx, lrsel)
+    path, rows, check = records(ctx)
+    assert check["ok"], check["problems"]
+    assert all(r.get("acc") is None for r in rows if r["status"] == "missing")
+    assert run_queue(ctx, log=lambda m: None) == len(tasks) - 60
+    assert next_task(ctx, build_queue(ctx)) is None
+    # plans: same start, items and order as the controls; only the stated parameter changes
+    v5 = read_json(ctx.runs / "grid" / "opd/0.6b/1.7b/T-def+rkl_sample/gsm8k/s1" / "plan.json")
+    rew = read_json(ctx.runs / "grid" / "opd/0.6b/1.7b/T-def+rkl_sample_rew/gsm8k/s1" / "plan.json")
+    assert rew["objective"] == "rkl_sample_rew" and rew["reward_weight"] == 1.0
+    assert rew["steps"] == v5["steps"] and rew["start"] == v5["start"] and "reward_weight" not in v5
+    assert build_plan(ctx, by["opd/0.6b/1.7b/T-def+rkl_sample/gsm8k/s1"]) == v5
+    ln = read_json(ctx.runs / "grid" / "opd/0.6b/1.7b/T-def+rkl_sample+lenE/gsm8k/s1" / "plan.json")
+    lm = read_json(ctx.runs / "grid" / "rl+lenE/0.6b/mgsm-en/s2" / "plan.json")
+    assert ln["rollout"]["max_new"] == 8 and lm["rollout"]["max_new"] == 7 and v5["rollout"]["max_new"] == 6
+    assert ln["steps"] == v5["steps"] and ln["objective"] == "rkl_sample"
+    rows = read_jsonl(ctx.runs / "grid" / "opd/0.6b/1.7b/T-def+rkl_sample_rew/gsm8k/s1" / "updates.jsonl")
+    assert all(r["objective"] == "rkl_sample_rew" and len(r["advantages"]) == 2 and r["mixed_rewards"] in (0, 1)
+               for r in rows)
+    assert all(r["reward_advantage_abs_mean"] == 0 for r in rows if not r["mixed_rewards"])
+    v5rows = read_jsonl(ctx.runs / "grid" / "opd/0.6b/1.7b/T-def+rkl_sample/gsm8k/s1" / "updates.jsonl")
+    assert rows[0]["response_tokens"] == v5rows[0]["response_tokens"] and "advantages" not in v5rows[0]
+    assert read_json(ctx.runs / "grid" / "rl+lr0.001/0.6b/gsm8k/s2" / "plan.json")["lr"] == 1e-3
+    # selection: recorded value = the rule on the S0 values; the seed-B plan uses it
+    sel = ctx.complete("v7/select/rkl_sample/0.6b/1.7b")
+    assert sel["lr"] == select_lr({float(k): v for k, v in sel["by_lr"].items()}) and sel["n"] == {"0.0001": 4,
+                                                                                                 "0.001": 4}
+    dev = ctx.complete("opd/0.6b/1.7b/T-def+rkl_sample/gsm8k/s1/dev")
+    assert dev["split"] == "dev" and dev["item_ids"] == [p["id"] for p in v7_dev_problems(ctx, "gsm8k")]
+    assert read_json(ctx.runs / "grid" / "opd/0.6b/1.7b/T-def+rkl_sample+lrsel/gsm8k/s3" / "plan.json")["lr"] == sel["lr"]
+    assert read_json(ctx.runs / "grid" / "opd/0.6b/1.7b/T-def+rkl_sample+lrsel/gsm8k/s3" / "plan.json")["start"]["task"] \
+        == "handoff/0.6b/s3"
+    # v3, v5 and v6 analyses do not read v7 tasks (0.6B seed-3 starts, S0 evaluations, v7 arms)
+    assert all(k[5] in (1, 2) for k in v3_collect(ctx))
+    _, v5r = write_v5(ctx)
+    assert v5r["acc"]["pairs"] == v5r["acc"]["pairs_expected"] == 12
+    _, v6r = write_v6(ctx)
+    assert not any(r["arm"].endswith(("lenE", "_rew", "lrsel")) or "+lr" in r["arm"] for r in v6r["acc"]["table"])
+    assert not any(r["student"] == "0.6b" and r["seeds"] == "new seeds" for r in v6r["acc"]["table"])
+    # v7 analysis
+    path, result = write_v7(ctx)
+    t = result["tests"]
+    assert path.exists() and result["records"]["ok"], result["records"]["problems"]
+    assert set(t) == {"K1", "K2", "K3", "K4", "K5", "K6", "K7"}
+    assert [t[k]["pairs_expected"] for k in ("K1", "K2", "K3")] == [4, 4, 2]
+    assert result["families"]["primary"]["complete"] and result["families"]["secondary"]["complete"]
+    assert t["K1"]["metric"] == t["K2"]["metric"] == t["K3"]["metric"] == "strict_acc" and t["K4"]["metric"] == "acc"
+    e = lambda id, m="strict_acc": 100 * ctx.complete(id + "/eval")[m]  # noqa: E731
+    d = [e(f"opd/0.6b/1.7b/T-def+rkl_sample_rew/{u}/s{s}") - e(f"rl/0.6b/{u}/s{s}") for u in ("mgsm-en", "gsm8k")
+         for s in (1, 2)]
+    assert t["K2"]["mean"] == pytest.approx(sum(d) / 4)
+    dd = [(e(f"opd/0.6b/1.7b/T-def+rkl_sample+lenE/{u}/s{s}") - e(f"rl+lenE/0.6b/{u}/s{s}"))
+          - (e(f"opd/0.6b/1.7b/T-def+rkl_sample/{u}/s{s}") - e(f"rl/0.6b/{u}/s{s}")) for u in ("mgsm-en", "gsm8k")
+          for s in (1, 2)]
+    assert t["K1"]["mean"] == pytest.approx(sum(dd) / 4)
+    lr = result["lr"]["v7/select/rkl_sample/0.6b/1.7b"]
+    assert lr["consistent"] and lr["lr_recorded"] == lr["lr_recomputed"] == sel["lr"]
+    text = report(result)
+    print(text)
+    assert "K1" in text and "K7" in text and "F4 learning rate" in text
+    # CLI (what run.sh analyze / records call) and the status screen
+    conf = tmp_path / "v7.json"
+    conf.write_text(json.dumps(over))
+    main(["--config", str(conf), "--root", str(tmp_path), "v7"])
+    main(["--config", str(conf), "--root", str(tmp_path), "v7", "--records"])
+    out = capsys.readouterr().out
+    assert "design v7" in out and "v7 records:" in out and "PROBLEM" not in out
+    screen = format_status(status(ctx), gpus=[], host="here", width=200)
+    assert "v7 rKL + reward" in screen and "v7 lr choice" in screen and "v7 S0 dev eval" in screen
+    assert "learning-rate choice on S0" in screen and "screen counts disagree" not in screen, screen
+
+
+def test_v7_registered_tests_holm_and_selection_on_synthetic_records(tmp_path):
+    """Synthetic COMPLETE records for the registered configs (no model): K1-K7 pair counts, Holm over each family,
+    no verdicts while a family is incomplete, and the S0 choice recomputed from the S0 records equals run_select."""
+    import random
+    import pytest
+    from opdgrid.grid import Context, build_queue, load_config, run_select
+    from opdgrid.stats import holm
+    from opdgrid.util import write_json
+    from opdgrid.v7 import analyze
+    cfg = load_config("configs/v4.json,configs/v5.json,configs/v6.json,configs/v7.json",
+                      {"paths": {"runs": str(tmp_path / "r")}})
+    ctx = Context(cfg, root=tmp_path)
+    tasks = build_queue(ctx)
+    write_synthetic_v7(ctx, tasks, random.Random(0), skip=("s531",))
+    r = analyze(ctx)
+    assert not r["families"]["primary"]["complete"] and "partial" in r["tests"]["K1"]["verdict"]
+    assert r["tests"]["K1"]["pairs"] == 9 and r["tests"]["K2"]["pairs"] == 108     # K1: seeds 501-531 only
+    assert all(x["p_holm"] is None for x in r["tests"].values())
+    ctx = Context(cfg, root=tmp_path)
+    write_synthetic_v7(ctx, tasks, random.Random(0))
+    r = analyze(ctx)
+    t = r["tests"]
+    assert [t[k]["pairs"] for k in ("K1", "K2", "K3", "K4", "K5", "K6", "K7", "K8")] == \
+        [12, 108, 72, 12, 108, 108, 72, 108]
+    assert t["K1"]["seeds"] == [501, 511, 521, 531] and t["K8"]["estimand"] == "rkl_sample_rew - rl+u128"
+    assert t["K8"]["alternative"] == "two-sided" and t["K8"]["metric"] == "strict_acc"
+    assert r["families"]["primary"]["complete"] and r["families"]["secondary"]["complete"]
+    assert r["families"]["secondary"]["tests"] == ["K4", "K5", "K6", "K7", "K8"]
+    for fam in (("K1", "K2", "K3"), ("K4", "K5", "K6", "K7", "K8")):
+        adj = holm({k: t[k]["p"] for k in fam})
+        assert all(t[k]["p_holm"] == pytest.approx(adj[k]) for k in adj)
+    m = r["measured"]   # 8-seed dD (24 pairs) and seeds 87-127 alone: measured only, never in a family
+    assert m["dD all seeds (strict_acc)"]["pairs"] == 24 and m["dD seeds the cell was chosen on (acc)"]["pairs"] == 12
+    assert t["K2"]["verdict"] == "supported" and t["K2"]["mean"] == pytest.approx(3.0, abs=0.6)   # built in: +3
+    assert t["K1"]["signflip"]["clusters"] == 4 and t["K2"]["signflip"]["clusters"] == 12
+    assert t["K3"]["signflip"]["clusters"] == 8
+    for sel, row in r["lr"].items():
+        assert row["consistent"] and row["lr_recorded"] == row["lr_recomputed"]
+        again = run_select(ctx, next(x for x in tasks if x["id"] == sel), tmp_path / "again")
+        assert again["lr"] == row["lr_recorded"]
+    assert r["lr"]["v7/select/rl/8b"]["lr_recomputed"] == 3e-4    # built in: 3e-4 best on S0 for RL
+
+
+def write_synthetic_v7(ctx, tasks, rng, skip=()):
+    """COMPLETE.json for every final E_u and S0 evaluation the v7 tests read, then the selection tasks (run_select)."""
+    from opdgrid.grid import PAIR, run_select
+    from opdgrid.util import write_json
+    for t in tasks:
+        id = t["id"]
+        if t["kind"] != "eval" or t["params"].get("curve") or t["params"].get("snapshot") or id.endswith("/passk"):
+            continue
+        if any(f"/{s}/" in id + "/" for s in skip):
+            continue
+        a = t["params"].get("adapter", "")
+        base = 50 + rng.gauss(0, 3)
+        if "rkl_sample_rew" in a:
+            base += 3
+        if "+lrsel" in a and a.startswith("opd/"):
+            base += 1
+        if t["params"].get("split") == "dev" and a.startswith("rl+lr0.0003/8b"):
+            base += 10
+        out = ctx.runs / PAIR / id
+        out.mkdir(parents=True, exist_ok=True)
+        write_json(out / "COMPLETE.json", {"acc": base / 100, "strict_acc": (base - 5) / 100, "task": id,
+                                           "combined": {"truncated": 0.1, "mean_tokens": 300}})
+    for t in tasks:
+        if t["kind"] == "select" and all(ctx.complete(d) is not None for d in t["deps"]):
+            out = ctx.runs / PAIR / t["id"]
+            out.mkdir(parents=True, exist_ok=True)
+            write_json(out / "COMPLETE.json", {**run_select(ctx, t, out), "task": t["id"]})
+
+
+# ================================================================ registration fingerprint (designs v3-v6)
+def _round4(x):
+    """Floats to 4 decimals (-0.0 as 0.0), so the analysis digests do not depend on BLAS/numpy bits or the REML optimizer tolerance (seen at 1e-6)."""
+    if isinstance(x, float):
+        return round(x, 4) + 0.0
+    if isinstance(x, dict):
+        return {k: _round4(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_round4(v) for v in x]
+    return x
+
+
+def registration_fingerprint(configs, runs, root="."):
+    """sha256 of the v3-v6 queue (ids, params, deps, order), of every v3-v6 training plan (handoff excluded; start
+    adapters faked) and of the v3-v6 registered analyses (acc and strict, floats to 4 decimals) on synthetic E_u records written for every
+    evaluation task of the queue (v7 ones included, so the v7 records are shown not to enter v3-v6). The same function
+    run on `git archive prereg-v6` gave the digests stored in configs/prereg-v7.json (see "v6_unchanged")."""
+    import hashlib
+    import json
+    from opdgrid import analysis, v4, v5, v6
+    from opdgrid.grid import PAIR, Context, build_plan, build_queue, load_config
+    from opdgrid.util import write_json
+    cfg = load_config(configs, {"paths": {"runs": str(runs)}})
+    ctx = Context(cfg, root=root)
+    tasks = build_queue(ctx)
+    old = [t for t in tasks if not t["block"].startswith("v7")]
+    h = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True, default=str).encode()).hexdigest()  # noqa: E731
+    out = {"tasks": len(old), "queue": h(old)}
+    real = ctx.complete
+    ctx.complete = lambda id: {"adapter": f"/a/{id}", "adapter_sha256": "0" * 64}
+    plans = {t["id"]: build_plan(ctx, t) for t in old if t["kind"] == "train" and t["params"]["plan"] != "handoff"}
+    ctx.complete = real
+    out["plans"], out["n_plans"] = h(plans), len(plans)
+    for t in tasks:
+        if t["kind"] != "eval":
+            continue
+        d = hashlib.sha256(t["id"].encode()).digest()
+        a, s = 0.3 + d[0] / 400, 0.25 + d[1] / 400
+        p = ctx.runs / PAIR / t["id"]
+        p.mkdir(parents=True, exist_ok=True)
+        write_json(p / "COMPLETE.json", {"acc": a, "strict_acc": s, "task": t["id"],
+                                         "combined": {"acc": a, "strict_acc": s, "truncated": 0.1, "mean_tokens": 300}})
+    ctx = Context(cfg, root=root)
+    res = {}
+    for name, f in (("v3", lambda: analysis.analyze(ctx)), ("v4", lambda: v4.analyze(ctx, "acc")),
+                    ("v4s", lambda: v4.analyze(ctx, "strict_acc")), ("v5", lambda: v5.analyze(ctx, "acc")),
+                    ("v5s", lambda: v5.analyze(ctx, "strict_acc")), ("v6", lambda: v6.analyze(ctx, "acc")),
+                    ("v6s", lambda: v6.analyze(ctx, "strict_acc"))):
+        res[name] = h(_round4(json.loads(json.dumps(f(), default=str).replace(str(runs), "RUNS"))))
+    out["analyses"] = res
+    return out
+
+
+def test_prereg_fingerprint_designs_3_to_6_unchanged(tmp_path):
+    """The code changed for design v7 (grid, train, runtime, data, analysis, v4-v6, run.sh: their sha256 differ from
+    configs/prereg-v6.json) still builds the same v3-v6 queue and plans and gives the same v3-v6 analyses as the
+    prereg-v6 code, with the v7 tasks and records present."""
+    import json
+    reg = json.load(open("configs/prereg-v7.json"))["v6_unchanged"]["fingerprint"]
+    got = registration_fingerprint("configs/v4.json,configs/v5.json,configs/v6.json,configs/v7.json", tmp_path / "r")
+    assert got == reg
+
