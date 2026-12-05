@@ -1,0 +1,36 @@
+{
+ "name": "opdgrid-v8",
+ "note": "design v8 (docs/DESIGN-v8-stage-order-language-2026-12-05.md), merged over configs/grid.json and configs/v4-v7.json by scripts/grid/run.sh: which stage sets the student's reasoning language. Stage 1 = the grid handoff SFT on default-prompt (T-def, target-language) 30B-A3B solutions, or the same SFT with English-reasoning (T-en) solutions for the three non-English MGSM units (handoff+ten). Stage 2 = none (start), RLVR, forward-KL OPD, sampled-token reverse-KL OPD. New runs: rkl_sample with the T-en teacher after the T-def SFT (v8-cross), RL after the T-en SFT (v8-ten), RL of the 0.6B student at seeds 501-531 (v8-control, the only control no earlier design provides). Value: target-language ratio r of the final E_u evaluation (pp, langid of the repo), accuracy secondary. Every v8 training run keeps its adapter every 25 updates with a held-out curve that records r. v3-v7 task ids, plans and analyses are unchanged.",
+ "v8": {
+  "design": "docs/DESIGN-v8-stage-order-language-2026-12-05.md",
+  "alpha": 0.05,
+  "teacher": "Qwen/Qwen3-30B-A3B",
+  "students": ["Qwen/Qwen3-0.6B", "Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B"],
+  "units": ["mgsm-de", "mgsm-ja", "mgsm-bn"],
+  "low_resource_units": ["mgsm-bn"],
+  "margin_pp": 10.0,
+  "manipulation_min_pp": 30.0,
+  "record": {
+   "snapshot_every": 25,
+   "max_gap_updates": 25,
+   "curve_items": 64,
+   "curve_samples": 4,
+   "note": "v6 recording rule; the final evaluation and every curve point also store r, language_match and Latin letter share (task parameter language)"
+  },
+  "cross": {
+   "seeds": [87, 97, 117, 127],
+   "condition": "T-en",
+   "objective": "rkl_sample",
+   "note": "P1/V4/V6: rkl_sample with the English-reasoning teacher from the T-def handoff. Controls (v3 forward KL T-def and T-en with the 30B-A3B teacher, v4/v5 rkl_sample T-def) exist at these seeds; their r has never been exported (docs/ANALYSIS-stage-order-language-2026-12-05.md)"
+  },
+  "ten": {
+   "seeds": [87, 97, 117, 127],
+   "variant": "+ten",
+   "note": "P3: handoff SFT with T-en targets for the v8 units (T-def targets for the other six units, same updates, items and order), start evaluation, then RL (rl+ten, same plan as v3 rl). The T-def start of the same seed is the stage-1 contrast (manipulation check: mean r difference >= manipulation_min_pp)"
+  },
+  "keep": {
+   "seeds": [501, 511, 521, 531],
+   "note": "P2/V5: RL after the T-def handoff on new seeds (no r exported or seen). 1.7B, 4B, 8B: v6-replicate rl and v6-setup start; 0.6B: v7-setup handoff/start, rl added by v8 (v8-control)"
+  }
+ }
+}

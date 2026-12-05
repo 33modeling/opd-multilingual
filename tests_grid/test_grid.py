@@ -129,8 +129,18 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
     ctx = Context(cfg, root=tmp_path)
     leases = Leases(ctx.runs)
     tasks = {t["id"]: t for t in build_queue(ctx)}
-    screen = format_status(status(ctx, leases), gpus=[], host="here", width=140)
+    short = format_status(status(ctx, leases), gpus=[], host="here", width=140)
+    screen = format_status(status(ctx, leases), gpus=[], host="here", width=140, full=True)
     assert "no worker has started yet" in screen and "not finished %d of %d" % (len(tasks), len(tasks)) in screen
+    n = f"{len(tasks):,}"
+    for text in (short, screen):   # title first, summary box as the last two lines (default and --full)
+        lines = text.splitlines()
+        assert lines[0].startswith("opd-multilingual-acl2027/grid status · code ") and lines[0].endswith("KST")
+        assert lines[-2] == f"┃ LEFT {n} of {n}   RUNNING 0   DONE 0   FAILED 0   WAITING {n}", lines[-2]
+        assert lines[-1] == "┃ no node is working · start: bash scripts/grid/run.sh", lines[-1]
+        assert lines[-3].startswith(" total ")
+    assert "no worker has started yet" not in short and len(short.splitlines()) <= 30
+    assert [l.split()[:3] for l in short.splitlines()].count(["stage", "done/total", "running"]) == 1
     assert "screen counts disagree" not in screen
     run_queue(ctx, log=lambda m: None, leases=leases, max_tasks=12)
     # node-b: a 2-GPU worker running a task with progress; node-c: a lease silent for an hour; one STOPPED task
@@ -149,12 +159,28 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
         leases.record_failure(ready[2], RuntimeError("CUDA out of memory"))
     leases.beat_worker("idle", gpus=1, reason="waiting for work: 3 wait for an earlier step")
     model = status(ctx, leases)
-    screen = format_status(model, gpus=[("0", 0, 0)], host="here", width=160)
+    screen = format_status(model, gpus=[("0", 0, 0)], host="here", width=160, full=True)
+    short = format_status(model, gpus=[("0", 0, 0)], host="here", width=160)
     lease.release()
     other.beat_worker("stopped")
     leases.beat_worker("stopped")
     states = {r["id"]: r["state"] for r in model["records"]}
     assert states[ready[0]["id"]] == "running" and states[ready[1]["id"]] == "retrying"
+    # summary box: FAILED = STOPPED + restarting (1 + 1), WAITING = can start + waiting; total row = box
+    from opdgrid import statusbox as sb
+    from opdgrid.status import box_counts, stage_rows
+    done = sum(v == "done" for v in states.values())
+    box = screen.splitlines()[-2]
+    assert short.splitlines()[-2] == box and len(short.splitlines()) <= 30
+    assert "needs attention (2 tasks)" in short and "CUDA out of memory" in short and " nodes 1 working" in short
+    assert "update 3 of 4" not in short and " health" not in short
+    assert box == (f"┃ LEFT {len(tasks) - done:,} of {len(tasks):,}   RUNNING 1   DONE {done:,}   FAILED 2   "
+                   f"WAITING {len(tasks) - done - 3:,}"), box
+    c = box_counts(model)
+    assert c["left"] == c["running"] + c["failed"] + c["waiting"] and sb.check(c, stage_rows(model)) == []
+    total = next(l for l in screen.splitlines() if l.startswith(" total "))
+    assert total.split()[1:5] == [f"{done:,}/{len(tasks):,}", "1", f"{len(tasks) - done:,}", "2"], total
+    assert "nodes, " in screen.splitlines()[-1] or "node, " in screen.splitlines()[-1]
     assert states[ready[2]["id"]] == "person"
     assert "update 3 of 4, responses 24 of 32" in screen and "CUDA out of memory" in screen
     assert "STOPPED — needs you (1)" in screen and "will restart by itself" in screen
@@ -168,10 +194,17 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
     shutil.rmtree(dead.path)
     run_queue(ctx, log=lambda m: None, leases=leases)
     model = status(ctx, leases)
-    screen = format_status(model, gpus=[], host="here", width=140)
+    screen = format_status(model, gpus=[], host="here", width=140, full=True)
     assert all(r["state"] == "done" for r in model["records"])
     assert "not finished 0 of" in screen and "finished" in screen and "screen counts disagree" not in screen
-    assert "recently finished" in screen and "interim accuracy" in screen and "0.6b" in screen
+    assert "recently finished" in screen and "interim accuracy" not in screen and "results: bash scripts/grid/run.sh report" in screen
+    assert screen.splitlines()[-1].startswith(f"┃ ALL DONE {len(tasks):,} of {len(tasks):,} · last task finished ")
+    os.environ["OPDGRID_STATUS_RESULTS"] = "1"   # what run.sh report sets: the interim accuracies stay in the report
+    try:
+        screen = format_status(model, gpus=[], host="here", width=140, full=True)
+    finally:
+        del os.environ["OPDGRID_STATUS_RESULTS"]
+    assert "interim accuracy" in screen and "0.6b" in screen
 
 
 def test_primary_tests_full_grid_holm_and_clusters():
@@ -227,7 +260,7 @@ def test_every_module_compiles_and_cli_commands_run(tmp_path, capsys):
                  ["queue", "retry-failed"], ["prompts"]):
         main(["--config", configs, "--root", str(root), *argv])
     out = capsys.readouterr().out
-    assert "size grid status" in out and "2576 tasks" in out and "cleared 0 failure record(s)" in out
+    assert "opd-multilingual-acl2027/grid status" in out and "┃ LEFT 2,576 of 2,576" in out and "2576 tasks" in out and "cleared 0 failure record(s)" in out
 
 
 def test_waiting_worker_does_not_hang_on_stopped_tasks(grid_env, grid_overrides, tmp_path):
@@ -492,7 +525,7 @@ def test_v4_queue_end_to_end_controls_arms_curve_and_analysis(grid_env, tmp_path
     text = report(acc)
     print(text)
     assert "R1" in text and "learning curve" in text and "learning-rate" in text
-    screen = format_status(status(ctx), gpus=[], host="here", width=200)
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
     assert "v4 reverse KL" in screen and "v4 LoRA r32" in screen
     assert "RL+r32" in screen and "RL+lr0.0003" in screen   # v4 RL arms have their own grid columns
     assert "screen counts disagree" not in screen, screen
@@ -553,7 +586,7 @@ def test_v5_reverse_kl_in_every_cell_queue_analysis_and_status(grid_env, tmp_pat
     text = report(acc)
     print(text)
     assert "E1" in text and "0.6b x 1.7b" in text
-    screen = format_status(status(ctx), gpus=[], host="here", width=200)
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
     assert "v5 rKL cells" in screen and "screen counts disagree" not in screen, screen
 
 
@@ -673,7 +706,7 @@ def test_v6_arms_records_curves_analysis_and_isolation(grid_env, tmp_path):
     text = report(acc)
     print(text)
     assert "H1" in text and "H4" in text and "L1" in text and "held-out curve" in text
-    screen = format_status(status(ctx), gpus=[], host="here", width=200)
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
     assert "v6 RL 128 updates" in screen and "v6 new seeds" in screen and "screen counts disagree" not in screen, screen
 
 
@@ -967,7 +1000,7 @@ def test_v7_queue_end_to_end_plans_selection_analysis_records_status(grid_env, t
     main(["--config", str(conf), "--root", str(tmp_path), "v7", "--records"])
     out = capsys.readouterr().out
     assert "design v7" in out and "v7 records:" in out and "PROBLEM" not in out
-    screen = format_status(status(ctx), gpus=[], host="here", width=200)
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
     assert "v7 rKL + reward" in screen and "v7 lr choice" in screen and "v7 S0 dev eval" in screen
     assert "learning-rate choice on S0" in screen and "screen counts disagree" not in screen, screen
 
@@ -1056,11 +1089,13 @@ def _round4(x):
     return x
 
 
-def registration_fingerprint(configs, runs, root="."):
+def registration_fingerprint(configs, runs, root=".", exclude=("v7",), later=()):
     """sha256 of the v3-v6 queue (ids, params, deps, order), of every v3-v6 training plan (handoff excluded; start
     adapters faked) and of the v3-v6 registered analyses (acc and strict, floats to 4 decimals) on synthetic E_u records written for every
     evaluation task of the queue (v7 ones included, so the v7 records are shown not to enter v3-v6). The same function
-    run on `git archive prereg-v6` gave the digests stored in configs/prereg-v7.json (see "v6_unchanged")."""
+    run on `git archive prereg-v6` gave the digests stored in configs/prereg-v7.json (see "v6_unchanged").
+    exclude: block prefixes left out of the hashed queue and plans; later: extra registered analyses hashed by name
+    (design v8: exclude ("v8",), later ("v7",) gives configs/prereg-v8.json "v7_unchanged")."""
     import hashlib
     import json
     from opdgrid import analysis, v4, v5, v6
@@ -1069,11 +1104,11 @@ def registration_fingerprint(configs, runs, root="."):
     cfg = load_config(configs, {"paths": {"runs": str(runs)}})
     ctx = Context(cfg, root=root)
     tasks = build_queue(ctx)
-    old = [t for t in tasks if not t["block"].startswith("v7")]
+    old = [t for t in tasks if not t["block"].startswith(tuple(exclude))]
     h = lambda x: hashlib.sha256(json.dumps(x, sort_keys=True, default=str).encode()).hexdigest()  # noqa: E731
     out = {"tasks": len(old), "queue": h(old)}
     real = ctx.complete
-    ctx.complete = lambda id: {"adapter": f"/a/{id}", "adapter_sha256": "0" * 64}
+    ctx.complete = lambda id: {"adapter": f"/a/{id}", "adapter_sha256": "0" * 64, "lr": 1e-4}   # lr: v7 selection
     plans = {t["id"]: build_plan(ctx, t) for t in old if t["kind"] == "train" and t["params"]["plan"] != "handoff"}
     ctx.complete = real
     out["plans"], out["n_plans"] = h(plans), len(plans)
@@ -1091,10 +1126,16 @@ def registration_fingerprint(configs, runs, root="."):
     for name, f in (("v3", lambda: analysis.analyze(ctx)), ("v4", lambda: v4.analyze(ctx, "acc")),
                     ("v4s", lambda: v4.analyze(ctx, "strict_acc")), ("v5", lambda: v5.analyze(ctx, "acc")),
                     ("v5s", lambda: v5.analyze(ctx, "strict_acc")), ("v6", lambda: v6.analyze(ctx, "acc")),
-                    ("v6s", lambda: v6.analyze(ctx, "strict_acc"))):
+                    ("v6s", lambda: v6.analyze(ctx, "strict_acc"))) + tuple(_later(ctx, later)):
         res[name] = h(_round4(json.loads(json.dumps(f(), default=str).replace(str(runs), "RUNS"))))
     out["analyses"] = res
     return out
+
+
+def _later(ctx, names):
+    if "v7" in names:
+        from opdgrid import v7
+        yield "v7", lambda: v7.analyze(ctx)
 
 
 def test_prereg_fingerprint_designs_3_to_6_unchanged(tmp_path):
@@ -1106,3 +1147,312 @@ def test_prereg_fingerprint_designs_3_to_6_unchanged(tmp_path):
     got = registration_fingerprint("configs/v4.json,configs/v5.json,configs/v6.json,configs/v7.json", tmp_path / "r")
     assert got == reg
 
+
+def test_prereg_fingerprint_designs_3_to_7_unchanged_with_v8(tmp_path):
+    """The code changed for design v8 still builds the same v3-v7 queue and plans and gives the same v3-v7 analyses
+    as the code before v8 (origin/main 4d92cca, configs v4-v7), with the v8 tasks and their records present; and the
+    v3-v6 digests of configs/prereg-v7.json still hold with v8 present."""
+    import json
+    reg = json.load(open("configs/prereg-v8.json"))["v7_unchanged"]["fingerprint"]
+    got = registration_fingerprint(V8_CONFIGS, tmp_path / "a", exclude=("v8",), later=("v7",))
+    assert got == reg
+    v6 = json.load(open("configs/prereg-v7.json"))["v6_unchanged"]["fingerprint"]
+    assert registration_fingerprint(V8_CONFIGS, tmp_path / "b", exclude=("v7", "v8")) == v6
+
+
+
+def test_default_screen_short_with_50_nodes_and_400_running_tasks(tmp_path, capsys):
+    """50 nodes x 8 GPUs, 400 running tasks, 60 STOPPED/restarting, 3 idle and 1 silent node, every block of the
+    queue: the default screen stays within 30 lines, ends with the summary box, and the table total equals the box."""
+    import time
+    from opdgrid import status as st
+    now = time.time()
+    blocks = [b for b, _, _ in st.BLOCKS]
+    records = []
+    for i in range(2400):
+        b = blocks[i % len(blocks)]
+        state = ("running" if i < 400 else "person" if i < 440 else "retrying" if i < 460 else
+                 "done" if i < 1600 else "ready" if i < 2000 else "waiting")
+        host = f"n{(i % 50):02d}" if state != "done" else None
+        why = ("failed 2 times, no more automatic retries · last error: torch.OutOfMemoryError: CUDA out of memory"
+               if state == "person" else "failed 1 of 2 so far · last error: OSError: disk quota" if state == "retrying"
+               else None)
+        records.append({"id": f"{b}/t{i}", "block": b, "state": state, "host": host, "why": why,
+                        "quiet": 3600 if i == 0 else 60})
+    workers = [{"host": f"n{h:02d}", "state": "running", "age": 5, "gpus": 1} for h in range(50) for _ in range(8)]
+    workers += [{"host": f"n{h}", "state": "idle", "age": 5, "gpus": 1} for h in (61, 62, 63)]
+    workers += [{"host": "n70", "state": "gone", "age": 2400, "gpus": 1}]
+    model = {"now": now, "runs": tmp_path, "records": records, "workers": workers, "measured": [{"t": now - 60}],
+             "overall": (1., 1.2, 10), "speed": {}, "eta": {"low": 3600., "high": 7200., "slots": 403, "gpus": 403,
+             "low_ends": {r["id"]: 3600. for r in records}, "high_ends": {r["id"]: 7200. for r in records}}}
+    text = "\n".join(st.summary_screen(model, root=tmp_path))
+    lines = text.splitlines()
+    print(text)
+    assert len(lines) <= 30, len(lines)
+    assert lines[-2] == "┃ LEFT 1,260 of 2,400   RUNNING 400   DONE 1,140   FAILED 60   WAITING 800", lines[-2]
+    assert "· 53 nodes, 403 GPUs working" in lines[-1]
+    assert lines[-3].split()[:5] == ["total", "1,140/2,400", "400", "1,260", "60"]
+    assert " nodes 50 working · 3 idle (n61, n62, n63) · 1 silent >30 min (n70)" in lines
+    assert any(l.startswith("   40× STOPPED: torch.OutOfMemoryError: CUDA out of memory") for l in lines)
+    assert any(l.startswith("   20× restarting: OSError: disk quota") for l in lines)
+    assert any("hung? no progress record" in l for l in lines) and "self-check" not in text
+
+
+# ================================================================ design v8 (docs/DESIGN-v8-stage-order-language-2026-12-05.md)
+V8_CONFIGS = "configs/v4.json,configs/v5.json,configs/v6.json,configs/v7.json,configs/v8.json"
+
+
+def test_v8_registered_queue_counts_ids_and_isolation(tmp_path):
+    """The registered configs: 400 v8 tasks after the v7 ones, v3-v7 tasks unchanged (ids, params, order); every
+    control the registered tests read is in the queue, and v8 adds only the 0.6B RL runs at seeds 501-531."""
+    import json
+    from collections import Counter
+    from opdgrid.grid import Context, build_queue, load_config, v8_control_ids
+    over = {"paths": {"runs": str(tmp_path / "r")}}
+    before = load_config("configs/v4.json,configs/v5.json,configs/v6.json,configs/v7.json", over)
+    cfg = load_config(V8_CONFIGS, over)
+    old = build_queue(Context(before, root=tmp_path))
+    tasks = build_queue(Context(cfg, root=tmp_path))
+    assert json.dumps(tasks[:len(old)], sort_keys=True) == json.dumps(old, sort_keys=True)
+    assert len({t["id"] for t in tasks}) == len(tasks) and cfg["grid"]["seeds"] == [87, 97, 117, 127]
+    v8 = tasks[len(old):]
+    assert all(t["block"].startswith("v8") for t in v8) and len(v8) == 400
+    assert Counter(t["block"] for t in v8) == {"v8-setup": 76, "v8-cross": 96, "v8-cross-curve": 48, "v8-ten": 96,
+                                               "v8-ten-curve": 48, "v8-control": 24, "v8-control-curve": 12}
+    assert Counter(t["kind"] for t in v8) == {"teacher_targets": 12, "train": 16 + 108, "eval": 48 + 108 + 108}
+    by = {t["id"]: t for t in tasks}
+    for t in v8:
+        for d in t["deps"]:
+            assert d in by, (t["id"], d)
+        if t["kind"] == "train" and t["params"]["plan"] != "handoff":
+            assert t["params"]["snapshot_every"] == 25 and f"{t['id']}/curve" in by
+            assert by[f"{t['id']}/eval"]["params"]["language"] and by[f"{t['id']}/curve"]["params"]["language"]
+    control = sorted({t["id"] for t in v8 if t["block"] == "v8-control" and t["kind"] == "train"})
+    assert len(control) == 12 and all(i.startswith("rl/0.6b/") and i.split("/")[-1] in ("s501", "s511", "s521", "s531")
+                                      for i in control)
+    for role, ids in v8_control_ids(cfg).items():
+        for id, a in ids:
+            assert id in by and f"{id}/eval" in by, (role, id)
+    assert by["opd/8b/30b-a3b/T-en/mgsm-bn/s87"]["block"] == "t-en"                       # v3 forward KL, T-en
+    assert by["opd/8b/30b-a3b/T-def+rkl_sample/mgsm-bn/s87"]["block"] == "v4-objective"
+    assert by["opd/0.6b/30b-a3b/T-def+rkl_sample/mgsm-de/s87"]["block"] == "v5-objective"
+    assert by["rl/4b/mgsm-ja/s511"]["block"] == "v6-replicate" and by["start/0.6b/s501/mgsm-ja"]["block"] == "v7-setup"
+    cross = by["opd/4b/30b-a3b/T-en+rkl_sample/mgsm-ja/s97"]
+    assert cross["params"]["condition"] == "T-en" and cross["params"]["objective"] == "rkl_sample" and cross["gpus"] == 2
+    assert cross["params"]["start"] == "handoff/4b/s97"
+    h = by["handoff+ten/1.7b/s117"]
+    assert h["params"]["target_tasks"] == {u: f"targets/30b-a3b/{u}/s117/T-en" for u in ("mgsm-de", "mgsm-ja", "mgsm-bn")}
+    assert "targets/30b-a3b/gsm8k/s117" in h["deps"] and by["targets/30b-a3b/mgsm-de/s117/T-en"]["params"]["condition"] == "T-en"
+    assert by["rl+ten/1.7b/mgsm-de/s117"]["params"]["start"] == "handoff+ten/1.7b/s117"
+
+
+def test_v8_rows_language_per_set_mean(tmp_path):
+    from opdgrid.grid import rows_language
+    from opdgrid.records import write_rows
+    rows = [{"set": "mgsm", "r": 1.0, "language_match": 1}, {"set": "mgsm", "r": 0.0, "language_match": 0},
+            {"set": "msvamp", "r": 0.25, "language_match": 0}, {"set": "msvamp", "r": None, "language_match": None}]
+    write_rows(tmp_path / "x.rows.jsonl.gz", rows)
+    lang = rows_language(tmp_path / "x.rows.jsonl.gz")
+    assert lang["r"] == (0.5 + 0.25) / 2 and lang["language_match"] == 0.25 and lang["r_missing"] == 1
+
+
+def _v8_overrides(env, runs):
+    m = env["models"]
+    cfg = _grid_overrides_v4_base(env, runs)
+    cfg["grid"].update(students=[m["Qwen3-0.6B"]], teachers=[m["Qwen3-1.7B"], m["Qwen3-30B-A3B"]],
+                       units=["mgsm-en", "mgsm-ru", "gsm8k"], t_en={"teacher": m["Qwen3-30B-A3B"], "units": ["mgsm-ru"]})
+    cfg["eval"]["passk"] = None
+    cfg["v8"] = {"design": "docs/DESIGN-v8-stage-order-language-2026-12-05.md", "alpha": 0.05,
+                 "teacher": m["Qwen3-30B-A3B"], "students": [m["Qwen3-0.6B"]], "units": ["mgsm-ru", "mgsm-en"],
+                 "low_resource_units": ["mgsm-ru"], "margin_pp": 10.0, "manipulation_min_pp": 30.0,
+                 "record": {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2},
+                 "cross": {"seeds": [1, 2], "condition": "T-en", "objective": "rkl_sample"},
+                 "ten": {"seeds": [1, 2], "variant": "+ten"}, "keep": {"seeds": [3]}}
+    return cfg
+
+
+def test_v8_queue_end_to_end_plans_records_analysis_existing_status(grid_env, tmp_path, capsys):
+    """Tiny models: the v8 queue runs (controls no other design provides are added), plans differ from their
+    controls only where registered, records carry r at every measured point, the analysis pairs are complete,
+    v3 analysis and diagnose do not read v8 tasks, the existing-run record reads grid and multilingual runs."""
+    import json
+    from opdgrid.analysis import collect as v3_collect
+    from opdgrid.cli import main
+    from opdgrid.grid import Context, build_plan, build_queue, format_status, load_config, next_task, run_queue, status
+    from opdgrid.util import read_json, read_jsonl, write_json
+    from opdgrid.v8 import analyze, records, report, write_v8
+    over = _v8_overrides(grid_env, tmp_path / "runs")
+    cfg = load_config(overrides=over)
+    ctx = Context(cfg, root=tmp_path)
+    tasks = build_queue(ctx)
+    by = {t["id"]: t for t in tasks}
+    assert len(by) == len(tasks)
+    without = load_config(overrides={k: v for k, v in over.items() if k != "v8"})
+    assert [t["id"] for t in build_queue(Context(without, root=tmp_path))] == [t["id"] for t in tasks
+                                                                              if not t["block"].startswith("v8")]
+    ctrl = sorted(t["id"] for t in tasks if t["block"] == "v8-control" and t["kind"] == "train")
+    assert ctrl == sorted(["opd/0.6b/30b-a3b/T-def+rkl_sample/mgsm-ru/s1", "opd/0.6b/30b-a3b/T-def+rkl_sample/mgsm-ru/s2",
+                           "opd/0.6b/30b-a3b/T-def+rkl_sample/mgsm-en/s1", "opd/0.6b/30b-a3b/T-def+rkl_sample/mgsm-en/s2",
+                           "opd/0.6b/30b-a3b/T-en/mgsm-en/s1", "opd/0.6b/30b-a3b/T-en/mgsm-en/s2",
+                           "rl/0.6b/mgsm-ru/s3", "rl/0.6b/mgsm-en/s3"])
+    half = 40
+    assert run_queue(ctx, max_tasks=half, log=lambda m: None) == half
+    path, rows, check = records(ctx)
+    assert check["ok"], check["problems"]
+    assert all(r.get("r") is None and r.get("train_r") is None for r in rows if r["status"] == "missing")
+    assert run_queue(ctx, log=lambda m: None) == len(tasks) - half
+    assert next_task(ctx, build_queue(ctx)) is None
+    # plans: the T-en reverse-KL run = its T-def control except the teacher prompt; RL after the T-en SFT = the
+    # grid RL plan except the start adapter; the T-en SFT = the grid SFT except the targets of the v8 units
+    g = lambda id: read_json(ctx.runs / "grid" / id / "plan.json")  # noqa: E731
+    a, b = g("opd/0.6b/30b-a3b/T-en+rkl_sample/mgsm-ru/s1"), g("opd/0.6b/30b-a3b/T-def+rkl_sample/mgsm-ru/s1")
+    assert a["objective"] == b["objective"] == "rkl_sample" and a["start"] == b["start"]
+    assert {s["condition"] for s in a["steps"]} == {"T-en"} and [dict(s, condition="T-en") for s in b["steps"]] == a["steps"]
+    drop = lambda p: {k: v for k, v in p.items() if k not in ("steps", "condition", "snapshot_every")}  # noqa: E731
+    assert drop(a) == drop(b), {k for k in set(a) | set(b) if a.get(k) != b.get(k)}
+    r1, r0 = g("rl+ten/0.6b/mgsm-ru/s2"), g("rl/0.6b/mgsm-ru/s2")
+    assert r1["start"]["task"] == "handoff+ten/0.6b/s2" and r0["start"]["task"] == "handoff/0.6b/s2"
+    assert {k: v for k, v in r1.items() if k not in ("start", "snapshot_every")} == \
+        {k: v for k, v in r0.items() if k not in ("start", "snapshot_every")}
+    h1, h0 = g("handoff+ten/0.6b/s1"), g("handoff/0.6b/s1")
+    assert [(x["item"], x["unit"]) for x in h1["targets"]] == [(x["item"], x["unit"]) for x in h0["targets"]] or \
+        h1["composition"].keys() == h0["composition"].keys()
+    assert build_plan(ctx, by["handoff+ten/0.6b/s1"]) == h1
+    t_en = read_json(ctx.runs / "grid" / "targets/30b-a3b/mgsm-ru/s1/T-en" / "task.json")
+    assert t_en["params"]["condition"] == "T-en"
+    ups = read_jsonl(ctx.runs / "grid" / "rl+ten/0.6b/mgsm-ru/s1" / "updates.jsonl")
+    assert all("r" in u and len(u["r"]) == len(u["c"]) for u in ups)
+    ev = ctx.complete("opd/0.6b/30b-a3b/T-en+rkl_sample/mgsm-ru/s1/eval")
+    assert ev["language"]["r"] is not None and ev["language"]["responses"] > 0
+    cv = ctx.complete("rl+ten/0.6b/mgsm-ru/s1/curve")
+    assert all(p["language"]["r"] is not None for p in cv["points"].values())
+    # records
+    path, rows, check = records(ctx)
+    assert check["ok"], check["problems"]
+    assert check["runs"] == 4 + 4 + 8 and check["finished"] == check["runs"] == check["curves"]
+    tb = [r for r in rows if r["series"] == "train_batch"]
+    assert tb and all(r["train_r"] is not None and r["train_language_match"] is not None for r in tb)
+    he = [r for r in rows if r["series"] == "heldout_eval"]
+    assert he and all(r["status"] == "measured" and r["r"] is not None for r in he)
+    assert {r["arm"] for r in rows} == {"T-en+rkl_sample", "rl+ten", "T-def+rkl_sample", "T-en", "rl"}
+    # analysis: every pair present, values equal the evaluations
+    res = analyze(ctx)
+    t = res["tests"]
+    assert [t[k]["pairs_expected"] for k in ("V1", "V2", "V3", "V4", "V5", "V6")] == [4, 2, 4, 4, 1, 4]
+    assert all(t[k]["pairs"] == t[k]["pairs_expected"] for k in t)
+    assert res["families"]["primary"]["complete"]
+    rr = lambda id: 100 * ctx.complete(id)["language"]["r"] if "language" in ctx.complete(id) else None  # noqa: E731
+    from opdgrid.v8 import eval_values
+    e = lambda id: eval_values(ctx, id)["r"]  # noqa: E731
+    d3 = [e(f"rl+ten/0.6b/{u}/s{s}/eval") - e(f"start+ten/0.6b/s{s}/{u}") for u in ("mgsm-ru", "mgsm-en") for s in (1, 2)]
+    assert abs(t["V3"]["mean"] - sum(d3) / 4) < 1e-9
+    assert rr("rl+ten/0.6b/mgsm-ru/s1/eval") == e("rl+ten/0.6b/mgsm-ru/s1/eval")
+    # v3 analysis and the v6-v7 style collectors do not read v8 tasks
+    assert all(k[5] in (1, 2) for k in v3_collect(ctx))
+    assert not any("+ten" in str(k) or "T-en+rkl" in str(k) for k in v3_collect(ctx))
+    # existing-run record: grid runs at the grid seeds and a fake multilingual runs/ tree
+    ml = tmp_path / "ml" / "runs" / "main"
+    for id, r in (("start/s87-u32/ru", 0.9), ("g/rl-ru-s87/eval-ru", 0.7), ("g/opd-ru-s87/eval-ru", 0.85),
+                  ("i/opd-ten-ru-s87/eval-ru", 0.2), ("start/s97-u32/ru", 0.8), ("g/rl-ru-s97/eval-ru", 0.8),
+                  ("w/sft-W-s301/eval-a-zh", 0.6), ("w/rl-W-s301/eval-zh", 0.4),
+                  ("w/sft-W-s311/eval-a-zh", 0.5), ("w/rl-W-s311/eval-zh", 0.45)):
+        write_json(ml / id / "COMPLETE.json", {"combined": {"r_acc": r, "acc": 0.5}})
+    path, result = write_v8(ctx, mlopd_runs=tmp_path / "ml" / "runs")
+    ex = result["existing"]
+    assert ex["mlopd"]["handoff_stage2"]["arms_pooled"]["rl"]["n"] == 2
+    assert abs(ex["mlopd"]["handoff_stage2"]["arms_pooled"]["rl"]["d_r_mean"] - (-10.0)) < 1e-9
+    assert abs(ex["mlopd"]["washout_english_rl"]["by_arm_non_english"]["W"]["d_r_mean"] - (-12.5)) < 1e-9
+    assert "rl" in ex["grid"]["arms_pooled"] and "T-en @30b-a3b" in ex["grid"]["arms_pooled"]
+    assert not any("+ten" in k for k in ex["grid"]["cells"])          # v8 arms are not "existing"
+    text = report(result)
+    assert "V1" in text and "V6" in text and "transfer ratio" in text and "manipulation check" in text
+    conf = tmp_path / "v8.json"
+    conf.write_text(json.dumps(over))
+    main(["--config", str(conf), "--root", str(tmp_path), "v8", "--mlopd-runs", str(tmp_path / "ml" / "runs")])
+    main(["--config", str(conf), "--root", str(tmp_path), "v8", "--records"])
+    main(["--config", str(conf), "--root", str(tmp_path), "v8", "--existing", "--mlopd-runs", str(tmp_path / "nothing")])
+    out = capsys.readouterr().out
+    assert "design v8" in out and "v8 records:" in out and "PROBLEM" not in out and "existing runs" in out
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
+    assert "v8 rKL T-en" in screen and "v8 RL after T-en SFT" in screen and "screen counts disagree" not in screen, screen
+    assert "SFT+ten" in screen and "T-en+rkl_sample" in screen
+
+
+def test_v8_registered_tests_holm_manipulation_on_synthetic_records(tmp_path):
+    """Synthetic E_u records (r stored as the v8 evaluations store it) for the registered configs: pair counts
+    (48 per primary test), Holm within each family, no verdicts while a family is incomplete, built-in effects
+    recovered (forward KL moves r 60 pp, reverse KL 5 pp, RL within +-2 pp), the manipulation check."""
+    import random
+    import pytest
+    from opdgrid.grid import PAIR, Context, build_queue, load_config
+    from opdgrid.stats import holm
+    from opdgrid.util import write_json
+    from opdgrid.v8 import analyze, arm_ids, report
+    cfg = load_config(V8_CONFIGS, {"paths": {"runs": str(tmp_path / "r")}})
+    ctx = Context(cfg, root=tmp_path)
+    queue = {t["id"] for t in build_queue(ctx)}
+    rng = random.Random(0)
+    shift = {"start": 90, "start+ten": 20, "rl": 89, "rl+ten": 21, "fkl_tdef": 88, "fkl_ten": 28, "rkl_tdef": 89,
+             "rkl_ten": 84}
+
+    def write(skip=()):
+        for (lab, s, u, seed), id in arm_ids(cfg).items():
+            assert id in queue, id
+            if seed in skip:
+                continue
+            r = shift[lab] + rng.gauss(0, 3)
+            out = ctx.runs / PAIR / id
+            out.mkdir(parents=True, exist_ok=True)
+            write_json(out / "COMPLETE.json", {"acc": 0.6 + rng.gauss(0, 0.02), "strict_acc": 0.5, "task": id,
+                                               "language": {"r": r / 100, "language_match": r / 100}})
+    res = analyze(ctx)          # nothing finished: every test reports 0 pairs and no verdict, no crash
+    assert all(r["pairs"] == 0 and r["verdict"].startswith("partial") and r["p_holm"] is None
+               for r in res["tests"].values())
+    assert res["manipulation"]["ok"] is None and "V1" in report(res)
+    ctx = Context(cfg, root=tmp_path)
+    write(skip=(531,))
+    res = analyze(ctx)
+    assert not res["families"]["primary"]["complete"] and "partial" in res["tests"]["V2"]["verdict"]
+    assert res["tests"]["V2"]["pairs"] == 36 and res["tests"]["V1"]["pairs"] == 48
+    ctx = Context(cfg, root=tmp_path)
+    write()
+    res = analyze(ctx)
+    t = res["tests"]
+    assert [t[k]["pairs"] for k in ("V1", "V2", "V3", "V4", "V5", "V6")] == [48, 48, 48, 48, 16, 48]
+    for fam in (("V1", "V2", "V3"), ("V4", "V5", "V6")):
+        adj = holm({k: t[k]["p"] for k in fam})
+        assert all(t[k]["p_holm"] == pytest.approx(adj[k]) for k in fam)
+    assert t["V1"]["mean"] == pytest.approx(55, abs=2) and t["V1"]["verdict"] == "supported"
+    assert t["V2"]["verdict"].startswith("equivalent") and t["V3"]["verdict"].startswith("equivalent")
+    assert t["V4"]["verdict"].startswith("equivalent") and t["V2"]["p_negative"] is not None
+    assert res["manipulation"]["ok"] and res["manipulation"]["mean_pp"] == pytest.approx(70, abs=2)
+    m = res["measured"]
+    assert m["transfer_ratio_fkl"] == pytest.approx(60 / 70, abs=0.05) and m["transfer_ratio_rkl"] == pytest.approx(5 / 70, abs=0.05)
+    assert t["V1"]["signflip"]["clusters"] == 16 and t["V5"]["signflip"]["clusters"] == 16
+    assert {t[k]["alternative"] for k in t} == {"greater", "equivalence", "two-sided"}
+    assert all(not t[k]["verdict"].startswith(("partial", "no test")) and t[k]["p_holm"] is not None for k in t)
+    assert "Holm" in report(res)
+
+
+def test_v8_t_en_targets_sample_the_teacher_with_the_t_en_prompt(grid_env, tmp_path, monkeypatch):
+    """The real target path (source "teacher", not the test-only reference text): the v8 T-en target task samples
+    the handoff teacher with the T-en system message, the T-def task of the same seed without it."""
+    from opdgrid import measure
+    from opdgrid.grid import Context, build_queue, execute, load_config
+    over = _v8_overrides(grid_env, tmp_path / "runs")
+    over["teacher_targets"] = {"samples": 2, "source": "teacher", "label": "opdgrid-teacher-target"}
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    by = {t["id"]: t for t in build_queue(ctx)}
+    seen = []
+    real = measure.generate
+
+    def spy(runtime, problems, **kw):
+        seen.append(kw["condition"])
+        return real(runtime, problems, **kw)
+    monkeypatch.setattr(measure, "generate", spy)
+    from opdgrid.tasks.mgsm_prompts import TEACHER_EN_SYSTEM, teacher_messages
+    for id, cond in (("targets/30b-a3b/mgsm-ru/s1/T-en", "T-en"), ("targets/30b-a3b/mgsm-ru/s1", "T-def")):
+        seen.clear()
+        execute(ctx, by[id])
+        assert seen == [cond] and ctx.complete(id)["source"] == "teacher"
+    assert teacher_messages("q", "T-en")[0]["content"] == TEACHER_EN_SYSTEM

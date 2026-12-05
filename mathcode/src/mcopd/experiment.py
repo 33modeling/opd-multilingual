@@ -661,9 +661,14 @@ def status(ctx, leases):
     rows, totals = {}, {k: 0 for k in ("done", "running", "ready", "waiting", "failed")}
     measured = {}  # (block, kind) and kind -> finished wall hours
     waiting_on, states = {}, []
+    last_finished = None
     for t in tasks:
         if ctx.done(t):
             state = "done"
+            try:
+                last_finished = max(last_finished or 0., (ctx.dir(t) / "COMPLETE.json").stat().st_mtime)
+            except OSError:
+                pass
             h = _duration_hours(ctx.dir(t))
             if h is not None:
                 measured.setdefault((t["block"], t["kind"]), []).append(h)
@@ -689,41 +694,58 @@ def status(ctx, leases):
         row[state] += 1
         totals[state] += 1
 
-    def estimate(t):
+    def estimate(t, slow=False):
         for key in ((t["block"], t["kind"]), t["kind"]):
             values = measured.get(key)
             if values and len(values) >= 2:
+                if slow:   # the slowest quarter of the measured times of this kind
+                    v = sorted(values)
+                    return v[min(len(v) - 1, int(round(.75 * (len(v) - 1))))], True
                 return sum(values) / len(values), True
         return float(t.get("hours") or 0.), False
 
-    left, measured_share, run_rows = 0., [0, 0], []
+    left, left_high, measured_share, run_rows = 0., 0., [0, 0], []
+    block_end = {}   # block -> (low, high) GPU-hours of all unfinished work up to its last task in queue order
     for t, state in states:
         if state == "done":
             continue
         h, real = estimate(t)
+        h_high = estimate(t, slow=True)[0]
         if state == "running":
             prog = _train_progress(ctx.dir(t)) if t["kind"] == "train" else None
             if prog and prog[1]:
                 h *= max(0., 1. - prog[0] / prog[1])
+                h_high *= max(0., 1. - prog[0] / prog[1])
             r = running[(t["pair"], t["id"])]
             started = _iso_seconds(r.get("started"))
             run_rows.append({"task": f"{t['pair']}/{t['id']}", "kind": t["kind"], "worker": r.get("worker"),
-                             "progress": prog, "for_s": None if started is None else max(0, time.time() - started)})
+                             "stage": f"{t['pair']}/{t['block']}",
+                             "progress": prog, "for_s": None if started is None else max(0, time.time() - started),
+                             "left_h": h if real else None})
         if state == "failed":
             continue
         left += h
+        left_high += max(h, h_high)
+        block_end[f"{t['pair']}/{t['block']}"] = (left, left_high)
         measured_share[0 if real else 1] += 1
-    workers = max(1, len({r.get("worker") for r in running.values()}))
+    live_workers = {r.get("worker") for r in running.values()}
+    workers = max(1, len(live_workers))
+    hosts = {str(w).split(":")[0] for w in live_workers if w}
+    gpus = {tuple(str(w).split(":")[:2]) for w in live_workers if w}
     failed = []
     for (pair, task), f in failed_by_key.items():
         lines = [x for x in (f.get("error") or "").strip().splitlines() if x.strip()]
         failed.append({"task": f"{pair}/{task}", "count": f.get("count"), "time": f.get("time"),
-                       "error": lines[-1].strip() if lines else "", "skipped": f.get("count", 0) >= leases.max_failures})
+                       "error": lines[-1].strip() if lines else "", "skipped": f.get("count", 0) >= leases.max_failures,
+                       "node": str(f.get("worker") or "?").split(":")[0]})
     for name, row in rows.items():
         row["total"] = sum(row[k] for k in ("done", "running", "ready", "waiting", "failed"))
     return {"blocks": rows, "totals": totals, "tasks": len(tasks), "running": run_rows, "failed": failed,
             "waiting_on": dict(sorted(waiting_on.items(), key=lambda kv: -kv[1])),
             "hours_left_gpu": left, "workers": workers, "hours_left_wall": left / workers,
+            "hours_left_wall_high": left_high / workers, "live_workers": len(live_workers),
+            "nodes": len(hosts), "gpus": len(gpus), "last_finished": last_finished,
+            "block_end_wall": {k: (lo / workers, hi / workers) for k, (lo, hi) in block_end.items()},
             "estimate_from_cluster": measured_share[0], "estimate_from_plan": measured_share[1],
             "parallel_blocks": bool(ctx.cfg.get("queue", {}).get("parallel_blocks"))}
 
@@ -735,13 +757,75 @@ def _hm(seconds):
     return f"{m // 60}:{m % 60:02d}"
 
 
-def format_status(result, now=None):
-    """Text for `queue status` (and run.sh status). One screen: the totals and the next step come first."""
+START_COMMAND = "bash scripts/h100/run.sh"
+REPORT_COMMAND = "bash scripts/h100/run.sh report"
+
+
+def status_top(result, now=None, color=False, code=None, details=(), attention=(), nodes_text=None, full=False):
+    """The common status screen (statusbox.screen): title, details (--full), attention, nodes, stage table, and the
+    summary box as the last two lines."""
+    from pathlib import Path
+    from . import statusbox as sb
+    now = now or time.time()
+    T = result["totals"]
+    c = sb.counts(result["tasks"], T["done"], T["running"], T["failed"])
+    measured = result.get("estimate_from_cluster", 0) > 0
+    working = result.get("live_workers", T["running"] and 1)
+
+    def span(key_lo, key_hi=None):
+        if not (measured and working):
+            return None
+        return key_lo * 3600, (key_hi if key_hi is not None else key_lo) * 3600
+
+    total = span(result.get("hours_left_wall", 0.), result.get("hours_left_wall_high"))
+    rows = []
+    for name, row in result["blocks"].items():
+        if row["done"] == row["total"]:
+            fin = "done"
+        elif row["failed"] and row["done"] + row["failed"] == row["total"]:
+            fin = "stopped (failed)"
+        else:
+            end = result.get("block_end_wall", {}).get(name)
+            s = span(*end) if end else None
+            fin = (s[0], s[1], now) if s else "unknown"
+        rows.append(sb.stage_row(name, row["done"], row["total"], row["running"], row["failed"], fin))
+    if c["left"] == 0:
+        total_finish = "done"
+    elif total and c["left"] > c["failed"]:
+        total_finish = (total[0], total[1], now)
+    else:
+        total_finish = "unknown"
+    return sb.screen("opd-multilingual-acl2027/mathcode", code or sb.code_hash(Path(__file__).resolve().parents[2]), now, c, rows,
+                  finish=total if c["left"] > c["failed"] else "unknown (only failed tasks left)",
+                  total_finish=total_finish, start_cmd=START_COMMAND, report_cmd=REPORT_COMMAND,
+                  nodes=result.get("nodes", 0), gpus=result.get("gpus"), last_finished=result.get("last_finished"),
+                  details=details, attention_lines=attention, nodes_text=nodes_text,
+                  max_rows=None if full else 10, color=color)
+
+
+def format_status(result, now=None, color=False, code=None, full=False):
+    """Text for `queue status` (and run.sh status). Default: title, failed tasks (grouped by error), one nodes line,
+    stage table, summary box last. `full` adds the details (next step, time-left basis, blocks, every running and
+    failed task, what waiting tasks wait on) under the title."""
+    from . import statusbox as sb
+    T, n = result["totals"], result["tasks"]
+    stuck = [f for f in result["failed"] if f.get("skipped")]
+    attention = sb.attention([(f["task"], f.get("node"), f["error"]) for f in stuck], color)
+    nodes_text = sb.nodes_line(result.get("nodes", 0), color=color) if T["running"] else None
+    if nodes_text:
+        nodes_text = "\n".join([nodes_text] + sb.node_cells(
+            [(str(r.get("worker") or "?").split(":")[0], r.get("stage") or r["kind"]) for r in result["running"]],
+            color=color))
+    out = _details(result) if full else []
+    return "\n".join(status_top(result, now, color, code, details=out, attention=attention, nodes_text=nodes_text,
+                                 full=full))
+
+
+def _details(result):
+    """The detail sections of `status --full`."""
     T, n = result["totals"], result["tasks"]
     out = []
-    stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(now or time.time()))
     pct = 100. * T["done"] / n if n else 0.
-    out.append(f"== queue status {stamp} ==")
     out.append(f"done {T['done']}/{n} ({pct:.0f}%)   running {T['running']}   ready {T['ready']}   "
                f"waiting {T['waiting']}   failed {T['failed']}")
     if T["done"] == n and n:
@@ -762,7 +846,7 @@ def format_status(result, now=None):
         out.append(f"time left: about {result['hours_left_wall']:.1f} h with {result['workers']} worker(s) "
                    f"({result['hours_left_gpu']:.1f} GPU-h; {basis}; tasks still to be listed after gates not included)")
     out.append("")
-    out.append(f"{'block':18s} {'done/all':9s} {'run':>4s} {'ready':>5s} {'wait':>5s} {'fail':>4s}")
+    out.append(f"{'block':18s} {'done/all':9s} {'run':>4s} {'ready':>5s} {'wait':>5s} {'fail':>4s}   (ready + wait = WAITING)")
     for name, row in result["blocks"].items():
         cell = lambda k: f"{row[k]:d}" if row[k] else "."
         mark = "  ok" if row["done"] == row["total"] else ""
@@ -786,7 +870,7 @@ def format_status(result, now=None):
         out.append("waiting on")
         for key, count in list(result["waiting_on"].items())[:8]:
             out.append(f"  {count:4d} task(s)  {key}")
-    return "\n".join(out)
+    return out
 
 
 # ================================================================ executors

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # OPD math + code experiments on H100 nodes. The same command on every node, no arguments:
 #   bash scripts/h100/run.sh            setup (once, shared) -> GPU check -> smoke (once) -> workers -> analysis
-#   bash scripts/h100/run.sh status     per block: done / running / ready / waiting / failed, running tasks, failures
+#   bash scripts/h100/run.sh status [--full]   stage table and LEFT/RUNNING/DONE/FAILED/WAITING box last; --full adds details
 #   bash scripts/h100/run.sh smoke      the smoke queue only (real models, few items, loose gates; not results)
 #   bash scripts/h100/run.sh workers    the real queue only (skips setup checks that already passed)
 #   bash scripts/h100/run.sh analyze    runs/analysis/verdicts.json from the finished runs
@@ -306,7 +306,7 @@ analyze() {
 }
 
 case "$ACTION" in
-  status) queue_cmd "$CONFIG" status ;;
+  status) queue_cmd "$CONFIG" status "${@:2}" ;;
   retry-failed) queue_cmd "$CONFIG" retry-failed ;;
   rl-check) "$(python_path)" scripts/h100/rl_check.py "$CONFIG" | tee "$WORK/logs/rl-check-$HOST.txt" ;;
   stop) touch runs/STOP; log "runs/STOP created; workers stop after their current task (delete it to run again)" ;;
@@ -316,7 +316,7 @@ case "$ACTION" in
     OUT="$WORK/logs/report-$HOST.txt"
     { echo "== report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
       echo; echo "== verdicts"; analyze 2>&1
-      echo; echo "== status"; queue_cmd "$CONFIG" status 2>&1
+      echo; echo "== status"; queue_cmd "$CONFIG" status --full 2>&1
       echo; echo "== rl-check"; "$(python_path)" scripts/h100/rl_check.py "$CONFIG" 2>&1
       echo; echo "== gates"; "$(python_path)" -m mcopd --config "$CONFIG" gates 2>&1 | head -c 200000
       echo; echo "== verdicts.json"; cat runs/analysis/verdicts.json 2>/dev/null | head -c 300000

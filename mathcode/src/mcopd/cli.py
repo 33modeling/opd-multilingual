@@ -33,6 +33,8 @@ def main(argv=None):
     queue.add_argument("--max-tasks", type=int, default=None)
     queue.add_argument("--stop-file", default="runs/STOP")
     queue.add_argument("--all", action="store_true", help="dry run: print every task line")
+    queue.add_argument("--full", action="store_true", help="status: also the details (time-left basis, blocks, "
+                                                           "failure history, what waiting tasks wait on)")
     sub.add_parser("gates")
     analyze = sub.add_parser("analyze")
     analyze.add_argument("--out", default=None)
@@ -92,7 +94,9 @@ def main(argv=None):
                 print(f"cleared {leases.clear_failures()} failure record(s)")
             else:
                 from .experiment import format_status
-                print(format_status(status(ctx, leases)))
+                import os
+                color = sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+                print(format_status(status(ctx, leases), color=color, full=args.full))
         return
     if args.command == "gates":
         from pathlib import Path

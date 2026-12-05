@@ -155,8 +155,19 @@ def test_status_after_the_run(finished, tmp_path):
     ctx, _ = finished
     result = status(ctx, Leases(ctx.runs))
     assert result["totals"]["done"] == result["tasks"] and result["tasks"] > 0
-    text = format_status(result)
-    assert text.splitlines()[1].startswith(f"done {result['tasks']}/{result['tasks']} (100%)")
+    text = format_status(result, full=True)
+    short = format_status(result)
+    assert short.splitlines()[-2:] == text.splitlines()[-2:] and "next:" not in short
+    lines = text.splitlines()
+    n = f"{result['tasks']:,}"
+    assert lines[0].startswith("opd-multilingual-acl2027/") and " status · code " in lines[0] and lines[0].endswith("KST")
+    assert lines[-2] == f"┃ LEFT 0 of {n}   RUNNING 0   DONE {n}   FAILED 0   WAITING 0", lines[-2]
+    assert lines[-1].startswith(f"┃ ALL DONE {n} of {n} · last task finished ") and "results: bash scripts/h100/run.sh report" in lines[-1]
+    assert lines[-3].startswith(" total ")
+    assert any(l.split() == ["stage", "done/total", "running", "left", "failed", "finish", "(KST)"] for l in lines)
+    total = next(l for l in lines if l.startswith(" total "))
+    assert total.split()[:5] == ["total", f"{n}/{n}", "0", "0", "0"] and "self-check" not in text
+    assert f"done {result['tasks']}/{result['tasks']} (100%)" in text   # the old detail line, below the table
     assert "next: all tasks done" in text and "main/G " in text
     # A running train task shows its update count; a failed one shows its last error line.
     t = next(t for t in __import__("mcopd.experiment", fromlist=["build_queue"]).build_queue(ctx) if t["kind"] == "train")
@@ -168,11 +179,18 @@ def test_status_after_the_run(finished, tmp_path):
         with leases.acquire(t):
             r = status(ctx, leases)
             row = next(x for x in r["running"] if x["task"] == f"{t['pair']}/{t['id']}")
-            assert row["progress"][0] == 3 and "update 3/" in format_status(r)
+            assert row["progress"][0] == 3 and "update 3/" in format_status(r, full=True)
+            assert "update 3/" not in format_status(r)
+            top = format_status(r).splitlines()
+            assert " nodes 1 working" in top and top[-2] == f"┃ LEFT 1 of {n}   RUNNING 1   DONE {r['tasks'] - 1:,}   FAILED 0   WAITING 0", top[-2]
+            assert top[-1].startswith("┃ finish ") and "1 node, 1 GPU working" in top[-1], top[-1]
         leases.record_failure(t, RuntimeError("boom"))
         leases.record_failure(t, RuntimeError("boom"))
         r = status(ctx, leases)
         assert r["totals"]["failed"] == 1 and "RuntimeError: boom" in format_status(r)
+        assert "needs attention (1 task)" in format_status(r)
+        box = format_status(r).splitlines()[-2]
+        assert box == f"┃ LEFT 1 of {n}   RUNNING 0   DONE {r['tasks'] - 1:,}   FAILED 1   WAITING 0", box
     finally:
         leases.clear_failures()
         (out / "latest.json").unlink(missing_ok=True)

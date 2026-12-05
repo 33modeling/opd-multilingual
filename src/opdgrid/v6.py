@@ -65,7 +65,7 @@ def collect(ctx, metric="acc"):
     values, runs = {}, {}
     for t in tasks:
         if t["kind"] != "eval" or t["params"].get("curve") or t["params"].get("snapshot") \
-                or t["id"].endswith("/passk") or t["block"].startswith("v7"):   # design v7: opdgrid.v7 only
+                or t["id"].endswith("/passk") or t["block"].startswith(("v7", "v8")):   # design v7/v8: their modules only
             continue
         p = t["params"]
         if t["id"].startswith("start/"):

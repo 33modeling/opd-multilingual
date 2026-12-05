@@ -55,7 +55,14 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v7-lr-select", "v7 lr choice", "selections (CPU)"),
           ("v7-setup", "v7 new-seed setup", "tasks (handoff SFT, start evaluation)"),
           ("v7-lr-b", "v7 lr* seeds B", "tasks (training + its evaluation)"),
-          ("v7-lr-b-curve", "v7 lr-B curve", "held-out curves"))
+          ("v7-lr-b-curve", "v7 lr-B curve", "held-out curves"),
+          ("v8-setup", "v8 T-en SFT setup", "tasks (T-en targets, handoff SFT, start evaluation)"),
+          ("v8-cross", "v8 rKL T-en", "tasks (training + its evaluation)"),
+          ("v8-cross-curve", "v8 rKL T-en curve", "held-out curves"),
+          ("v8-ten", "v8 RL after T-en SFT", "tasks (training + its evaluation)"),
+          ("v8-ten-curve", "v8 RL T-en curve", "held-out curves"),
+          ("v8-control", "v8 added controls", "tasks (training + its evaluation)"),
+          ("v8-control-curve", "v8 control curve", "held-out curves"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}
 ALIVE_SECONDS = 90     # workers rewrite their heartbeat every 15 s
@@ -63,6 +70,8 @@ SILENT_SECONDS = 300   # a task lease is rewritten every 60 s; silent this long 
 QUIET_SECONDS = 1800   # running but no progress.json update this long: probably stuck (model load is minutes)
 LOST_SECONDS = 900     # Leases.stale: after this the next free worker takes the task over (resumes latest.pt)
 RETRY_COMMAND = "bash scripts/grid/run.sh retry-failed"
+START_COMMAND = "bash scripts/grid/run.sh"
+REPORT_COMMAND = "bash scripts/grid/run.sh report"
 CELL_LEGEND = ("cells: done/total tasks of that student, seed and method (training + its evaluations) · ✓ all done · "
                "N▶ running · N○ can start · N↻ restart by themselves · N✗ STOPPED, needs you · · = waiting only · "
                "- = no such run")
@@ -181,13 +190,15 @@ def parts_of(t):
         return None, seed, "targets"
     if parts[0] == "v7":              # design v7 learning-rate selection (CPU): one line under the grid
         return None, None, "lr select"
-    if parts[0] == "handoff":
-        return parts[1], seed, "SFT"
-    if parts[0] == "start":
-        return parts[1], seed, "start"
+    if parts[0].startswith("handoff"):   # handoff, handoff+ten (design v8: SFT on T-en targets)
+        return parts[1], seed, "SFT" + parts[0][len("handoff"):]
+    if parts[0].startswith("start"):
+        return parts[1], seed, "start" + parts[0][len("start"):]
     if parts[0].startswith("rl"):   # rl, rl+r32, rl+lr3e-05 (design v4)
         return parts[1], seed, "RL" + parts[0][2:]
-    return parts[1], seed, ("T-en" if parts[3] == "T-en" else "T" + parts[2] + parts[3][len("T-def"):])
+    if parts[3].startswith("T-en"):  # T-en (v3 forward KL), T-en+rkl_sample (design v8)
+        return parts[1], seed, parts[3]
+    return parts[1], seed, "T" + parts[2] + parts[3][len("T-def"):]
 
 
 # ================================================================ model
@@ -724,10 +735,11 @@ def grid_lines(model, width):
     students = sorted({r["student"] for r in records if r["student"]}, key=size_key)
     seeds = sorted({r["seed"] for r in records if r["seed"] is not None})
     cols = list(COLUMNS_FIXED)
+    cols += sorted({r["col"] for r in records if r["col"].startswith(("SFT+", "start+"))})   # design v8 T-en SFT
     cols += sorted({r["col"] for r in records if r["col"].startswith("RL+")})   # design v4 RL arms (rl+r32, rl+lr...)
-    teachers = sorted({r["col"] for r in records if r["col"].startswith("T") and r["col"] != "T-en"},
+    teachers = sorted({r["col"] for r in records if r["col"].startswith("T") and not r["col"].startswith("T-en")},
                       key=lambda c: size_key(c[1:]))
-    cols += teachers + (["T-en"] if any(r["col"] == "T-en" for r in records) else [])
+    cols += teachers + sorted({r["col"] for r in records if r["col"].startswith("T-en")})
     place = {}
     for r in records:
         if r["student"]:
@@ -736,7 +748,7 @@ def grid_lines(model, width):
     for (text, _style) in table.values():
         for k, v in cell_counts(text).items():
             drawn[k] += v
-    header = {c: ("teacher " + c[1:] if c.startswith("T") and c != "T-en" else c) for c in cols}
+    header = {c: ("teacher " + c[1:] if c.startswith("T") and not c.startswith("T-en") else c) for c in cols}
     widths = {c: max(len(header[c]), *(len(table[(s, e, c)][0]) for s in students for e in seeds)) for c in cols}
     first = 12
     chunks, chunk, used = [], [], first
@@ -946,8 +958,115 @@ def check_screen(model, top, listed, drawn):
     return out
 
 
+# ================================================================ common top (summary box + stage table)
+def box_counts(model):
+    """The summary box numbers: FAILED = STOPPED + restarting after a failure or a lost node; WAITING = can start +
+    waiting for an earlier step."""
+    from . import statusbox as sb
+    n = {s: 0 for s in STATES}
+    for r in model["records"]:
+        n[r["state"]] += 1
+    return sb.counts(len(model["records"]), n["done"], n["running"], n["person"] + n["retrying"])
+
+
+def finish_of(model):
+    """(low, high) seconds from now, a text when it cannot end, or None when nothing is measured yet."""
+    e = model.get("eta")
+    if e is None or model.get("overall") is None:
+        return None
+    if math.isinf(e["high"]) or math.isinf(e["low"]):
+        return "never (2-GPU tasks left but no 2-GPU worker: run with PAIRS=1)"
+    return e["low"], e["high"]
+
+
+def stage_rows(model):
+    from . import statusbox as sb
+    counts = stage_counts(model)
+    e, now = model.get("eta"), model["now"]
+    fin = finish_of(model)
+    rows = []
+    for b in [b for b, _, _ in BLOCKS] + sorted(k for k in counts if k not in BLOCK_LABEL):
+        c = counts.get(b)
+        if not c or not c["total"]:
+            continue
+        left = [r for r in model["records"] if r["block"] == b and r["state"] != "done"]
+        if not left:
+            when = "done"
+        elif all(r["state"] == "person" for r in left):
+            when = "stopped (needs you)"
+        elif isinstance(fin, tuple) and e.get("low_ends") and e.get("high_ends"):
+            lo = max((e["low_ends"].get(r["id"], 0.) for r in left), default=0.)
+            hi = max((e["high_ends"].get(r["id"], 0.) for r in left), default=0.)
+            when = (lo, max(lo, hi), now) if lo > 0 else "unknown"
+        elif isinstance(fin, str):
+            when = "never"
+        else:
+            when = "unknown"
+        rows.append(sb.stage_row(BLOCK_LABEL.get(b, b), c["done"], c["total"], c["running"],
+                                 c["person"] + c["retrying"], when))
+    return rows
+
+
+def last_error(r):
+    why = str(r.get("why") or "")
+    return why.split("last error: ", 1)[1] if "last error: " in why else (why or "?")
+
+
+def attention_items(model):
+    """(id, node, problem) of every task in the box's FAILED count (STOPPED, restarting) and of hung running tasks."""
+    items = []
+    for r in model["records"]:
+        if r["state"] == "person":
+            items.append((r["id"], r["host"], "STOPPED: " + last_error(r)))
+        elif r["state"] == "retrying":
+            items.append((r["id"], r["host"], ("restarting: " + last_error(r)) if "last error: " in str(r.get("why"))
+                          else "restarting: its node went silent"))
+        elif r["state"] == "running" and (r.get("quiet") or 0) > QUIET_SECONDS:
+            items.append((r["id"], r["host"], "hung? no progress record for over 30 min"))
+    return items
+
+
+def node_summary(model):
+    """(working hosts, idle hosts, silent hosts): silent = no live worker and its last heartbeat 30 min to 6 h ago."""
+    live = {"running", "busy", "starting", "idle"}
+    working = {w["host"] for w in model["workers"] if w["state"] == "running"}
+    alive = {w["host"] for w in model["workers"] if w["state"] in live}
+    silent = {w["host"] for w in model["workers"] if w["state"] == "gone" and 1800 < w["age"] < 6 * 3600} - alive
+    return working, alive - working, silent
+
+
+def summary_screen(model, *, root=None, now=None, details=(), problems=(), full=False):
+    """The common screen (statusbox.screen): title → details (--full) → needs attention → nodes → stage table →
+    summary box as the last two lines."""
+    from . import statusbox as sb
+    now = model["now"] if now is None else now
+    c = box_counts(model)
+    live = [w for w in model["workers"] if w["state"] in ("running", "busy", "starting", "idle")]
+    fin = finish_of(model)
+    if c["left"] == 0:
+        total_finish = "done"
+    elif isinstance(fin, tuple):
+        total_finish = (fin[0], fin[1], now)
+    else:
+        total_finish = "never" if isinstance(fin, str) else "unknown"
+    last = max((m["t"] for m in model["measured"] if m.get("t")), default=None)
+    working, idle, silent = node_summary(model)
+    nodes_text = sb.nodes_line(len(working), idle, silent, COLOR) if (working or idle or silent) else None
+    if nodes_text:
+        nodes_text = "\n".join([nodes_text] + sb.node_cells(
+            [(r.get("host"), BLOCK_LABEL.get(r["block"], r["block"])) for r in model["records"] if r["state"] == "running"],
+            idle, color=COLOR))
+    attention = sb.attention(attention_items(model), COLOR) + [paint(x, "bad") for x in problems]
+    return sb.screen("opd-multilingual-acl2027/grid", code_version(root or Path(__file__).resolve().parents[2]), now, c,
+                     stage_rows(model), finish=fin, total_finish=total_finish, start_cmd=START_COMMAND,
+                     report_cmd=REPORT_COMMAND, nodes=len({w["host"] for w in live}),
+                     gpus=sum(w["gpus"] for w in live), last_finished=last, details=details,
+                     attention_lines=attention, nodes_text=nodes_text, max_rows=None if full else 10, color=COLOR)
+
+
 # ================================================================ screen
-def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=None, ctx=None):
+def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=None, ctx=None, full=False):
+    """Default: the short common screen (≤ ~30 lines for any number of nodes). full: every detail section first."""
     import shutil
     now = model["now"]
     width = width or max(80, min(shutil.get_terminal_size((120, 40)).columns, 170))
@@ -956,19 +1075,15 @@ def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=Non
     records = model["records"]
     runs = Path(model["runs"])
     work = runs.resolve().parent
-    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
     mine = [r for r in records if r["state"] == "running" and r["host"] == host]
     gpu_line = " ".join(f"{i}:{u}%/{m / 1024:.0f}G" for i, u, m in gpus) if gpus else "unknown"
-    out = [paint(f"size grid status · {code_version(root or Path(__file__).resolve().parents[2])} · {stamp}", "head"),
-           paint(str(runs.resolve()), "dim"),
+    out = [paint(str(runs.resolve()), "dim"),
            f"this node ({host}): " + (paint(f"{len(mine)} task(s): " + "; ".join(
                f"{r['id']} · {progress_words(r)} · {left_words(r)}" for r in mine[:2]) +
                (" …" if len(mine) > 2 else ""), "run") if mine else "no grid task here") + f" · GPU util/memory {gpu_line}"]
     smoke = work / ".smoke.done"
     out.append(paint(f"smoke passed {smoke.read_text().strip()}", "dim") if smoke.exists()
                else paint("smoke not passed yet (bash scripts/grid/run.sh runs it first)", "warn"))
-    if (runs / "STOP").exists():
-        out.append(paint("STOP REQUESTED: workers stop after their current task (starting run.sh again clears it)", "warn"))
     out.append("")
 
     # 1. time left
@@ -1042,19 +1157,25 @@ def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=Non
     recent = recent_lines(model, width)
     if recent:
         out += [""] + recent
-    if ctx is not None:
+    if ctx is not None and os.environ.get("OPDGRID_STATUS_RESULTS") == "1":   # run.sh report only
         results = results_lines(model, ctx, width)
         if results:
             out += [""] + results
+    elif any(r["state"] == "done" and r["kind"] == "eval" for r in records):
+        out += ["", paint(f" results: {REPORT_COMMAND}", "dim")]
 
+    problems = []   # red lines for real problems only, shown on the short screen too
     broken = check_screen(model, top, listed, drawn)
     if broken:
-        out.append(paint(f" ✗ screen counts disagree ({len(broken)}): report this; the queue itself is not changed", "bad"))
-        out += [paint(clip("   " + x, width), "bad") for x in broken[:8]]
+        problems.append(f" ✗ screen counts disagree ({len(broken)}): report this; the queue itself is not changed")
+        problems += [clip("   " + x, width) for x in broken[:8]]
     idle = gpus is not None and len(gpus) > 0 and not any(u >= 10 for _, u, _ in gpus)
     for r in mine:
         p_age = now - r["progress"]["time"] if (r.get("progress") or {}).get("time") else None
         if idle and p_age is not None and p_age > 1800:
-            out.append(paint(clip(f" WARNING {r['id']}: no progress record for {age_text(p_age)} and this node's GPUs "
-                                  "are idle (hung? stop that worker and run the same command again)", width), "bad"))
-    return "\n".join(out) + "\n"
+            problems.append(clip(f" WARNING {r['id']}: no progress record for {age_text(p_age)} and this node's GPUs "
+                                 "are idle (hung? stop that worker and run the same command again)", width))
+    if (runs / "STOP").exists():
+        problems.append(" STOP REQUESTED: workers stop after their current task (starting run.sh again clears it)")
+    return "\n".join(summary_screen(model, root=root, now=now, details=out if full else (), problems=problems,
+                                     full=full)) + "\n"

@@ -271,7 +271,7 @@ if __name__ == "__main__":   # prefetch: python -m opdgrid.models <repo>... (sma
     os.environ["OPDGRID_FETCH"] = "1"
     import signal
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))   # run the cleanup (child, lock) on TERM
-    left = list(sys.argv[1:])
+    left = [r for r in sys.argv[1:] if is_hub_id(r)]   # a local path is loaded as it is (no download)
     signal.signal(signal.SIGINT, lambda *a: sys.exit(130))
     log = lambda m: print(time.strftime("%H:%M:%S"), f"[{HOST}] prefetch:", m, flush=True)  # noqa: E731
     while left:

@@ -283,7 +283,8 @@ def build_queue(ctx):
                             samples=passk["samples"], limit=passk["items"],
                             hours=eval_hours(cfg, s, u, passk["samples"], eval_items(ctx, u, passk["items"]))))
     out = out + v4_tasks(ctx) + v6_tasks(ctx)
-    return out + v7_tasks(ctx, {t["id"] for t in out})
+    out = out + v7_tasks(ctx, {t["id"] for t in out})
+    return out + v8_tasks(ctx, {t["id"] for t in out})
 
 
 # ================================================================ design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md)
@@ -784,6 +785,155 @@ def run_select(ctx, t, out):
             "rule": "highest mean S0 value; ties: 1e-4, then the lower lr", "split": "dev"}
 
 
+# ================================================================ design v8 (docs/DESIGN-v8-stage-order-language-2026-12-05.md)
+def v8_start_ten(student, seed):
+    """Handoff SFT on English-reasoning (T-en) teacher targets for the v8 units (T-def targets elsewhere)."""
+    return f"handoff+ten/{tag(student)}/s{seed}"
+
+
+def v8_control_ids(cfg):
+    """The runs each registered v8 test reads, as {role: [(train id, arm dict)]}; arms not in the queue yet are
+    added by v8_tasks (block v8-control). Roles: cross (P1: fkl T-def, fkl T-en, rkl_sample T-def, rkl_sample T-en at
+    the cross seeds), keep (P2: rl at the keep seeds), ten (P3: rl+ten at the T-en seeds)."""
+    V = cfg["v8"]
+    T = V["teacher"]
+    out = {"cross": [], "keep": [], "ten": []}
+
+    def opd(s, u, seed, cond, objective, block):
+        id = f"opd/{tag(s)}/{tag(T)}/{cond}" + (f"+{objective}" if objective else "") + f"/{u}/s{seed}"
+        return id, {"block": block, "method": "opd", "objective": objective, "condition": cond, "student": s,
+                    "teacher": T, "unit": u, "seed": seed, "start": f"handoff/{tag(s)}/s{seed}"}
+
+    for s in V["students"]:
+        for u in V["units"]:
+            for seed in V["cross"]["seeds"]:
+                for cond, obj in (("T-def", None), ("T-en", None), ("T-def", "rkl_sample"), ("T-en", "rkl_sample")):
+                    block = "v8-cross" if (cond, obj) == ("T-en", V["cross"]["objective"]) else "v8-control"
+                    out["cross"].append(opd(s, u, seed, cond, obj, block))
+            for seed in V["keep"]["seeds"]:
+                out["keep"].append((f"rl/{tag(s)}/{u}/s{seed}",
+                                    {"block": "v8-control", "method": "rl", "objective": None, "condition": None,
+                                     "student": s, "teacher": None, "unit": u, "seed": seed,
+                                     "start": f"handoff/{tag(s)}/s{seed}"}))
+            for seed in V["ten"]["seeds"]:
+                out["ten"].append((f"rl{V['ten']['variant']}/{tag(s)}/{u}/s{seed}",
+                                   {"block": "v8-ten", "method": "rl", "objective": None, "condition": None,
+                                    "student": s, "teacher": None, "unit": u, "seed": seed,
+                                    "start": v8_start_ten(s, seed)}))
+    return out
+
+
+def v8_runs_planned(cfg, have):
+    """Training runs v8 adds (in queue order): the new arms (v8-cross, v8-ten) and every control run of a registered
+    test that no earlier design provides (v8-control). `have`: ids already in the queue."""
+    ids = v8_control_ids(cfg)
+    out, seen = [], set(have)
+    for role in ("cross", "ten", "keep"):
+        for id, a in ids[role]:
+            if a["block"] == "v8-control" and id in have:
+                continue
+            if id in seen:
+                continue
+            seen.add(id)
+            out.append((id, a))
+    return out
+
+
+def v8_setup_tasks(ctx, have, runs):
+    """T-en teacher targets of the v8 units, the T-en handoff SFT and its start evaluations at the T-en seeds; and
+    any target / handoff / start task a v8 run or test needs that no earlier design provides."""
+    cfg = ctx.cfg
+    V, g, E, Tt, e = cfg["v8"], cfg["grid"], cfg["eval"], cfg["teacher_targets"], cfg["estimates_hours"]
+    ht = g["handoff_teacher"]
+    made, out = set(have), []
+
+    def target(u, seed, cond="T-def"):
+        id = f"targets/{tag(ht)}/{u}/s{seed}" + ("" if cond == "T-def" else f"/{cond}")
+        if id not in made:
+            items = cfg["splits"]["mgsm" if u.startswith("mgsm-") else "mathcode"]["F"]
+            extra = {} if cond == "T-def" else {"condition": cond}
+            out.append(task(id, "v8-setup", "teacher_targets",
+                            hours=e["teacher_per_1000_responses"] * items * Tt["samples"] / 1000 * size_factor(cfg, ht),
+                            teacher=ht, unit=u, seed=seed, **extra))
+            made.add(id)
+        return id
+
+    def handoff(s, seed, ten=False):
+        id = v8_start_ten(s, seed) if ten else f"handoff/{tag(s)}/s{seed}"
+        if id not in made:
+            sources = {u: target(u, seed, "T-en" if ten and u in V["units"] else "T-def") for u in g["units"]}
+            extra = {"target_tasks": {u: sources[u] for u in V["units"]}} if ten else {}
+            out.append(task(id, "v8-setup", "train", deps=[sources[u] for u in g["units"]],
+                            hours=e["sft_32x8"] * size_factor(cfg, s) * cfg["train"]["handoff"]["updates"] / 32,
+                            plan="handoff", student=s, seed=seed, units=g["units"], **extra))
+            made.add(id)
+        return id
+
+    def start(s, seed, u, ten=False):
+        h = handoff(s, seed, ten)
+        id = (f"start+ten/{tag(s)}/s{seed}/{u}" if ten else f"start/{tag(s)}/s{seed}/{u}")
+        if id not in made:
+            extra = {"language": True} if ten else {}
+            out.append(task(id, "v8-setup", "eval", deps=[h],
+                            hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))),
+                            student=s, adapter=h, unit=u, samples=E["samples"], **extra))
+            made.add(id)
+
+    for s in V["students"]:
+        for seed in V["ten"]["seeds"]:
+            for u in V["units"]:
+                start(s, seed, u, ten=True)
+                start(s, seed, u)            # the T-def start of the same seed (stage-1 contrast)
+    for id, a in runs:
+        if a["start"] not in made:
+            handoff(a["student"], a["seed"])
+    for s in V["students"]:
+        for seed in V["keep"]["seeds"]:
+            for u in V["units"]:
+                start(s, seed, u)
+    return out
+
+
+def v8_tasks(ctx, have=()):
+    """Design v8 tasks in queue order (after v7): v8-setup, then v8-cross, v8-ten and v8-control runs, each with its
+    final evaluation (target-language ratio recorded) and held-out curve (adapters every 25 updates)."""
+    cfg = ctx.cfg
+    V = cfg.get("v8")
+    if not V:
+        return []
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    R = V["record"]
+    have = set(have)
+    missing = set(V["units"]) - set(cfg["grid"]["units"])
+    if missing:
+        raise ValueError(f"v8.units {sorted(missing)} are not grid units")
+    runs = v8_runs_planned(cfg, have)
+    out = v8_setup_tasks(ctx, have, runs)
+    for id, a in runs:
+        s, t, u, seed = a["student"], a["teacher"], a["unit"], a["seed"]
+        opd = a["method"] == "opd"
+        if opd:
+            hours = (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, t)) \
+                * tr["opd"]["updates"] / 128
+        else:
+            hours = e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128
+        extra = {"objective": a["objective"]} if a.get("objective") else {}
+        block = a["block"]
+        out.append(task(id, block, "train", deps=[a["start"]], hours=hours, gpus=gpus_for(cfg, s, t if opd else None),
+                        plan=a["method"], student=s, teacher=t if opd else None,
+                        condition=a["condition"] if opd else None, unit=u, seed=seed, start=a["start"],
+                        snapshot_every=int(R["snapshot_every"]), **extra))
+        out.append(task(f"{id}/eval", block, "eval", deps=[id], student=s, adapter=id, unit=u, samples=E["samples"],
+                        language=True,
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set")))))
+        points = 2 + tr[a["method"]]["updates"] // int(R["snapshot_every"])
+        out.append(task(f"{id}/curve", block + "-curve", "eval", deps=[id], student=s, adapter=id, unit=u,
+                        curve=True, language=True, samples=int(R["curve_samples"]), limit=int(R["curve_items"]),
+                        hours=points * eval_hours(cfg, s, u, int(R["curve_samples"]),
+                                                  eval_items(ctx, u, int(R["curve_items"])))))
+    return out
+
+
 def dry_run(ctx):
     tasks = build_queue(ctx)
     lines, blocks, total, left = [], {}, 0., 0.
@@ -1075,7 +1225,7 @@ def run_teacher_targets(ctx, t, out):
                              identifier=ctx.identifier, extras=[{"sample": 0, "response_ids": i} for i in ids])
         write_rows(out / "teacher.rows.jsonl.gz", rows)
     else:
-        rows = sample_teacher(runtime, problems, condition="T-def", samples=T["samples"],
+        rows = sample_teacher(runtime, problems, condition=p.get("condition") or "T-def", samples=T["samples"],
                               max_new=max_new(cfg, "targets", p["unit"]), label=T["label"], out_dir=out,
                               name="teacher", executor=ctx.executor, identifier=ctx.identifier,
                               batch_seqs=cfg["runtime"]["teacher_sample_batch"])
@@ -1113,7 +1263,10 @@ def build_plan(ctx, t):
     if p["plan"] == "handoff":
         h = tr["handoff"]
         teacher = tag(cfg["grid"]["handoff_teacher"])
-        cache = {u: read_json(ctx.runs / PAIR / f"targets/{teacher}/{u}/s{seed}" / "targets.json") for u in p["units"]}
+        # design v8: "target_tasks" names another targets task for some units (the T-en targets of the T-en
+        # handoff); v3-v7 handoff tasks carry no such key
+        source = {u: (p.get("target_tasks") or {}).get(u, f"targets/{teacher}/{u}/s{seed}") for u in p["units"]}
+        cache = {u: read_json(ctx.runs / PAIR / source[u] / "targets.json") for u in p["units"]}
         per_unit = {u: shuffled([x for x, v in cache[u].items() if v], seed, "handoff", u) for u in p["units"]}
         sequence, counters = [], {u: 0 for u in p["units"]}
         while len(sequence) < h["updates"] * h["batch"] and any(per_unit.values()):
@@ -1222,6 +1375,8 @@ def run_curve(ctx, t, out):
                           "truncated": c.get("truncated"), "mean_tokens": c.get("mean_tokens"),
                           "items": c["items"], "responses": c["responses"],
                           "rows_sha256": sha256_file(out / f"{name}.rows.jsonl.gz")}
+        if p.get("language"):   # design v8: target-language ratio r of the point (MGSM units)
+            result[str(k)]["language"] = rows_language(out / f"{name}.rows.jsonl.gz")
     return {"curve": True, "points": result, "items": len(problems), "samples": p["samples"],
             "updates": complete["updates"], "series": "heldout_eval"}
 
@@ -1257,4 +1412,24 @@ def run_eval(ctx, t, out):
               "rows_sha256": sha256_file(out / "eval.rows.jsonl.gz")}
     if p.get("split") == "dev":
         result.update(split="dev", item_ids=[x["id"] for x in problems])
+    if p.get("language"):   # design v8: target-language ratio r (MGSM units)
+        result["language"] = rows_language(out / "eval.rows.jsonl.gz")
     return result
+
+
+def rows_language(path):
+    """Target-language ratio of an evaluation rows file (design v8, MGSM units): r = mean over the response rows
+    with letters (r not None) within each set (MGSM, MSVAMP), then the mean of the set means, as the multilingual
+    study's r_acc; language_match = share of responses with r >= 0.5 (same per-set averaging); latin = mean Latin
+    letter share. Fractions, None when no row carries the value (math and code units)."""
+    from .records import read_rows
+    rows = read_rows(path)
+    out = {"responses": len(rows)}
+    for key, col in (("r", "r"), ("language_match", "language_match"), ("latin", "latin_letter_share")):
+        sets = {}
+        for r in rows:
+            if r.get(col) is not None:
+                sets.setdefault(str(r.get("set")), []).append(float(r[col]))
+        out[key] = sum(sum(v) / len(v) for v in sets.values()) / len(sets) if sets else None
+    out["r_missing"] = sum(r.get("r") is None for r in rows)
+    return out

@@ -6,7 +6,8 @@
   queue status          per block: done / ready / waiting / failed, running tasks
   queue retry-failed    clear failure records
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
-  v4 | v5 | v6 | v7     registered analyses of designs v4-v7 (v6/v7 --records: intermediate records export + check)
+  v4 | v5 | v6 | v7 | v8   registered analyses of designs v4-v8 (v6-v8 --records: intermediate records export + check;
+                        v8 --existing: exploratory r of runs that already exist)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   prompts               print every prompt text
 Data: the processed files of both studies are read as they are (python -m mlopd data build; in mathcode/:
@@ -47,6 +48,8 @@ def main(argv=None):
     queue.add_argument("--watch", nargs="?", const=5., type=float, default=None, metavar="SECONDS",
                        help="status: refresh every SECONDS (default 5) until Ctrl-C")
     queue.add_argument("--all-nodes", action="store_true", help="status: also list gone and finished workers")
+    queue.add_argument("--full", action="store_true", help="status: every detail section (time-left basis, every "
+                                                           "unfinished task, grid cells, nodes, health, recent tasks)")
     analyze = sub.add_parser("analyze")
     analyze.add_argument("--out", default=None)
     diag = sub.add_parser("diagnose")
@@ -63,6 +66,16 @@ def main(argv=None):
     v7.add_argument("--out", default=None)
     v7.add_argument("--records", action="store_true",
                     help="only export runs-grid/analysis/v7-records.jsonl and verify it (exit 1 on a problem)")
+    v8 = sub.add_parser("v8", help="design v8: registered analysis (V1-V6, reasoning language by stage), records, "
+                                   "existing-run record")
+    v8.add_argument("--out", default=None)
+    v8.add_argument("--records", action="store_true",
+                    help="only export runs-grid/analysis/v8-records.jsonl and verify it (exit 1 on a problem)")
+    v8.add_argument("--existing", action="store_true",
+                    help="only the exploratory record of r in runs that already exist (runs-grid/analysis/"
+                         "v8-existing.json)")
+    v8.add_argument("--mlopd-runs", default=None,
+                    help="runs/ of the multilingual study (src/mlopd) for --existing; default $OPD_MLOPD_RUNS")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -129,15 +142,15 @@ def main(argv=None):
 
             def show():
                 return format_status(status(ctx, leases, log_dir=os.environ.get("OPDGRID_LOG_DIR")),
-                                     all_nodes=args.all_nodes)
+                                     all_nodes=args.all_nodes, full=args.full or args.all_nodes)
             if args.watch is None:
                 sys.stdout.write(show())
                 return
             try:
                 while True:
                     text = show()
-                    sys.stdout.write("\033[H\033[2J\033[3J" + text +
-                                     f"\n(refresh every {int(args.watch)}s · Ctrl-C to stop)\n")
+                    sys.stdout.write("\033[H\033[2J\033[3J" + f"(refresh every {int(args.watch)}s · Ctrl-C to stop)\n"
+                                     + text)
                     sys.stdout.flush()
                     time.sleep(max(1., args.watch))
             except KeyboardInterrupt:
@@ -208,6 +221,38 @@ def main(argv=None):
             print(path)
             check = result["records"]
         print(f"v7 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
+              f"{check['missing']} not finished (status missing); file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
+
+    if args.command == "v8":
+        if not cfg.get("v8"):
+            raise SystemExit("this config has no v8 block (add configs/v8.json)")
+        from .util import write_json
+        from .v8 import existing, records, report, report_existing, write_v8
+        from os import environ
+        args.mlopd_runs = args.mlopd_runs or environ.get("OPD_MLOPD_RUNS")
+        if args.existing:
+            ex = existing(ctx, args.mlopd_runs)
+            path = ctx.runs / "analysis" / "v8-existing.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_json(path, ex)
+            print(report_existing(ex))
+            print(path)
+            return
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v8(ctx, args.out, args.mlopd_runs)
+            print(report(result))
+            print()
+            print(report_existing(result["existing"]))
+            print(path)
+            check = result["records"]
+        print(f"v8 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
               f"{check['missing']} not finished (status missing); file {check['file']}")
         for problem in check["problems"][:50]:
             print("PROBLEM", problem)

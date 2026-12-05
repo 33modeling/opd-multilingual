@@ -265,6 +265,7 @@ class Unit:
         return {"response_tokens": [len(s["response_ids"]) for s in samples],
                 "truncated": [int(s["truncated"]) for s in samples],
                 "c": [s["score"]["c"] for s in samples], "format": [s["score"]["format"] for s in samples],
+                "r": [s["score"].get("r") for s in samples],   # design v8: target-language ratio (MGSM; else None)
                 "lenient": [s["score"]["lenient"] for s in samples]}
 
     # ---------------------------------------------------------------- OPD
