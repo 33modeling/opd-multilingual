@@ -133,14 +133,14 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
     screen = format_status(status(ctx, leases), gpus=[], host="here", width=140, full=True)
     assert "no worker has started yet" in screen and "not finished %d of %d" % (len(tasks), len(tasks)) in screen
     n = f"{len(tasks):,}"
-    for text in (short, screen):   # title first, summary box as the last two lines (default and --full)
+    for text in (screen,):   # --full: title first, summary box as the last two lines
         lines = text.splitlines()
         assert lines[0].startswith("opd-multilingual-acl2027/grid status · code ") and lines[0].endswith("KST")
         assert lines[-2] == f"┃ LEFT {n} of {n}   RUNNING 0   DONE 0   FAILED 0   WAITING {n}", lines[-2]
         assert lines[-1] == "┃ no node is working · start: bash scripts/grid/run.sh", lines[-1]
         assert lines[-3].startswith(" total ")
     assert "no worker has started yet" not in short and len(short.splitlines()) <= 30
-    assert [l.split()[:3] for l in short.splitlines()].count(["stage", "done/total", "running"]) == 1
+    assert short.splitlines()[1].startswith("EXPERIMENTS ") and short.splitlines()[0].startswith("opd grid status | code ")
     assert "screen counts disagree" not in screen
     run_queue(ctx, log=lambda m: None, leases=leases, max_tasks=12)
     # node-b: a 2-GPU worker running a task with progress; node-c: a lease silent for an hour; one STOPPED task
@@ -171,8 +171,8 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
     from opdgrid.status import box_counts, stage_rows
     done = sum(v == "done" for v in states.values())
     box = screen.splitlines()[-2]
-    assert short.splitlines()[-2] == box and len(short.splitlines()) <= 30
-    assert "needs attention (2 tasks)" in short and "CUDA out of memory" in short and " nodes 1 working" in short
+    assert len(short.splitlines()) <= 30
+    assert "STOPPED 1 tasks" in short and "CUDA out of memory" in short and "PREPARATION" in short
     assert "update 3 of 4" not in short and " health" not in short
     assert box == (f"┃ LEFT {len(tasks) - done:,} of {len(tasks):,}   RUNNING 1   DONE {done:,}   FAILED 2   "
                    f"WAITING {len(tasks) - done - 3:,}"), box
@@ -1749,17 +1749,26 @@ def test_v9_registered_tests_holm_and_gate_on_synthetic_records(tmp_path):
 
 
 def test_compact_status_live_nodes_and_open_blocks(tmp_path):
-    """Default status: counts line, live nodes only (gone nodes hidden), open blocks with left counts, finished
-    versions on one line, STOPPED tasks; ASCII only."""
+    """Default status counts experiments (a training run with its evaluations), not tasks; live nodes only; open
+    groups with the step they are at; finished versions on one line; preparation separate; ASCII only."""
     import time
     from opdgrid import status as st
     now = time.time()
-    records = [{"id": f"rl/t{i}", "block": "rl", "state": "done", "host": None, "why": None, "gpus": 1}
-               for i in range(10)]
-    records += [{"id": f"v9-olmo/t{i}", "block": "v9-olmo", "gpus": 1, "why": None,
-                 "state": "running" if i < 3 else "waiting", "host": "n01" if i < 3 else None} for i in range(8)]
-    records += [{"id": "v9-size/t0", "block": "v9-size", "gpus": 1, "state": "person", "host": "n02",
-                 "why": "failed 2 times, no more automatic retries · last error: CUDA out of memory"}]
+
+    def rec(tid, block, kind, state, host=None, why=None):
+        return {"id": tid, "block": block, "kind": kind, "state": state, "host": host, "why": why, "gpus": 1}
+    records = []
+    for i in range(5):
+        records += [rec(f"rl/0.6b/mgsm-de/s{i}", "rl", "train", "done"), rec(f"rl/0.6b/mgsm-de/s{i}/eval", "rl", "eval", "done"),
+                    rec(f"rl/0.6b/mgsm-de/s{i}/passk", "rl-passk", "eval", "done")]
+    records += [rec("targets/olmo/mgsm-en/s87", "v9-olmo-setup", "teacher_targets", "running", "n01")]
+    for i in range(4):
+        tid = f"rl/olmo-3-7b/mgsm-en/s{i}"
+        records += [rec(tid, "v9-olmo", "train", ["done", "running", "waiting", "waiting"][i], "n01" if i == 1 else None),
+                    rec(tid + "/eval", "v9-olmo", "eval", "running" if i == 0 else "waiting", "n01" if i == 0 else None),
+                    rec(tid + "/curve", "v9-olmo-curve", "eval", "waiting")]
+    records += [rec("rl/olmo-3-32b/mgsm-en/s0", "v9-size", "train", "person", "n02",
+                    "failed 2 times, no more automatic retries · last error: CUDA out of memory")]
     workers = [{"host": "n01", "state": "running", "age": 5, "gpus": 4},
                {"host": "n02", "state": "idle", "age": 5, "gpus": 4},
                {"host": "dead9", "state": "gone", "age": 4000, "gpus": 4}]
@@ -1769,12 +1778,13 @@ def test_compact_status_live_nodes_and_open_blocks(tmp_path):
     print(text)
     text.encode("ascii")
     lines = text.splitlines()
-    assert lines[1] == "NODES 2 live | RUN 3 READY 0 WAIT 5 RETRY 0 DONE 10 FAIL 1"
-    assert lines[2].startswith("LEFT 9/19 experiments | ETA ")
+    assert lines[1] == "EXPERIMENTS 10 training runs (each with its evaluations)"
+    assert lines[2] == "DONE 5 | RUNNING 2 | WAITING 2 | FAILED 1 | LEFT 5/10"
+    assert "PREPARATION (teacher targets, handoff SFT, start evaluation): 0/1 pieces done" in lines
     assert "dead9" not in text
-    assert any(l.startswith("n01") and "RUN" in l and "v9 OLMo arms x3" in l for l in lines)
+    assert any(l.startswith("n01") and "RUN" in l and "v9 OLMo arms x2" in l for l in lines)
     assert any(l.startswith("n02") and "IDLE" in l for l in lines)
     row = next(l for l in lines if l.startswith("v9 OLMo arms"))
-    assert row.split()[-6:] == ["0/8", "8", "3", "0", "5", "0"]
-    assert "finished: v3 (10 experiments)" in lines
-    assert any("v9-size/t0 @n02: CUDA out of memory" in l for l in lines)
+    assert row.split()[3:7] == ["0/4", "2", "2", "0"] and row.endswith("open ones are at"[:0] + "training 3, evaluation 1")
+    assert "finished: v3 5 (total 5 experiments)" in lines
+    assert any("rl/olmo-3-32b/mgsm-en/s0 @n02: CUDA out of memory" in l for l in lines)

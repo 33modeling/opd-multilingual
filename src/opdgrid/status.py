@@ -1093,15 +1093,45 @@ def _version(block):
     return v if re.fullmatch(r"v\d+", v) else "v3"
 
 
+def experiments(recs):
+    """One experiment = one training run (student x teacher or method x language x seed x setting) with its
+    evaluations (eval, pass@16, dev, held-out curve). Teacher targets, handoff SFT, start evaluations and selections
+    are shared preparation. Returns (experiment rows, preparation records)."""
+    trains = {r["id"]: r for r in recs if r.get("kind") == "train" and "setup" not in r["block"]
+              and r["block"] != "handoff"}
+    own, prep = {t: [] for t in trains}, []
+    for r in recs:
+        tid, owner = r["id"], None
+        for _ in range(4):
+            if tid in trains:
+                owner = tid
+                break
+            if "/" not in tid:
+                break
+            tid = tid.rsplit("/", 1)[0]
+        (own[owner] if owner else prep).append(r)
+    rows = []
+    for tid, rs in own.items():
+        states = {r["state"] for r in rs}
+        open_ = [r for r in rs if r["state"] != "done"]
+        state = ("done" if not open_ else "failed" if "person" in states else
+                 "running" if states & {"running", "retrying"} else "waiting")
+        steps = {"training" if r["id"] == tid else "curve" if r["id"].endswith("/curve") else "evaluation"
+                 for r in open_}
+        step = next((s for s in ("training", "evaluation", "curve") if s in steps), "")
+        rows.append({"id": tid, "block": trains[tid]["block"], "state": state, "step": step})
+    return rows, prep
+
+
 def compact(model, *, root=None, width=None):
-    """Default screen, switch style: one counts line, live nodes only (what each runs), experiments left per block,
-    finished versions on one line, STOPPED tasks. Dead nodes and health checks are left out (status --full has them)."""
+    """Default screen in experiments (one training run with its evaluations), not tasks: counts, live nodes only,
+    open experiment groups with the step they are at, finished versions on one line, shared preparation, STOPPED
+    tasks. Dead nodes and health checks are left out (status --full has them, and the task-level table)."""
     import shutil
     from collections import Counter
     width = width or max(80, min(shutil.get_terminal_size((120, 40)).columns, 170))
     now = model["now"]
     recs = model["records"]
-    n = Counter(r["state"] for r in recs)
     live = [w for w in model["workers"] if w["state"] in ("running", "busy", "starting", "idle")]
     hosts = {}
     for w in live:
@@ -1111,20 +1141,23 @@ def compact(model, *, root=None, width=None):
     running = [r for r in recs if r["state"] == "running"]
     for r in running:
         hosts.setdefault(r["host"], {"gpus": r["gpus"], "states": {"running"}})
-    left = len(recs) - n["done"]
-    out = [f"opd grid status | code {code_version(root or Path(__file__).resolve().parents[2])} | "
-           f"{kst(now)} KST",
-           f"NODES {len(hosts)} live | RUN {n['running']} READY {n['ready']} WAIT {n['waiting']} "
-           f"RETRY {n['retrying']} DONE {n['done']} FAIL {n['person']}"]
+    exps, prep = experiments(recs)
+    n = Counter(x["state"] for x in exps)
+    left = len(exps) - n["done"]
+    out = [f"opd grid status | code {code_version(root or Path(__file__).resolve().parents[2])} | {kst(now)} KST",
+           f"EXPERIMENTS {len(exps)} training runs (each with its evaluations)",
+           f"DONE {n['done']} | RUNNING {n['running']} | WAITING {n['waiting']} | FAILED {n['failed']} | "
+           f"LEFT {left}/{len(exps)}"]
     e = model.get("eta")
-    if left == 0:
-        out.append(f"ALL DONE {n['done']}/{len(recs)}")
+    if recs and all(r["state"] == "done" for r in recs):
+        out.append("ALL DONE")
     else:
         when = range_text(e["low"], e["high"], now)[1].replace("\u2013", "-") if e else "unknown (no live node working)"
-        out.append(f"LEFT {left}/{len(recs)} experiments | ETA {when}")
+        out.append(f"ETA {when}")
+    pdone = sum(r["state"] == "done" for r in prep)
+    if prep and pdone < len(prep):
+        out.append(f"PREPARATION (teacher targets, handoff SFT, start evaluation): {pdone}/{len(prep)} pieces done")
     out.append("")
-
-    # nodes: live only
     if hosts:
         out.append(f"{'node':<22}{'gpus':<6}{'state':<7}running")
         for host in sorted(hosts, key=natural):
@@ -1135,31 +1168,30 @@ def compact(model, *, root=None, width=None):
     else:
         out.append(f"no live node (start: {START_COMMAND})")
     out.append("")
-
-    # experiments left
-    counts = stage_counts(model)
-    order = [b for b, _, _ in BLOCKS] + sorted(b for b in counts if b not in BLOCK_LABEL)
-    open_blocks = [b for b in order if counts.get(b, {}).get("total") and counts[b]["done"] < counts[b]["total"]]
-    if open_blocks:
-        out.append(f"{'experiments left':<26}{'done/total':>12}{'left':>6}{'run':>5}{'ready':>7}{'wait':>6}{'fail':>6}")
-        for b in open_blocks:
-            c = counts[b]
-            out.append(f"{BLOCK_LABEL.get(b, b)[:25]:<26}{str(c['done']) + '/' + str(c['total']):>12}"
-                       f"{c['total'] - c['done']:>6}{c['running']:>5}{c['ready']:>7}{c['waiting']:>6}"
-                       f"{c['person'] + c['retrying']:>6}")
+    groups = {}
+    for x in exps:
+        groups.setdefault(x["block"], []).append(x)
+    order = [b for b, _, _ in BLOCKS if b in groups] + sorted(b for b in groups if b not in BLOCK_LABEL)
+    open_groups = [b for b in order if any(x["state"] != "done" for x in groups[b])]
+    if open_groups:
+        out.append(f"{'experiments':<26}{'done/total':>11}{'run':>5}{'wait':>6}{'fail':>6}  open ones are at")
+        for b in open_groups:
+            c = Counter(x["state"] for x in groups[b])
+            at = Counter(x["step"] for x in groups[b] if x["state"] != "done")
+            out.append(clip(f"{BLOCK_LABEL.get(b, b)[:25]:<26}{str(c['done']) + '/' + str(len(groups[b])):>11}"
+                            f"{c['running']:>5}{c['waiting']:>6}{c['failed']:>6}  "
+                            + ", ".join(f"{k} {v}" for k, v in at.most_common()), width))
     fin = Counter()
-    opened = {_version(b) for b in open_blocks}
+    opened = {_version(b) for b in open_groups}
     for b in order:
-        c = counts.get(b)
-        if c and c["total"] and _version(b) not in opened:
-            fin[_version(b)] += c["total"]
+        if _version(b) not in opened:
+            fin[_version(b)] += len(groups[b])
     if fin:
         vs = sorted(fin, key=lambda v: int(v[1:]))
-        out.append(f"finished: {' '.join(vs)} ({sum(fin.values())} experiments)")
-
+        out.append(f"finished: " + ", ".join(f"{v} {fin[v]}" for v in vs) + f" (total {sum(fin.values())} experiments)")
     stopped = [r for r in recs if r["state"] == "person"]
     if stopped:
-        out += ["", f"STOPPED {len(stopped)} (fix, then {RETRY_COMMAND})"]
+        out += ["", f"STOPPED {len(stopped)} tasks (fix, then {RETRY_COMMAND})"]
         for r in stopped[:10]:
             out.append(clip(f"  {r['id']} @{r.get('host') or '?'}: {last_error(r)}", width))
         if len(stopped) > 10:
@@ -1169,7 +1201,6 @@ def compact(model, *, root=None, width=None):
     return "\n".join(out) + "\n"
 
 
-# ================================================================ screen
 def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=None, ctx=None, full=False):
     """Default: the short common screen (≤ ~30 lines for any number of nodes). full: every detail section first."""
     import shutil
