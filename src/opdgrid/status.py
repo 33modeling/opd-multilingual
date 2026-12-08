@@ -1087,10 +1087,94 @@ def summary_screen(model, *, root=None, now=None, details=(), problems=(), full=
                      attention_lines=attention, nodes_text=nodes_text, max_rows=None if full else 10, color=COLOR)
 
 
+# ================================================================ compact screen (default)
+def _version(block):
+    v = block.split("-")[0]
+    return v if re.fullmatch(r"v\d+", v) else "v3"
+
+
+def compact(model, *, root=None, width=None):
+    """Default screen, switch style: one counts line, live nodes only (what each runs), experiments left per block,
+    finished versions on one line, STOPPED tasks. Dead nodes and health checks are left out (status --full has them)."""
+    import shutil
+    from collections import Counter
+    width = width or max(80, min(shutil.get_terminal_size((120, 40)).columns, 170))
+    now = model["now"]
+    recs = model["records"]
+    n = Counter(r["state"] for r in recs)
+    live = [w for w in model["workers"] if w["state"] in ("running", "busy", "starting", "idle")]
+    hosts = {}
+    for w in live:
+        h = hosts.setdefault(w["host"], {"gpus": 0, "states": set()})
+        h["gpus"] += w["gpus"]
+        h["states"].add(w["state"])
+    running = [r for r in recs if r["state"] == "running"]
+    for r in running:
+        hosts.setdefault(r["host"], {"gpus": r["gpus"], "states": {"running"}})
+    left = len(recs) - n["done"]
+    out = [f"opd grid status | code {code_version(root or Path(__file__).resolve().parents[2])} | "
+           f"{kst(now)} KST",
+           f"NODES {len(hosts)} live | RUN {n['running']} READY {n['ready']} WAIT {n['waiting']} "
+           f"RETRY {n['retrying']} DONE {n['done']} FAIL {n['person']}"]
+    e = model.get("eta")
+    if left == 0:
+        out.append(f"ALL DONE {n['done']}/{len(recs)}")
+    else:
+        when = range_text(e["low"], e["high"], now)[1].replace("\u2013", "-") if e else "unknown (no live node working)"
+        out.append(f"LEFT {left}/{len(recs)} experiments | ETA {when}")
+    out.append("")
+
+    # nodes: live only
+    if hosts:
+        out.append(f"{'node':<22}{'gpus':<6}{'state':<7}running")
+        for host in sorted(hosts, key=natural):
+            mine = Counter(BLOCK_LABEL.get(r["block"], r["block"]) for r in running if r["host"] == host)
+            state = "RUN" if mine else ("IDLE" if "idle" in hosts[host]["states"] else "START")
+            what = ", ".join(f"{k} x{v}" for k, v in sorted(mine.items())) or "-"
+            out.append(clip(f"{host:<22}{hosts[host]['gpus']:<6}{state:<7}{what}", width))
+    else:
+        out.append(f"no live node (start: {START_COMMAND})")
+    out.append("")
+
+    # experiments left
+    counts = stage_counts(model)
+    order = [b for b, _, _ in BLOCKS] + sorted(b for b in counts if b not in BLOCK_LABEL)
+    open_blocks = [b for b in order if counts.get(b, {}).get("total") and counts[b]["done"] < counts[b]["total"]]
+    if open_blocks:
+        out.append(f"{'experiments left':<26}{'done/total':>12}{'left':>6}{'run':>5}{'ready':>7}{'wait':>6}{'fail':>6}")
+        for b in open_blocks:
+            c = counts[b]
+            out.append(f"{BLOCK_LABEL.get(b, b)[:25]:<26}{str(c['done']) + '/' + str(c['total']):>12}"
+                       f"{c['total'] - c['done']:>6}{c['running']:>5}{c['ready']:>7}{c['waiting']:>6}"
+                       f"{c['person'] + c['retrying']:>6}")
+    fin = Counter()
+    opened = {_version(b) for b in open_blocks}
+    for b in order:
+        c = counts.get(b)
+        if c and c["total"] and _version(b) not in opened:
+            fin[_version(b)] += c["total"]
+    if fin:
+        vs = sorted(fin, key=lambda v: int(v[1:]))
+        out.append(f"finished: {' '.join(vs)} ({sum(fin.values())} experiments)")
+
+    stopped = [r for r in recs if r["state"] == "person"]
+    if stopped:
+        out += ["", f"STOPPED {len(stopped)} (fix, then {RETRY_COMMAND})"]
+        for r in stopped[:10]:
+            out.append(clip(f"  {r['id']} @{r.get('host') or '?'}: {last_error(r)}", width))
+        if len(stopped) > 10:
+            out.append(f"  ... {len(stopped) - 10} more (status --full)")
+    if (Path(model["runs"]) / "STOP").exists():
+        out += ["", "STOP REQUESTED: workers stop after their current task"]
+    return "\n".join(out) + "\n"
+
+
 # ================================================================ screen
 def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=None, ctx=None, full=False):
     """Default: the short common screen (≤ ~30 lines for any number of nodes). full: every detail section first."""
     import shutil
+    if not full:
+        return compact(model, root=root, width=width)
     now = model["now"]
     width = width or max(80, min(shutil.get_terminal_size((120, 40)).columns, 170))
     host = short_host(host or socket.gethostname())

@@ -1746,3 +1746,35 @@ def test_v9_registered_tests_holm_and_gate_on_synthetic_records(tmp_path):
     assert t["L1"]["signflip"]["clusters"] == 8 and t["O1"]["signflip"]["clusters"] == 8
     assert res["measured"]["lrseed"]["pooled_with_v7_seed_b"]["acc"]["signflip"]["clusters"] == 16
     assert t["M1"]["pairs"] == 0 and not res["families"]["matched"]["complete"]   # no curves or rows here
+
+
+def test_compact_status_live_nodes_and_open_blocks(tmp_path):
+    """Default status: counts line, live nodes only (gone nodes hidden), open blocks with left counts, finished
+    versions on one line, STOPPED tasks; ASCII only."""
+    import time
+    from opdgrid import status as st
+    now = time.time()
+    records = [{"id": f"rl/t{i}", "block": "rl", "state": "done", "host": None, "why": None, "gpus": 1}
+               for i in range(10)]
+    records += [{"id": f"v9-olmo/t{i}", "block": "v9-olmo", "gpus": 1, "why": None,
+                 "state": "running" if i < 3 else "waiting", "host": "n01" if i < 3 else None} for i in range(8)]
+    records += [{"id": "v9-size/t0", "block": "v9-size", "gpus": 1, "state": "person", "host": "n02",
+                 "why": "failed 2 times, no more automatic retries · last error: CUDA out of memory"}]
+    workers = [{"host": "n01", "state": "running", "age": 5, "gpus": 4},
+               {"host": "n02", "state": "idle", "age": 5, "gpus": 4},
+               {"host": "dead9", "state": "gone", "age": 4000, "gpus": 4}]
+    model = {"now": now, "runs": tmp_path, "records": records, "workers": workers, "measured": [],
+             "eta": {"low": 3600., "high": 7200.}}
+    text = st.compact(model, root=tmp_path, width=120)
+    print(text)
+    text.encode("ascii")
+    lines = text.splitlines()
+    assert lines[1] == "NODES 2 live | RUN 3 READY 0 WAIT 5 RETRY 0 DONE 10 FAIL 1"
+    assert lines[2].startswith("LEFT 9/19 experiments | ETA ")
+    assert "dead9" not in text
+    assert any(l.startswith("n01") and "RUN" in l and "v9 OLMo arms x3" in l for l in lines)
+    assert any(l.startswith("n02") and "IDLE" in l for l in lines)
+    row = next(l for l in lines if l.startswith("v9 OLMo arms"))
+    assert row.split()[-6:] == ["0/8", "8", "3", "0", "5", "0"]
+    assert "finished: v3 (10 experiments)" in lines
+    assert any("v9-size/t0 @n02: CUDA out of memory" in l for l in lines)
