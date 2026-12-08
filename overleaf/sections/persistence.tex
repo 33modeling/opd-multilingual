@@ -1,6 +1,0 @@
-\section{RQ3: Does the First-Stage Language Matter after RLVR?}
-\label{sec:persistence}
-The first-stage languages were not shown to matter after English-only RLVR.
-
-\textbf{H6} compares two first stages with the same updates, problems and order. One uses equal shares of all included languages, and the other uses English only. Both are followed by 128 RLVR updates on English problems. H6a predicts that the multilingual-minus-English-only difference in non-English accuracy is larger after SFT than after RLVR. H6b tests the same contrast for the target-language ratio. We use eight seeds and one-sided paired $t$ tests.
-Its precondition ($+2$\pp{} at the end of SFT) was not met ($+1.86$\pp), so the experiment is descriptive. The non-English difference was $+2.25$\pp{} after SFT and $+0.75$\pp{} after English RLVR (contrast $+1.50$\pp, 7 of 8 positive, $p=0.011$, minimum detectable effect 1.41). For the target-language ratio the contrast was $+6.0$\pp{} ($p=0.16$, minimum detectable effect 15.7). On new seeds neither contrast was supported (H6a $+0.51$\pp, $p=0.32$).

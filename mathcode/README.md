@@ -8,7 +8,6 @@ rate). Design: `docs/OPD-ACL-PAPER-DESIGN-MATH-CODE-v0.1.0.md`. English record t
 
 | Folder | Contents |
 |---|---|
-| `paper/` | ACL 2027 long paper (Overleaf project: `main.tex`, ACL style files) |
 | `src/mcopd/` | experiment code (data, math scoring, sandboxed code execution, SFT/OPD/RL, evaluation, stage 0, gates, analysis) |
 | `configs/` | run settings and the pre-registration draft (`prereg-math-code.json`) |
 | `data/processed/` | the built data (`processed.json`, `manifest.json`), committed so that the cluster never builds |
@@ -51,9 +50,8 @@ only then enumerates the grid blocks (G, G-ref, G-x, I, K) and the conditional b
 
 ## H100 nodes
 
-The code will also be public at https://github.com/33modeling/opd-math-code (no `paper/`, no `docs/`); update it
-with `bash scripts/publish_public.sh`. Nodes can clone that repo without credentials:
-`git clone https://github.com/33modeling/opd-math-code.git`.
+This code lives in `mathcode/` of https://github.com/33modeling/opd-multilingual (the grid code imports it); the paper
+is in a separate repository. Run its commands from `mathcode/`.
 
 ```bash
 bash scripts/h100/run.sh          # same command on every node; Ctrl-C stops this node's workers

@@ -1,6 +1,0 @@
-\begin{abstract}
-On-policy distillation (OPD) trains a student on its own sampled responses, with the teacher's token probabilities as targets. Reports on the Qwen3 family find OPD more accurate than reinforcement learning with verifiable rewards (RLVR) at lower cost. For small multilingual students on math, forward-KL OPD passes on the teacher's reasoning language as fully as supervised fine-tuning (SFT) on the teacher's solutions, but OPD rarely improves the student more than RLVR.
-When the teacher reasoned in English, the share of the student's reasoning in the question language fell by 64.4 points under OPD and 63.4 under SFT; the sampled-token reverse KL moved it about a third as far.
-With a forward-KL loss and equal numbers of student responses, OPD scored 1.2 to 10.4 points below RLVR for all 15 student--teacher pairs. The sampled-token reverse KL scored above forward-KL OPD in all 15 pairs and above RLVR for the 0.6B student. For students of 1.7B to 14B, it was close to or slightly below RLVR, depending on the scorer, while RLVR used fewer updates and GPU-hours.
-We cover ten languages, students from 0.6B to 14B and teachers from 1.7B to 30B-A3B. All hypotheses were registered before the runs, and all runs are released.
-\end{abstract}

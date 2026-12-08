@@ -43,9 +43,8 @@ the block or its parts off.
 
 ## H100 nodes
 
-The code is also public at https://github.com/33modeling/opd-multilingual (no `paper/`, no `docs/`); update it with
-`bash scripts/publish_public.sh`. Nodes can clone that repo without credentials:
-`git clone https://github.com/33modeling/opd-multilingual.git`.
+This repository holds the experiment code only; the papers are in separate repositories. Nodes clone it without
+credentials: `git clone https://github.com/33modeling/opd-multilingual.git`.
 
 ```bash
 bash scripts/h100/run.sh          # same command on every node; Ctrl-C stops this node's workers
