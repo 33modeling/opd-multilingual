@@ -1,0 +1,8 @@
+\section*{Limitations}
+Most runs use one model family, with a 0.6B student, a 1.7B teacher and rank-4 LoRA. The second pair in block X covers only two units. Stage-order results are specific to pairs like ours, where the teacher's answer format conflicts with the strict reward.
+
+The ten units were not sampled at random, and math and code units differ in response length, answer type and test format. M3 is therefore observational. M4 addresses part of this limitation by changing what the teacher sees within a unit.
+
+The markers $\cbox$ and $\cdoc$ record whether a convention is present, not its quality. Code tests can miss incorrect programs, and KodCode tests were generated and checked by a model pipeline. The MATH normalization does not use a computer algebra system and can reject equivalent answers written in forms it does not handle. Without bubblewrap the executor relies on process limits alone.
+
+Tests on unit--seed pairs do not account for correlation within a unit. Before calling a result supported, we also check the direction in each unit and require agreement with a seed-level test. Some English verdicts used 200 problems and were never revisited on the full test set. We label preregistered verdicts, follow-up analyses and exploratory summaries separately.

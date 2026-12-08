@@ -1,0 +1,95 @@
+\section{When Does OPD Help More than RLVR?}
+\label{sec:utility}
+
+\subsection{M3: comparing OPD and RLVR across units}
+\label{sec:m3}
+For unit $t$ and seed $s$, $D_{t,s}$ is $\text{Acc}_t$ after OPD minus $\text{Acc}_t$ after RLVR. Both runs start from the same handoff checkpoint and use the same $U_t$ problems and order. Write $\Dbar$ for the mean over four seeds.
+\textbf{M3a}, the primary test, predicts Spearman$(\Dbar, g_t)>0$ over the included units. \textbf{M3a-p} tests the second registered predictor, the student's solve rate: Spearman$(\Dbar, p_t)<0$; where $p_t$ is low, RLVR gets few mixed rewards while OPD still gets the teacher's distribution. The pair is Holm-adjusted.
+\textbf{M3b} predicts a larger gain from RLVR at higher $p_t$. \textbf{M3c} predicts a larger gain from OPD at higher $g_t$.
+For \textbf{M3d}, we record which of these best predicts changes across units: $p_t$, the chance of mixed rewards among four samples $s(p_t)=1-p_t^4-(1-p_t)^4$, $g_t$, or the mean reward or OPD loss over the first 16 updates.
+
+Grid G runs both methods with four seeds in each of ten units (80 runs).
+We use one-sided permutation tests over units for the Spearman correlations ($\alpha=0.05$, critical value about 0.56 at $n=10$). We also report the slope $\beta$ of the mixed model $D_{t,s}=\alpha+\beta g_t+b_t+u_s+\varepsilon$.
+With a pair SD of 4.5\pp, the standard error of $\Dbar$ is about 2.3\pp, which is adequate if the true between-unit SD of $D$ is at least 4\pp.
+
+Appendix~\ref{app:m3notes} gives the English observations and the literature behind the predictions. Domain, response length and test format all vary with $g_t$ across units, so M3 is observational. M4 changes the gap within a unit to address part of that confounding.
+
+\textbf{Results.}
+With geometry excluded, nine units and 72 grid runs on the four registered seeds enter the test (critical value about 0.60 at $n=9$). The M3 pilot spread was 14.3\pp{} (threshold 4).
+RLVR scored above OPD in every unit. $\Dbar$ ranged from $-19.4$\pp{} (algebra) to $-2.4$\pp{} (kc-leetcode) (Figure~\ref{fig:m3}a).
+M3a was supported (Spearman $0.88$, permutation $p=0.0015$, Holm-adjusted 0.005; mixed-model slope 47.3\pp{} per unit of $g$, SE 8.9). M3a-p was supported ($-0.70$, $p=0.022$, Holm-adjusted 0.043). M3c was supported ($0.83$, $p=0.004$) and M3b was not ($0.22$, $p=0.29$). Among the M3d predictors, $g_t$ had the largest correlation with $\Dbar$ (0.88), followed by $p_t$ and the early OPD loss ($\pm0.70$), $s(p_t)$ ($-0.63$) and the early RLVR reward ($-0.59$).
+
+The correlation mostly separates the two domains. The five math units have $g_t\le0.12$ and $\Dbar\le-9.4$\pp; the four code units have $g_t\ge0.21$ and $\Dbar\ge-4.6$\pp. Within a domain, the rank correlation was 0.60 in math and 0.40 in code; with five and four units we do not test it.
+In math, OPD lowered lenient accuracy in every unit ($-6.7$ to $-15.7$\pp), and 17 of 20 runs finished more than 6\pp{} below the start. Strict accuracy fell to 6--19\%, and up to 53\% of responses reached the generation limit (Appendix~\ref{app:collapse}). In code, OPD raised accuracy by 0.8--2.7\pp{} and RLVR by 3.4--5.7\pp.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  name=a, width=0.5\linewidth, height=4.1cm, xmin=-0.05, xmax=0.35, ymin=-24, ymax=4,
+  legend style={font=\tiny, at={(0.98,0.02)}, anchor=south east, draw=none, fill=none},
+  xlabel={gap $g_t$}, ylabel={$\bar D_t$ (pp)},
+  xlabel style={font=\scriptsize}, ylabel style={font=\scriptsize},
+  xticklabel style={font=\tiny}, yticklabel style={font=\tiny},
+  extra y ticks={0}, extra y tick style={grid=major},
+  title={\scriptsize (a) M3}, title style={yshift=-4pt}]
+\addplot[only marks, mark=*, mark size=1.4pt, black, error bars/.cd, y dir=both, y explicit] coordinates {(0.12,-16.27) +- (0,0.88) (0.005,-19.42) +- (0,2.37) (-0.021,-16.91) +- (0,2.4) (0.115,-9.36) +- (0,1.81) (0.045,-10.73) +- (0,1.22)};
+\addplot[only marks, mark=square, mark size=1.4pt, black, error bars/.cd, y dir=both, y explicit] coordinates {(0.213,-3.05) +- (0,1.0) (0.321,-2.35) +- (0,1.26) (0.291,-4.57) +- (0,0.39) (0.269,-2.58) +- (0,0.92)};
+\legend{math, code}
+\end{axis}
+\begin{axis}[
+  at={(a.east)}, anchor=west, xshift=0.9cm,
+  width=0.5\linewidth, height=4.1cm, xmin=-6, xmax=10, ymin=-15, ymax=45,
+  xlabel={accuracy change (pp)}, ylabel={change in $c$ (pp)},
+  legend style={font=\tiny, at={(0.98,0.98)}, anchor=north east, draw=none, fill=none},
+  xlabel style={font=\scriptsize}, ylabel style={font=\scriptsize},
+  xticklabel style={font=\tiny}, yticklabel style={font=\tiny},
+  title={\scriptsize (b) teacher conditions}, title style={yshift=-4pt}]
+\addplot[only marks, mark=*, mark size=1.4pt, black] coordinates {(8.51,5.49) (5.94,15.70) (0.23,40.07) (-0.15,21.97)};
+\addplot[only marks, mark=triangle, mark size=1.8pt, black] coordinates {(0.71,-5.23) (-3.57,19.70) (-3.28,-9.33) (-1.89,-4.11)};
+\legend{\Tconv, \Tpriv}
+\end{axis}
+\end{tikzpicture}
+\caption{(a) Difference in mean accuracy between OPD and RLVR against the teacher--student gap before training, nine units; bars are $\pm1$ SE over four seeds. (b) Change in accuracy and in the marker $c$ after OPD relative to \Tdef, per unit, for \Tconv{} (M1 units) and \Tpriv{} (M4 units).}
+\label{fig:m3}
+\end{figure}
+
+\subsection{M4: showing the teacher the reference solution}
+\label{sec:m4}
+For the four included units with the lowest $p_t$ (from either domain), teacher \Tpriv{} sees the problem together with its reference solution: the written solution in math and the reference code in code. The student's prompt, the problems, their order and the number of updates are the same in both arms. A teacher conditioned on a verified solution is the setting of on-policy self-distillation~\citep{zhao2026opsd}. Here it gives us a way to change $g_t$ within a unit.
+
+The comparison qualifies if \Tpriv{} beats \Tdef{} by at least 0.10 on lenient pass@1 on $S_0$ in at least 3 of 4 units. The selected units were kc-leetcode, number\_theory, counting\_and\_probability and mbpp. The check passed in all four, with gains of 0.49, 0.27, 0.28 and 0.30.
+The prediction is $\text{Acc}_t(\text{OPD}\mid\Tpriv)-\text{Acc}_t(\text{OPD}\mid\Tdef)>0$. We use 16 unit--seed pairs, a one-sided paired $t$ test and the three reporting checks from M1.
+With the English OPD pair SD of 1.5\pp, 16 pairs give an MDE of about 1.0\pp.
+
+We also record the change in $c$ under \Tpriv, since a teacher that copies the reference may adopt its format (Figure~\ref{fig:m3}b).
+M4 was not supported. \Tpriv{} lowered student accuracy after OPD by 2.01\pp{} (SD 2.50, 3 of 16 pairs positive, one of four units positive, MDE 1.63, Holm-adjusted $p=1.00$). The opposite-direction test gave $p=0.003$. A larger gap created within a unit therefore lowered OPD accuracy. The marker $c$ rose by 19.7\pp{} in kc-leetcode and fell by 4 to 9\pp{} in the other three units.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Hypothesis & pairs & mean (SD) & $p$ / MDE \\
+\midrule
+M4 & 16 & $-2.01$ (2.50) & 0.997 / 1.63 \\
+M5 & 8 & $+6.65$ (2.83) & 0.0001 / 2.77 \\
+M6a$^\dagger$ & 8 & $+0.42$ (0.93) & 0.12 / 0.91 \\
+M6b$^\dagger$ & 8 & $+0.21$ (0.74) & 0.22 / 0.72 \\
+\bottomrule
+\end{tabular}
+\caption{Confirmatory comparisons outside M1 and M3 (pp; one-sided $p$ before Holm adjustment). $^\dagger$Record only: the M6 check failed. Appendix~\ref{app:pairs} lists the individual pairs.}
+\label{tab:pairs}
+\end{table}
+
+\subsection{M5: choosing the method by unit}
+\label{sec:m5}
+M5 runs as a confirmatory test only if M3a or M3a-p is supported and the grid shows mean $\Dbar$ over group A at least 6\pp{} above group B. Group A is the two units with the largest $g_t$. Group B is the two units outside A with the highest $p_t$.
+The matched allocation applies OPD to A and RLVR to B. The swapped allocation reverses the assignments.
+Each run has 64 OPD updates and 64 RLVR updates. Updates alternate between group A and group B. Both allocations use the same problems, order and update counts. We average accuracy over the four units and use a one-sided paired $t$ test on eight new seeds (df 7).
+TGOPD routes individual prompts to OPD or RLVR using verifier-scored probes~\citep{zhang2026tgopd}. We allocate by unit, use measurements taken before training and compare the allocations on fresh seeds. The corresponding subset tests in English were unsupported or inconclusive.
+The condition held: group A (kc-leetcode, kc-algorithm) had $\Dbar=-3.46$\pp{} and group B (algebra, prealgebra) $-18.17$\pp, a difference of 14.71\pp. The matched allocation scored 6.65\pp{} above the swapped one (8 of 8 seeds positive, $p=0.0001$, Holm-adjusted 0.0006). The swapped allocation applies OPD to algebra and prealgebra, where OPD lowered accuracy in grid G, so M5 restates the grid result as an allocation. We did not run RLVR on all four units.
+
+\paragraph{Second model pair.}
+Block X repeats the gsm8k and mbpp cells of grid G with the Qwen2.5 pair (\S\ref{sec:models}), with four seeds. \pending{X}{second pair, 2 units}

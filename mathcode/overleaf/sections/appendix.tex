@@ -1,0 +1,308 @@
+\section{English Record}
+\label{app:record}
+
+Some of the 188 rows cover several hypotheses from the same experiment. The record contains 77 unsupported rows, 40 that were never run, 32 baselines or analyses without a hypothesis, 26 supported rows, 10 inconclusive rows and 3 that stopped.
+The 26 supported rows include comparisons with the initial model that later rules excluded from hypothesis testing, one conditional check, one exploratory run and post-hoc analyses.
+Toy CPU experiments, vision--language experiments and plans that never ran appear only in the full table.
+Table~\ref{tab:partI} gives the status of the five statements used in the paper. Table~\ref{tab:rows} lists the individual rows we cite.
+Grade A means a registered rule decided the result or several experiments confirmed it. B means one positive result without replication. C marks exploratory or post-hoc work. X means replication failed or no verdict was reached.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.3cm}c@{}}
+\toprule
+ID & Statement & Status & Grade \\
+\midrule
+P1 & Stage order changes strict but not lenient accuracy; the strict difference follows the last stage & registered, not supported (200 problems) & A \\
+P2 & Forward-KL OPD moves the answer line toward the teacher, separately from lenient change & repeated; mechanism has precedents & A \\
+P3 & Fixed-answer-line OPD keeps strict accuracy but has no lenient gain over continued SFT & registered (H1 not supported, H1f conditional) & A \\
+P4 & With RLVR, rerun variance and collapse, not evaluation sampling, set the detection limit & analysis, no new training & A \\
+P5 & SFT-end differences between data rules do not predict post-RL differences & exploratory, post hoc & C \\
+\bottomrule
+\end{tabularx}
+\caption{Five statements drawn from the English record, with their original status.}
+\label{tab:partI}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.4cm}c@{}}
+\toprule
+Row & Question & Key numbers (pp, or problems out of 1,319 when integer) & Verdict & Grade \\
+\midrule
+RESCORE-SFT & 1,319-problem rescoring of SFT checkpoints & 25 SFT updates $-$ initial $+119$ [85, 152] / $+122$ [87, 155]; three 200-problem verdicts corrected & supported & A \\
+ORDER-EFFECT H1, H2 & OPD$\to$RL vs.\ RL$\to$OPD (200 problems) & strict $+35/+35/-12/-2/+33$ (mean $+17.8$); lenient $-3/+2/+1/-5/-6$ (mean $-2.2$) & not supported & A \\
+TOKEN-ACT & where order-pair checkpoints differ & answer line 3.5\% of tokens, 22--42\% of KL, 8.9--22.5$\times$ body per token; EOS 6--10\% & analysis & A \\
+5.8 & SFT 25 $\to$ OPD 225 vs.\ SFT 225, new seeds & lenient $+73$ [32, 114]; strict $-974$ [$-1039$, $-909$] & supported & A \\
+5.22 & Base student, OPD 50 vs.\ OPD 200 & lenient $+72$ [23, 121] (1,119 problems); strict $-366$ [$-430$, $-303$] & supported & A \\
+5.23 & SFT 25 $\to$ RL 200 vs.\ SFT 225 & lenient $+155$ [102, 208]; strict $+157$ [104, 211] & supported & A \\
+5.24 & truncation-corrected rescoring of Base verdicts & 7 of 12 verdicts change category; OPD 200 $-$ SFT 200: $+147$ [72, 224] $\to$ $+34$ [$-33$, 102] & analysis & A \\
+5.29 ORD1 & OPD 100 $\to$ RL 100 vs.\ RL 200 & lenient $-126$ [$-179$, $-73$] & not supported (opposite) & A \\
+SUBSET-FEATURES & subset features vs.\ gains & OPD gain vs.\ teacher gap Spearman $+0.87$ ($n=8$), 149 uncorrected tests & exploratory & C \\
+5.30 SEL6 & RL on top-$q(1-q)$ 32 problems vs.\ random & $-5.1$ [$-8.3$, $-2.0$] & not supported (opposite) & A \\
+5.31 SEL7 & OPD on top-gap 32 problems vs.\ random & $+3.0$ [$+0.4$, $+5.6$]; replication cancelled & supported & B \\
+5.41 T5 & SFT$\to$OPD, OPD rule vs.\ RL rule & lenient $+0.61$ [$-0.31$, $+1.54$]; strict $-7.84$ [$-8.85$, $-6.79$] & not supported & A \\
+A0 & four pipelines, sampled evaluation (E1319 $\times$ 4) & S$\to$R $-$ S$\to$S $+5.74$ [4.59, 6.91]; S$\to$O $-$ S$\to$S $+1.58$ [0.63, 2.53], strict $-27.63$ [$-29.22$, $-26.10$]; S$\to$O$\to$R $-$ S$\to$R $-3.88$ & analysis & A \\
+5.42 X1-H1, H1f & fixed-answer-line OPD vs.\ SFT & $+0.59$ [$-0.41$, $+1.56$]; strict $+3.12$ [2.12, 4.13]; vs.\ plain OPD lenient $-1.00$, strict $+30.75$ & not supported; cond.\ supported & A \\
+PREMISE-1105 & premises of D1--D3; false-positive rate & 13 of 18 RL runs below start; residual SD 3.32; $\approx$23\% ``supported'' at zero effect & analysis & A \\
+5.50, 5.54 & OPD and RL reruns & OPD SD 0.44; RL SD 1.34/2.40/1.98, above start 0/4, 2/4, 4/4, mean $-3.61/+0.20/+3.84$ & analysis & A \\
+5.63 H0 & RL after SFT at 32 updates & $+5.06/+2.38/+4.38/+7.00$, mean $+4.70$ & premise met & A \\
+5.66 H2, 5.70 H11 & low- vs.\ high-NLL SFT data, then RL & H2 $+1.03$, $p=0.027$; H11 $-0.89$, $p=0.703$; 8 seeds $+0.07$, $p=0.466$ & supported; not supported & X \\
+5.60 H3 & same SFT data, then OPD & $+0.66$, $p=0.214$, MDE 2.37; OPD change from start $+0.08$ & not supported & -- \\
+H1, H5--H10 & SFT data rules, then the same RL & Table~\ref{tab:persist} & not supported & C \\
+REUSE-PRE-1117 & RL change vs.\ start score, 48 runs & $r=-0.84$ & analysis & C \\
+POWER-1118 & variance and MDE, 172 score files & SE 0.89; RL SD 1.96; residual SD 3.20; MDE 7.62 (4 pairs) & analysis & A \\
+5.73 H12 & RL on unseen vs.\ reused SFT problems & $+1.75$, $p=0.134$, MDE 4.25 & not supported & X \\
+5.75 H15 & same, 8 seeds $\times$ 2 repeats & raw pair mean $-0.98$ (3 of 8 positive); analysis script failed, no verdict \pending{R1}{official verdict} & inconclusive & X \\
+\bottomrule
+\end{tabularx}
+\caption{Selected entries from the English record. For entries before the run-pair rule, brackets give 95\% problem-level bootstrap intervals. The full table contains 188 entries.}
+\label{tab:rows}
+\end{table*}
+
+\section{A Boundary Case for Stage Order}
+\label{app:boundary}
+In the English record, 100 OPD updates followed by 100 RLVR updates scored 126 problems below 200 RLVR updates on the full test set (two seeds summed, [$-179$, $-73$]). This differs from the advantage for OPD followed by RLVR in \citet{li2026sequential}.
+Our teacher's answer format conflicts with the strict reward, so the comparison marks a case where the earlier result need not hold. We did not run RLVR after the fixed-answer-line OPD from P3. Whether the format mismatch explains the result remains open.
+
+
+\section{English Record: Replication and SFT Data}
+\label{app:english}
+\begin{figure}[h]
+\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\small
+\textbf{Box 1: a significant result that did not replicate (English, E400).}
+H2 (pre-registered): SFT on the lower-NLL of two verified teacher solutions per problem, then the same RLVR, versus SFT on the higher-NLL solution. Four pairs: $+1.03$\pp, 4 of 4 positive, $t=3.07$, df 3, $p=0.027$ (Holm-adjusted 0.055), MDE 1.11\pp.
+H11 (pre-registered replication, four new seeds): $-0.89$\pp, $p=0.703$, MDE 4.94\pp.
+All eight seeds: $+0.07$\pp, $p=0.466$, MDE 2.21\pp.
+Among the handoff-stage hypotheses H1--H15, H2 was the only one supported under the registered rule.}}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Comparison (SFT data rule) & SFT end & during RL & after RL \\
+\midrule
+H1 broad $-$ repeated & $-0.72$ & $+2.13$ & $+1.41$ \\
+H2 low $-$ high NLL & $+0.61$ & $+0.42$ & $+1.03$ \\
+H5 448 $-$ 112 problems & $-3.17$ & $+5.33$ & $+2.16$ \\
+H6 human mixed $-$ teacher & $-14.55$ & $+8.56$ & $-5.98$ \\
+H7 diverse $-$ low NLL & $+0.11$ & $-1.56$ & $-1.45$ \\
+H8 step 48 $-$ step 32 & $+1.48$ & $-2.19$ & $-0.70$ \\
+H9 low NLL $-$ random & $-0.41$ & $+2.08$ & $+1.67$ \\
+H10 low $-$ high (128 SFT) & $+0.95$ & $-2.30$ & $-1.34$ \\
+H11 H2, new seeds & $+2.97$ & $-3.86$ & $-0.89$ \\
+\midrule
+M6a code acc.\ W $-$ N$^\dagger$ & $0.00$ & $-0.32$ & $-0.42$ \\
+M6b code format W $-$ N$^\dagger$ & $-0.20$ & $-0.36$ & $-0.41$ \\
+\bottomrule
+\end{tabular}
+\caption{Nine English comparisons that changed only the data used for SFT before the same RLVR stage (four seeds each, pp, E400). This is a post-hoc summary. The change during RL subtracts the start score in each arm, so the same starting-score noise enters the first two columns with opposite signs. H2 and H6--H9 share a control arm. $^\dagger$M6 rows: math and code study, eight seeds, record only.}
+\label{tab:persist}
+\end{table}
+
+Table~\ref{tab:persist} compares runs that differed in their SFT data and then used the same RLVR stage. In 8 of 9 comparisons, the difference after SFT and the change during RL point in opposite directions. In 7 of 9, even the final difference after RL has the opposite sign to the difference after SFT.
+In a separate analysis of 48 completed SFT$\to$RL runs, the correlation between the starting score and the subsequent change was $r=-0.84$.
+A noisy start score can make the first two columns move in opposite directions because the second column subtracts the start. Five comparisons also share a control, and most effects are smaller than their minimum detectable effect. We treat this as an exploratory record (P5). It points in the same direction as a larger study in which SFT scores did not predict post-RL performance~\citep{kang2025quagmires}.
+
+\section{Design Notes for M3}
+\label{app:m3notes}
+In the English record, OPD raised lenient accuracy by $+0.08$\pp{} from handoff and RLVR by $+4.70$\pp, so we expect $D$ to be negative on gsm8k.
+Across eight English training subsets, OPD gains correlated with the gap (Spearman $+0.87$, one of 149 uncorrected tests). Selecting the 32 largest-gap problems gave OPD a $+3.0$\pp{} advantage over random selection ([$+0.4$, $+5.6$]). These are exploratory observations. The latter comparison was not replicated.
+
+Other work gives reasons the association could be absent or reversed. A large distribution gap can pull the distillation signal away from correct answers~\citep{wang2026demystifying}. The teacher's feedback on a student's trajectory can become uninformative when their policies diverge~\citep{liu2026tgpo}, and datasets with different initial gaps can give similar OPD outcomes~\citep{li2026datafree}. A null or reversed M3a result would be consistent with those findings.
+
+For RLVR we use $p_t$ as the predictor~\citep[cf.][]{bae2025online}. The two predictors $p_t$ and $s(p_t)$ are monotonically related on $p\in[0.05,0.6]$, and in 18 English runs the number of updates with mixed rewards was uncorrelated with accuracy change ($r=-0.05$). When $p_t$ is low, most groups of four contain no correct answer. Dynamic sampling then skips more candidates, and OPD still has a teacher target at each token. This motivates M3b.
+
+\section{Accuracy on the Other Domain (G-x)}
+\label{app:gx}
+We evaluate the math-unit runs of grid G on mbpp and HumanEval, and the code-unit runs on gsm8k. On-policy RL has been reported to forget less than SFT~\citep{shenfeld2025razor}. G-x is a record without a verdict.
+Code-unit OPD raised gsm8k accuracy by 1.93\pp{} (16 runs, two-sided $p=0.001$) and code-unit RLVR by 1.05\pp{} ($p=0.08$). Math-unit runs changed HumanEval by $+0.65$\pp{} (OPD, $p=0.016$) and $+1.22$\pp{} (RLVR, $p<0.001$), and mbpp by $-0.45$\pp{} (OPD, $p=0.033$) and $+0.28$\pp{} (RLVR, $p=0.18$). All changes were below 2\pp.
+
+\section{Format Transfer by Unit and Position}
+\label{app:m1fig}
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  name=a, width=0.5\linewidth, height=4.0cm, ymin=0, ymax=50, xmin=-0.6, xmax=3.6,
+  ybar=0.6pt, bar width=4pt, xtick={0,1,2,3}, xticklabels={alg.,prealg.,kc-alg.,kc-taco}, ytick={0,20,40},
+  legend style={font=\tiny, at={(0.02,0.98)}, anchor=north west, draw=none, fill=none},
+  xticklabel style={font=\tiny, text height=1.2ex, text depth=0.2ex}, yticklabel style={font=\tiny},
+  ylabel={$\Delta c$ (pp)}, ylabel style={font=\scriptsize},
+  title={\scriptsize (a) \Tconv{} $-$ \Tdef}, title style={yshift=-4pt}]
+\addplot[fill=black!70, draw=black] coordinates {(0,3.9) (1,12.1) (2,26.6) (3,43.9)};
+\addplot[fill=black!20, draw=black] coordinates {(0,5.5) (1,15.7) (2,22.0) (3,40.1)};
+\legend{SFT, OPD}
+\end{axis}
+\begin{axis}[
+  at={(a.east)}, anchor=west, xshift=0.9cm,
+  width=0.5\linewidth, height=4.0cm, ymin=0, ymax=0.32, xmin=-0.6, xmax=3.6,
+  ybar=0.6pt, bar width=4pt, xtick={0,1,2,3}, xticklabels={M first16,M ans.,C first16,C fence+doc},
+  ytick={0,0.1,0.2,0.3}, legend style={font=\tiny, at={(0.02,0.98)}, anchor=north west, draw=none, fill=none},
+  xticklabel style={font=\tiny, text height=1.2ex, text depth=0.2ex}, yticklabel style={font=\tiny},
+  ylabel={share}, ylabel style={font=\scriptsize},
+  title={\scriptsize (b) by position}, title style={yshift=-4pt}]
+\addplot[fill=black!70, draw=black] coordinates {(0,0.069) (1,0.031) (2,0.042) (3,0.292)};
+\addplot[fill=black!20, draw=black] coordinates {(0,0.057) (1,0.027) (2,0.078) (3,0.174)};
+\legend{KL, tokens}
+\end{axis}
+\end{tikzpicture}
+\caption{(a) Change in the student's marker $c$ from \Tdef{} to \Tconv{}, after SFT and after OPD (mean of four seeds). (b) Share of OPD loss and of tokens under \Tdef{}, averaged over math (M) and code (C) units: the first 16 tokens, the answer line, and code-block boundaries with docstring and comment lines. The English answer line accounted for 22--42\% of KL and 3.5\% of tokens in a separate experiment.}
+\label{fig:m1}
+\end{figure}
+
+\section{Pre-registration}
+\label{app:prereg}
+The specification draft is the file \texttt{configs/\allowbreak prereg-\allowbreak math-\allowbreak code.json}. It contains the hypotheses, tests, inclusion checks, selection rules and SHA-256 hashes for the analysis code and data. We register it before the first math or code run. The stage-0 files record hashes for the results used to choose units. \pending{REG}{registration record}
+
+We use one-sided paired $t$ tests at $\alpha=0.05$ and one-sided Spearman permutation tests over units for M3, with a mixed model as a secondary analysis. We record Holm-adjusted $p$ values and problem-level bootstrap intervals. M1 and M4 need agreement between the paired test, the directions in at least 3 of 4 units, and the seed-aggregated result.
+The analysis handles one-sided tests in both directions, two-sided tests and non-inferiority. We run the full analysis on smoke data before each block because a missing direction option stopped the analysis of H15.
+
+Unit selection uses stage-0 files only. M1 takes the two math and the two code units with the highest $p_t$. M4 takes the four units with the lowest $p_t$ from either domain. M5 takes the two units with the largest $g_t$ as group A and the two remaining units with the highest $p_t$ as group B.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+Gate & Criterion (failure action) \\
+\midrule
+scorer & $\ge$98\% of reference solutions pass; MATH answer field matches last \boxedcmd{} on $\ge$99\% (fix scorer, rerun) \\
+inclusion & $p_t\ge0.05$, $q_t\ge0.10$, $\ge$32 verified $F$ problems (drop unit; $<$6 left: M3 recorded only) \\
+format & strict/lenient $\ge0.8$ at handoff (extend SFT to 48 updates once, else drop unit) \\
+range (M3) & $\max g_t-\min g_t\ge0.15$ (M3a recorded only) \\
+RL noise & S0-d rerun SD $\le$3.0; gsm8k 3 of 4 reruns above start (check setup; raise seeds to 6) \\
+OPD noise & S0-d rerun SD $\le$1.5 (inspect before continuing) \\
+M1 & teacher \Tconv{} marker $c$ $\ge$ \Tdef{} $+0.30$ in 3 of 4 units (record only) \\
+M4 & \Tpriv{} teacher lenient gain $\ge$0.10 in 3 of 4 units (M4 recorded only) \\
+M5 & M3a or M3a-p supported and $\Dbar$(A) $-$ $\Dbar$(B) $\ge$6\pp{} (record only) \\
+M6 & SFT-end $(W-N)$ code accuracy $\ge+2$ on evaluation a, 3 of 4 pilot seeds (record only) \\
+\bottomrule
+\end{tabularx}
+\caption{Checks for the experimental blocks. We run all blocks and retain measurements from blocks that fail a check without issuing a confirmatory verdict (\S\ref{sec:rule}).}
+\label{tab:gates}
+\end{table}
+
+\textbf{Outcomes.} Scorer: passed (all reference pass rates 1.00). Inclusion: nine units kept, geometry dropped (29 verified $F$ problems for one seed). Format: passed (ratio 0.96--1.00), no SFT extension. Range: passed (0.34). RL noise: passed (SD 0.99 gsm8k, 1.25 mbpp; gsm8k 4 of 4 reruns above start; no collapse). OPD noise: passed (SD 1.41, 0.69). M1: failed (1 of 4 units; algebra, prealgebra, kc-taco, kc-algorithm). M4: passed (4 of 4; kc-leetcode, number\_theory, counting\_and\_probability, mbpp). M5: passed (M3a supported; A kc-leetcode, kc-algorithm; B algebra, prealgebra; difference 14.71\pp). M6: failed (pilot mean 0.0\pp, 2 of 4 positive). M2b required a supported M1b and is a record. The Holm family was M3a, M3a-p, M4 and M5. Grid seeds 137 and 147 ran because all blocks were queued at once; they are not used in the verdicts.
+
+\section{Scoring Rules}
+\label{app:scoring}
+\textbf{Math answers.}
+\begin{enumerate}[leftmargin=*,itemsep=0pt,topsep=2pt]
+\item Strict: the last line has the form \ans{} $N$, and $N$ matches the reference.
+\item Lenient: take the answer from the \ans{} line; if there is none, from the last \boxedcmd{}; if there is none, the last expression or number in the response.
+\item GSM8K: compare numbers after the English record's number normalization.
+\item MATH: before comparison, remove spaces, \texttt{\textbackslash left} and \texttt{\textbackslash right}, units, \texttt{\^{}\textbackslash circ} and \texttt{\textbackslash\$}; map \texttt{\textbackslash dfrac} to \texttt{\textbackslash frac}; treat equal fractions and decimals as equal (\texttt{0.5} and \texttt{\textbackslash frac12}). No computer algebra system is used.
+\end{enumerate}
+\textbf{Code answers.}
+\begin{enumerate}[leftmargin=*,itemsep=0pt,topsep=2pt]
+\item Strict: the response contains a \fence{} block, and its first such block passes all tests.
+\item Lenient: take the first code block with any language tag; if there is none, the part of the response that starts with \texttt{def}. It must pass all tests.
+\item MBPP: run the problem's assert statements after the program. KodCode: run the pytest file, or call each \texttt{test\_*} function in turn when pytest is missing.
+\item Limits: \texttt{python -I} in a fresh temporary directory, 10 seconds, 1\,GB address space (\texttt{RLIMIT\_AS}), network blocked with bubblewrap when available.
+\end{enumerate}
+\textbf{Markers.} $\cbox$: the final answer is written in \boxedcmd{}. $\cdoc$: the first code block contains a docstring or at least one comment line.
+
+\begin{table}[h]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{1.6pt}
+\begin{tabular}{@{}lrrrrrrrrr@{}}
+\toprule
+Unit & $p_t$ & $p_t^{\text{len}}$ & $q$ def & $q$ conv & $q$ priv & $g_t$ & ver. & s/l & $\Dbar$ \\
+\midrule
+gsm8k & 0.535 & 0.544 & 0.664 & 0.744 & 0.959 & +0.120 & 54 & 0.98 & -16.3 \\
+algebra & 0.626 & 0.653 & 0.658 & 0.736 & 0.881 & +0.005 & 55 & 0.96 & -19.4 \\
+prealgebra & 0.556 & 0.574 & 0.553 & 0.639 & 0.832 & -0.021 & 51 & 0.97 & -16.9 \\
+number th. & 0.267 & 0.277 & 0.393 & 0.400 & 0.664 & +0.115 & 40 & 0.96 & -9.4 \\
+count.\ prob. & 0.285 & 0.294 & 0.340 & 0.377 & 0.615 & +0.045 & 32 & 0.97 & -10.7 \\
+mbpp & 0.302 & 0.306 & 0.520 & 0.514 & 0.816 & +0.213 & 35 & 0.99 & -3.0 \\
+kc-leetcode & 0.151 & 0.151 & 0.473 & 0.467 & 0.967 & +0.321 & 39 & 1.00 & -2.4 \\
+kc-algorithm & 0.304 & 0.305 & 0.596 & 0.605 & 0.959 & +0.291 & 49 & 0.99 & -4.6 \\
+kc-taco & 0.328 & 0.329 & 0.598 & 0.656 & 0.971 & +0.269 & 47 & 1.00 & -2.6 \\
+geometry & -- & -- & 0.254 & 0.322 & 0.627 & -- & 29 & -- & -- \\
+\bottomrule
+\end{tabular}
+\caption{Stage 0 on $S_0$ at handoff (seed 87). $p_t$: strict solve rate of the student; $p_t^{\text{len}}$: lenient; $q$: teacher lenient pass@1 under \Tdef, \Tconv, \Tpriv; ver.: minimum over seeds of verified $F$ problems; s/l: strict-to-lenient ratio; $\Dbar$: OPD $-$ RLVR in grid G (pp).}
+\label{tab:stage0}
+\end{table}
+\pending{SCORE}{extraction path counts}
+
+\section{Prompts}
+\label{app:prompts}
+All prompts use the chat template with thinking disabled. The exact strings and their placement are in the code module \texttt{prompts.py}. \texttt{\{problem\}} is the problem text and \texttt{\textbackslash n} a line break.
+
+\textbf{Math student.} For gsm8k, the English record's prompt:
+\begin{quote}\raggedright\small\ttfamily
+\{problem\}\textbackslash n\allowbreak Explain your reasoning briefly. End your response with \#\#\#\# followed by the final numeric answer.
+\end{quote}
+For MATH units, the last words are \texttt{the final answer.}
+
+\textbf{Code student.}
+\begin{quote}\raggedright\small\ttfamily
+Write a Python function for the task below. Put the code in one \textasciigrave\textasciigrave\textasciigrave python block.\textbackslash n\allowbreak \{problem\}
+\end{quote}
+followed by one test line (MBPP) or the function signature (KodCode).
+
+\textbf{Teacher conditions.}
+\Tdef{} receives the student prompt unchanged.
+\Tconv{} adds a system message: \texttt{Put the final answer in \textbackslash boxed\{\}.} in math and \texttt{Include a docstring and comments in the code.} in code.
+\Tpriv{} places \texttt{A reference solution:} and the reference solution (math) or reference code (code) between the problem and the instruction.
+
+\textbf{Stage-0 checks (S0-b).} One added student line. Math: \texttt{End your response with a line of the form "\#\#\#\# ANSWER", where ANSWER is only the final answer.} or \texttt{Put the final answer in \textbackslash boxed\{\}.} Code: \texttt{Reply with only the \textasciigrave\textasciigrave\textasciigrave python block, with no text before or after it.} or \texttt{Do not write docstrings or comments in the code.} The exact strings are in \texttt{prompts.py}.
+
+\section{Full Pair Values}
+\label{app:pairs}
+Per-unit $\Dbar$, $p_t$ and $g_t$ are in Table~\ref{tab:stage0}. Pair values in pp, in the order algebra, prealgebra, kc-taco, kc-algorithm (M1) and kc-leetcode, number\_theory, counting\_and\_probability, mbpp (M4), seeds 87, 97, 117, 127 within each unit.
+\textbf{M1a} ($c$): 6.65, 9.60, 0.20, $-0.75$; 9.65, 7.50, 15.80, 15.35; 48.20, 42.10, 45.10, 40.30; 24.50, 30.80, 23.70, 27.20.
+\textbf{M1b} ($c$): 6.15, 2.60, 9.65, 3.55; 10.75, 22.05, 15.80, 14.20; 35.30, 41.00, 39.00, 45.00; 20.80, 23.00, 18.90, 25.20.
+\textbf{M4} (acc.): $-4.40$, $-0.70$, $-3.80$, $-5.40$; 0.45, $-0.90$, $-1.95$, $-5.15$; 3.38, $-0.74$, $-0.90$, 1.11; $-4.00$, $-1.55$, $-4.85$, $-2.70$. Holm-adjusted $p$: M3a 0.005, M3a-p 0.043, M4 0.997, M5 0.0006.
+\textbf{M5} (seeds 301--371): 3.75, 3.91, 9.89, 6.41, 9.46, 2.81, 8.20, 8.79.
+\textbf{M6a}: 0.53, $-0.50$, $-0.28$, 0.57, 2.32, 0.45, $-0.53$, 0.78. \textbf{M6b}: 0.12, 0.42, 0.55, 1.55, 0.48, $-0.63$, $-0.03$, $-0.80$.
+\pending{PAIRS}{strict pass@1 and lenient pass@4 for each pair}
+
+\section{Collapse and Truncation}
+\label{app:collapse}
+In the English record, Base-student responses repeated the answer line until the 512-token cutoff. Accounting for truncation changed 7 of 12 verdicts.
+For each arm we report mean length, the fraction cut off at the generation limit (512 tokens for gsm8k, 768 for MATH and code) and the fraction with a strict-format answer. We also record collapse, defined as finishing more than 6\pp{} below the start.
+
+\begin{table}[h]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Unit & method & $\Delta$acc & strict & len & trunc.\,\% & format\,\% & coll. \\
+\midrule
+gsm8k & OPD & -9.3 & 18.6 & 166 & 4.3 & 87.8 & 4 \\
+gsm8k & RLVR & +7.0 & 59.5 & 202 & 5.9 & 91.1 & 0 \\
+algebra & OPD & -15.7 & 13.7 & 330 & 25.1 & 38.2 & 4 \\
+algebra & RLVR & +3.7 & 64.2 & 348 & 19.1 & 78.5 & 0 \\
+prealgebra & OPD & -13.3 & 14.8 & 269 & 13.8 & 58.4 & 4 \\
+prealgebra & RLVR & +3.6 & 55.3 & 275 & 9.4 & 87.0 & 0 \\
+number th. & OPD & -6.7 & 6.3 & 420 & 53.1 & 33.5 & 1 \\
+number th. & RLVR & +2.6 & 32.4 & 356 & 23.7 & 76.8 & 0 \\
+count.\ prob. & OPD & -9.1 & 6.9 & 401 & 47.4 & 38.1 & 4 \\
+count.\ prob. & RLVR & +1.7 & 34.1 & 346 & 17.1 & 83.3 & 0 \\
+mbpp & OPD & +2.7 & 27.2 & 261 & 8.3 & 98.8 & 0 \\
+mbpp & RLVR & +5.7 & 30.2 & 80 & 0.2 & 99.3 & 0 \\
+kc-leetcode & OPD & +1.6 & 17.2 & 234 & 3.0 & 99.1 & 0 \\
+kc-leetcode & RLVR & +4.0 & 19.5 & 141 & 0.2 & 99.8 & 0 \\
+kc-algorithm & OPD & +1.0 & 30.8 & 190 & 2.3 & 98.3 & 0 \\
+kc-algorithm & RLVR & +5.6 & 35.4 & 166 & 1.4 & 99.2 & 0 \\
+kc-taco & OPD & +0.8 & 30.4 & 164 & 1.3 & 99.1 & 0 \\
+kc-taco & RLVR & +3.4 & 32.9 & 142 & 0.8 & 99.9 & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Grid G, mean of four seeds. $\Delta$acc: lenient change from handoff (pp); strict: strict accuracy at the end (\%); len: mean response length in tokens; coll.: runs (of 4) finishing more than 6\pp{} below the start.}
+\label{tab:collapse}
+\end{table}
+\pending{COLLAPSE}{blocks other than G}

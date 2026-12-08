@@ -12,16 +12,18 @@
 #                                       (logs/grid-report-<host>-<UTC time>.txt, logs/grid-report-latest.txt points to it);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
-#   bash scripts/grid/run.sh records    design v6-v8 intermediate records: export runs-grid/analysis/v6-records.jsonl,
-#                                       v7-records.jsonl and v8-records.jsonl and verify them (every update, adapters
-#                                       and held-out points every <= 25 updates; v8: r in every measured point)
+#   bash scripts/grid/run.sh records    design v6-v9 intermediate records: export runs-grid/analysis/v6-records.jsonl,
+#                                       v7-, v8- and v9-records.jsonl and verify them (every update, adapters and
+#                                       held-out points every <= 25 updates; v8/v9 MGSM runs: r in every measured point)
 #   bash scripts/grid/run.sh existing   design v8 step 1 (exploratory): target-language ratio r before / after stage 2
 #                                       in runs that already exist (grid v3-v5 and the multilingual study under
 #                                       $OPD_MLOPD_RUNS, default $GROUP_VOLUME/<user>/opd-multilingual-acl2027/runs)
 # Designs v4 (reverse KL, LoRA r32, lr check, configs/v4.json), v5 (reverse KL in the other 13 cells, configs/v5.json),
 # v6 (RL at 128 updates, new-seed replication, 2048 responses, configs/v6.json) and v7 (rollout cap = evaluation cap,
 # reverse KL + strict reward, lr chosen on S0 and tested on new seeds, configs/v7.json) and v8 (which stage sets the
-# reasoning language: rKL OPD with the T-en teacher, SFT on T-en targets then RL, configs/v8.json) are part of the same queue:
+# reasoning language: rKL OPD with the T-en teacher, SFT on T-en targets then RL, configs/v8.json) and v9 (OLMo 3 as a
+# second model family, new lr seeds, size trend of the reverse-KL language transfer, RL after an English-only T-en SFT
+# behind a gate, RL on th/sw, configs/v9.json; OLMo models download on demand) are part of the same queue:
 # the plain commands above run, show and analyse it; the finished v3 runs are its controls. Models are checked before any GPU work.
 # Workers: GPU pairs for the 2-GPU tasks (large student + 30B-A3B teacher) and single-GPU workers on the rest.
 # PAIRS (default 1 per node) = how many GPU pairs; a pair worker takes 2-GPU tasks first and single tasks when none
@@ -67,6 +69,7 @@ CONFIG=$CONFIG,configs/v5.json   # design v5: reverse KL in the other 13 T-def c
 CONFIG=$CONFIG,configs/v6.json   # design v6: RL at 128 updates, new-seed replication, 2048-response curves
 CONFIG=$CONFIG,configs/v7.json   # design v7: rollout length, answer-line reward term, lr chosen on S0 (after v6)
 CONFIG=$CONFIG,configs/v8.json   # design v8: which stage sets the reasoning language (after v7)
+CONFIG=$CONFIG,configs/v9.json   # design v9: OLMo family, new seeds, size trend, English-only SFT gate, th/sw (after v8)
 # OPD_EXTRA_CONFIG: one more JSON merged last (CPU end-to-end check of this script with tiny models; not for runs)
 CONFIG=$CONFIG${OPD_EXTRA_CONFIG:+,$OPD_EXTRA_CONFIG}
 export OPD_MLOPD_RUNS=${OPD_MLOPD_RUNS:-$OLD_WORK/runs}   # multilingual study runs, read by "v8 --existing" only
@@ -278,6 +281,7 @@ analyze() {
   echo; "$py" -m opdgrid --config "$CONFIG" v6 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v7 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v8 || { [ "$rc" != 0 ] || rc=$?; }
+  echo; "$py" -m opdgrid --config "$CONFIG" v9 || { [ "$rc" != 0 ] || rc=$?; }
   return "$rc"
 }
 
@@ -287,16 +291,19 @@ analyze() {
 v6_ready() {
   local stamp=$WORK/.v6-ready code
   code=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)
-  if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$code" ]; then log "v6-v8 recording check passed for $code"; return; fi
-  log "v6-v8 recording check (CPU tests of the v6, v7 and v8 arms and their records)"
+  if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$code" ]; then log "v6-v9 recording check passed for $code"; return; fi
+  log "v6-v9 recording check (CPU tests of the v6-v9 arms and their records)"
+  # the registration fingerprints (test_prereg_*: v3-v8 queue, plans and analyses unchanged; about 20 CPU-minutes x 16
+  # cores each) are checked before every push and are not repeated here; they run with the full tests of setup
   # fixed CPU thread counts (MKL/OpenMP may drop threads on a busy node, which changes float sums of the tiny test
   # models); a failure is run once more before giving up, so one such difference does not keep the workers from starting
   local try
   for try in 1 2; do
     if MKL_DYNAMIC=FALSE OMP_DYNAMIC=FALSE nice -n 10 "$(python_path)" -m pytest -q -p no:cacheprovider -o addopts="" \
-        tests_grid -k "v6 or v7 or v8" > "$WORK/logs/v6-ready-$HOST.log" 2>&1; then break; fi
+        tests_grid -k "(v6 or v7 or v8 or v9) and not prereg" > "$WORK/logs/v6-ready-$HOST.log" 2>&1; then break; fi
     if [ "$try" = 2 ]; then
-      tail -30 "$WORK/logs/v6-ready-$HOST.log"; echo "v6-v8 recording check failed twice (log above); no worker started" >&2
+      tail -30 "$WORK/logs/v6-ready-$HOST.log"
+      echo "DIAGNOSIS: v6-v9 recording check failed twice (log above). ACTION: no worker started; send the log $WORK/logs/v6-ready-$HOST.log" >&2
       exit 1
     fi
     grep -E "^FAILED" "$WORK/logs/v6-ready-$HOST.log" | head -5; log "recording check failed once; running it again"
@@ -327,7 +334,8 @@ case "$ACTION" in
   diagnose) "$(python_path)" -m opdgrid --config "$CONFIG" diagnose ;;
   records) rc=0; "$(python_path)" -m opdgrid --config "$CONFIG" v6 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v7 --records || rc=$?
-           "$(python_path)" -m opdgrid --config "$CONFIG" v8 --records || rc=$?; exit $rc ;;
+           "$(python_path)" -m opdgrid --config "$CONFIG" v8 --records || rc=$?
+           "$(python_path)" -m opdgrid --config "$CONFIG" v9 --records || rc=$?; exit $rc ;;
   existing) "$(python_path)" -m opdgrid --config "$CONFIG" v8 --existing ;;
   report)
     # A new file per report (UTC time in the name): with one fixed name per host an old report could be sent again
@@ -349,7 +357,8 @@ case "$ACTION" in
       echo; echo "== v6 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v6 --records 2>&1 | tail -20 || true
       echo; echo "== v7 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v7 --records 2>&1 | tail -20 || true
       echo; echo "== v8 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v8 --records 2>&1 | tail -20 || true
-      for J in runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
+      echo; echo "== v9 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v9 --records 2>&1 | tail -20 || true
+      for J in runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
         echo "-- $J"; if [ -f "$J" ]; then head -c 300000 "$J"; else echo "(none)"; fi; done
     } > "$OUT.part" || { echo "report could not be written to $OUT.part" >&2; exit 1; }
     mv "$OUT.part" "$OUT"
@@ -378,5 +387,5 @@ case "$ACTION" in
     if [ -z "$left" ]; then log "queue finished; analysis"
     else log "$left task(s) not finished (STOPPED ones and what waits on them are listed in status above); analysis of what is done"; fi
     analyze || true ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  *) sed -n '2,23p' "$0"; exit 2 ;;
 esac

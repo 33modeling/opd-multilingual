@@ -1,0 +1,8 @@
+% Visible marker for every result that does not exist yet.
+% Usage: \pending{<ID>}{<what is needed>}  (inline, keep the text short)
+%        \pendingbox{<ID>}{<what is needed>} (full-width block, text may be long)
+\newcommand{\pending}[2]{\fcolorbox{red}{white}{\textcolor{red}{\sffamily\scriptsize PENDING #1\if\relax\detokenize{#2}\relax\else: #2\fi}}}
+\newcommand{\pendingbox}[2]{\par\noindent\fcolorbox{red}{white}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\raggedright\textcolor{red}{\sffamily\scriptsize PENDING #1: #2}}}\par}
+\newcommand{\ans}{\texttt{\#\#\#\#}}
+\newcommand{\pp}{\,points}
+\newcommand{\Dbar}{\bar{D}_\ell}

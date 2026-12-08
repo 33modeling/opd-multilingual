@@ -116,6 +116,60 @@ def grid_env(tmp_path_factory):
     return {"base": base, "tokenizer": tokenizer, "models": models}
 
 
+OLMO_TEMPLATE = (
+    "{% if messages[0]['role'] != 'system' %}<|im_start|>system\n%SYSTEM%<|im_end|>\n{% endif %}"
+    "{% for m in messages %}<|im_start|>{{ m['role'] }}\n{{ m['content'] }}<|im_end|>\n{% endfor %}"
+    "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}")
+
+
+def make_olmo_tokenizer(path, system):
+    """Design v9: an OLMo-style tokenizer (eos <|endoftext|>, turn end <|im_end|>, pad <|pad|>) whose chat template
+    adds a default system line when none is given (the 7B and 32B OLMo checkpoints ship different lines)."""
+    from tokenizers import AddedToken, Regex, Tokenizer, decoders, models, pre_tokenizers
+    from transformers import PreTrainedTokenizerFast
+    chars = [chr(c) for c in range(32, 127)] + ["\n", "\t", " "]
+    for ch in "".join(QUESTIONS.values()) + "яблокигэтомлбыхьсзжцчшщюфпрёУСТОМА汤姆有个苹果又买了他多少所以一共是七":
+        if ch not in chars:
+            chars.append(ch)
+    vocab = {"[UNK]": 0}
+    for ch in chars:
+        vocab.setdefault(ch, len(vocab))
+    tok = Tokenizer(models.WordLevel(vocab=vocab, unk_token="[UNK]"))
+    tok.pre_tokenizer = pre_tokenizers.Split(Regex(r"[\s\S]"), behavior="isolated")
+    tok.decoder = decoders.Fuse()
+    tok.add_special_tokens([AddedToken(t, special=True) for t in ("<|endoftext|>", "<|im_start|>", "<|im_end|>",
+                                                                  "<|pad|>")])
+    fast = PreTrainedTokenizerFast(tokenizer_object=tok, eos_token="<|endoftext|>", pad_token="<|pad|>",
+                                   unk_token="[UNK]")
+    fast.chat_template = OLMO_TEMPLATE.replace("%SYSTEM%", system)
+    fast.save_pretrained(path)
+    return fast
+
+
+def make_olmo_model(path, tokenizer, *, layers, seed):
+    import torch
+    from transformers import Olmo3Config, Olmo3ForCausalLM
+    torch.manual_seed(seed)
+    config = Olmo3Config(vocab_size=len(tokenizer) + 5, hidden_size=32, intermediate_size=64,
+                         num_hidden_layers=layers, num_attention_heads=2, num_key_value_heads=1,
+                         max_position_embeddings=1024, sliding_window=64, tie_word_embeddings=False,
+                         eos_token_id=tokenizer.eos_token_id, pad_token_id=tokenizer.pad_token_id)
+    Olmo3ForCausalLM(config).save_pretrained(path)
+    tokenizer.save_pretrained(path)
+    return str(path)
+
+
+@pytest.fixture(scope="session")
+def olmo_env(grid_env):
+    """Tiny OLMo 3 student and teacher (names carry the Hub names, so tag() and model_size() see 7B and 32B)."""
+    base = grid_env["base"] / "olmo"
+    student = make_olmo_model(base / "Olmo-3-7B-Instruct", make_olmo_tokenizer(base / "tok7", "SYSTEM-SEVEN"),
+                              layers=1, seed=7)
+    teacher = make_olmo_model(base / "Olmo-3.1-32B-Instruct", make_olmo_tokenizer(base / "tok32", "SYSTEM-32"),
+                              layers=2, seed=32)
+    return {"student": student, "teacher": teacher}
+
+
 @pytest.fixture
 def grid_overrides():
     return _grid_overrides

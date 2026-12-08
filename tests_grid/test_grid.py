@@ -1136,6 +1136,9 @@ def _later(ctx, names):
     if "v7" in names:
         from opdgrid import v7
         yield "v7", lambda: v7.analyze(ctx)
+    if "v8" in names:   # design v9: the v8 registered analysis is hashed too (configs/prereg-v9.json "v8_unchanged")
+        from opdgrid import v8
+        yield "v8", lambda: v8.analyze(ctx)
 
 
 def test_prereg_fingerprint_designs_3_to_6_unchanged(tmp_path):
@@ -1456,3 +1459,290 @@ def test_v8_t_en_targets_sample_the_teacher_with_the_t_en_prompt(grid_env, tmp_p
         execute(ctx, by[id])
         assert seen == [cond] and ctx.complete(id)["source"] == "teacher"
     assert teacher_messages("q", "T-en")[0]["content"] == TEACHER_EN_SYSTEM
+
+
+
+# ================================================================ design v9 (docs/DESIGN-v9-replication-family-2026-12-08.md)
+V9_CONFIGS = V8_CONFIGS + ",configs/v9.json"
+
+
+def test_prereg_fingerprint_designs_3_to_8_unchanged_with_v9(tmp_path):
+    """The code changed for design v9 still builds the same v3-v8 queue and plans and gives the same v3-v8 analyses
+    as the code before v9 (origin/main 69d2fa6, configs v4-v8), with the v9 tasks and their records present; and
+    the digests of configs/prereg-v8.json (v3-v7 with v8 present) still hold with v9 present."""
+    import json
+    reg = json.load(open("configs/prereg-v9.json"))["v8_unchanged"]["fingerprint"]
+    got = registration_fingerprint(V9_CONFIGS, tmp_path / "a", exclude=("v9",), later=("v7", "v8"))
+    assert got == reg
+    v7 = json.load(open("configs/prereg-v8.json"))["v7_unchanged"]["fingerprint"]
+    assert registration_fingerprint(V9_CONFIGS, tmp_path / "b", exclude=("v8", "v9"), later=("v7",)) == v7
+
+
+def test_v9_registered_queue_counts_ids_and_isolation(tmp_path):
+    """The registered configs: v9 tasks after the v8 ones, v3-v8 tasks unchanged; block counts; every dependency is
+    in the queue; OLMo cells on 2 GPUs with their own targets and SFT; the lr arms read the v7 selection; the
+    English-only SFT runs wait on the gate; th/sw start from the existing grid handoff."""
+    import json
+    from collections import Counter
+    from opdgrid.grid import Context, build_queue, load_config
+    over = {"paths": {"runs": str(tmp_path / "r")}}
+    old = build_queue(Context(load_config(V8_CONFIGS, over), root=tmp_path))
+    tasks = build_queue(Context(load_config(V9_CONFIGS, over), root=tmp_path))
+    assert json.dumps(tasks[:len(old)], sort_keys=True) == json.dumps(old, sort_keys=True)
+    assert len({t["id"] for t in tasks}) == len(tasks)
+    v9 = tasks[len(old):]
+    assert all(t["block"].startswith("v9") for t in v9)
+    assert Counter(t["block"] for t in v9) == {
+        "v9-olmo-setup": 152, "v9-olmo": 552, "v9-olmo-curve": 276, "v9-lowres-setup": 32, "v9-lowres": 64,
+        "v9-lowres-curve": 32, "v9-strong-setup": 76, "v9-strong-gate": 1, "v9-strong": 96, "v9-strong-curve": 48,
+        "v9-lr-setup": 116, "v9-lr": 288, "v9-lr-curve": 144, "v9-size": 120, "v9-size-curve": 60}
+    by = {t["id"]: t for t in tasks}
+    for t in v9:
+        for d in t["deps"]:
+            assert d in by, (t["id"], d)
+        if t["kind"] == "train" and t["params"]["plan"] != "handoff":
+            assert t["params"]["snapshot_every"] == 25 and f"{t['id']}/curve" in by and f"{t['id']}/eval" in by
+    S, T = "olmo-3-7b-instruct", "olmo-3.1-32b-instruct"
+    o = by[f"opd/{S}/{T}/T-def+rkl_sample/gsm8k/s511"]
+    assert o["gpus"] == 2 and o["params"]["teacher"] == "allenai/Olmo-3.1-32B-Instruct" and o["params"]["start"] == f"handoff/{S}/s511"
+    h = by[f"handoff/{S}/s511"]
+    assert h["params"]["target_tasks"]["mbpp"] == f"targets/{T}/mbpp/s511" and len(h["params"]["target_tasks"]) == 9
+    assert by[f"targets/{T}/mgsm-bn/s87"]["params"]["teacher"] == "allenai/Olmo-3.1-32B-Instruct"
+    assert by[f"rl+u128/{S}/algebra/s87"]["params"]["updates"] == 128 and by[f"rl+u128/{S}/algebra/s87"]["params"]["rollout_budget"] is None
+    assert f"opd/{S}/{T}/T-def+fkl/gsm8k/s87" in by and f"opd/{S}/{T}/T-def+fkl/gsm8k/s501" not in by
+    assert by[f"opd/{S}/{T}/T-en+rkl_sample/mgsm-ja/s531"]["params"]["condition"] == "T-en"
+    lr = by["opd/8b/30b-a3b/T-def+rkl_sample+lrsel/number_theory/s561"]
+    assert lr["params"]["lr_select"] == "v7/select/rkl_sample/8b/30b-a3b" and "v7/select/rkl_sample/8b/30b-a3b" in lr["deps"]
+    assert by["rl+lrsel/8b/mbpp/s541"]["params"]["lr_select"] == "v7/select/rl/8b"
+    assert by["handoff/0.6b/s571"]["block"] == "v9-lr-setup" and by["targets/30b-a3b/kc-algorithm/s541"]["block"] == "v9-lr-setup"
+    g = by["v9/gate/tenstrong"]
+    assert len(g["params"]["pairs"]) == 48 and g["params"]["threshold_pp"] == 30.0
+    st = by["rl+tenstrong/4b/mgsm-ja/s97"]
+    assert st["params"]["gate"] == "v9/gate/tenstrong" and "v9/gate/tenstrong" in st["deps"]
+    assert st["params"]["start"] == "handoff+tenstrong/4b/s97"
+    tg = by["targets/30b-a3b/mgsm-de/s97/T-en-strong"]["params"]
+    assert tg["condition"] == "T-en" and tg["samples"] == 16 and tg["target_r_max"] == 0.2
+    assert by["handoff+tenstrong/4b/s97"]["params"]["target_tasks"]["mgsm-de"] == "targets/30b-a3b/mgsm-de/s97/T-en-strong"
+    assert by["rl/1.7b/mgsm-th/s511"]["params"]["start"] == "handoff/1.7b/s511" and by["start/8b/s531/mgsm-sw"]["params"]["language"]
+    assert by["opd/14b/30b-a3b/T-en+rkl_sample/mgsm-bn/s127"]["block"] == "v9-size"
+    assert by["opd/14b/30b-a3b/T-def+rkl_sample/mgsm-bn/s127"]["block"] == "v5-objective"      # control exists
+    assert by["opd/4b/30b-a3b/T-def+rkl_sample/mgsm-de/s521"]["block"] == "v6-replicate"
+    assert by["opd/1.7b/30b-a3b/T-en+rkl_sample/mgsm-de/s501"]["block"] == "v9-size"
+
+
+def _v9_overrides(env, olmo, runs):
+    m = env["models"]
+    cfg = _v7_overrides(env, runs)
+    cfg["v6"]["updates"] = {"arm": "rl", "variant": "+u128", "updates": 4, "rollout_budget": None,
+                            "students": [m["Qwen3-0.6B"], m["Qwen3-1.7B"]], "seeds": [1, 2], "plan_responses_factor": 3.2}
+    rec = {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2}
+    cfg["model_settings"] = {olmo["student"]: {"stop_tokens": ["<|im_end|>"]},
+                             olmo["teacher"]: {"template_from": olmo["student"], "stop_tokens": ["<|im_end|>"]}}
+    cfg["v9"] = {"design": "docs/DESIGN-v9-replication-family-2026-12-08.md", "alpha": 0.05, "record": rec,
+                 "olmo": {"student": olmo["student"], "teacher": olmo["teacher"], "seeds": [1, 5], "fkl_seeds": [1],
+                          "ten_units": ["mgsm-en"], "margin_pp": 1.0, "language_margin_pp": 10.0,
+                          "u128": {"variant": "+u128", "updates": 4, "rollout_budget": None, "plan_responses_factor": 3.2}},
+                 "lowres": {"units": ["mgsm-ru", "mgsm-zh"], "students": [m["Qwen3-1.7B"]], "seeds": [3],
+                            "low": ["mgsm-ru", "mgsm-zh"], "high": ["mgsm-en"]},
+                 "tenstrong": {"students": [m["Qwen3-0.6B"]], "units": ["mgsm-en"], "seeds": [1], "variant": "+tenstrong",
+                               "target_samples": 3, "target_r_max": 0.2, "manipulation_min_pp": 1e9, "margin_pp": 10.0},
+                 "lrseed": {"seeds": [4]},
+                 "sizelang": {"teacher": m["Qwen3-30B-A3B"], "students": [m["Qwen3-1.7B"]], "seeds": [1, 2],
+                              "new_seed_students": [m["Qwen3-1.7B"]], "new_seeds": [3], "units": ["mgsm-en"],
+                              "all_students": [m["Qwen3-0.6B"], m["Qwen3-1.7B"]]},
+                 "matched": {"teacher": m["Qwen3-30B-A3B"], "students": [m["Qwen3-0.6B"], m["Qwen3-1.7B"]],
+                             "seeds": [1, 2], "margin_pp": 1.0},
+                 "lid": {"repo": "none", "revision": "none", "file": "none", "sha256": "none"}}
+    return cfg
+
+
+def test_v9_queue_end_to_end_olmo_gate_records_analysis_status(grid_env, olmo_env, tmp_path, capsys):
+    """Tiny models (Qwen and OLMo 3 architectures): the v9 queue runs; OLMo prompts use one chat template and stop
+    at <|im_end|>; a failed gate makes the English-only SFT runs record skipped (and the queue ends), a passed gate
+    lets them train; v9 plans equal their controls except where registered; records carry training-batch and
+    held-out series (and r) for every finished run; the analysis, matched GPU-hours, the GlotLID check (stub
+    identifier), the CLI and the status screen work; v3-v8 analyses do not read v9 tasks."""
+    import json
+    import shutil
+    from opdgrid.analysis import collect as v3_collect
+    from opdgrid.cli import main
+    from opdgrid.grid import Context, build_plan, build_queue, format_status, load_config, next_task, run_queue, status
+    from opdgrid.util import read_json, read_jsonl
+    from opdgrid.v9 import analyze, records, report, write_v9
+    import conftest
+    over = _v9_overrides(grid_env, olmo_env, tmp_path / "runs")
+    cfg = load_config(overrides=over)
+    ctx = Context(cfg, root=tmp_path)
+    tasks = build_queue(ctx)
+    by = {t["id"]: t for t in tasks}
+    assert len(by) == len(tasks)
+    without = load_config(overrides={k: v for k, v in over.items() if k not in ("v9", "model_settings")})
+    assert [t["id"] for t in build_queue(Context(without, root=tmp_path))] == [t["id"] for t in tasks
+                                                                              if not t["block"].startswith("v9")]
+    # OLMo runtime: the teacher-only runtime renders with the student's template and stops at <|im_end|>
+    rt = ctx.runtime(teacher=olmo_env["teacher"])
+    text = rt.tokenizer.decode(rt.render([{"role": "user", "content": "hi"}]))
+    assert "SYSTEM-SEVEN" in text and "SYSTEM-32" not in text
+    assert rt.tokenizer.convert_tokens_to_ids("<|im_end|>") in rt.eos and rt.tokenizer.eos_token_id in rt.eos
+    assert run_queue(ctx, log=lambda m: None, gpus=2) == len(tasks)    # OLMo 7B + 32B cells need 2 GPUs
+    assert next_task(ctx, build_queue(ctx), gpus=2) is None
+    gate = ctx.complete("v9/gate/tenstrong")
+    assert gate["passed"] is False and "manipulation failed" in gate["reason"]
+    for id in ("rl+tenstrong/0.6b/mgsm-en/s1", "rl+tenstrong/0.6b/mgsm-en/s1/eval", "rl+tenstrong/0.6b/mgsm-en/s1/curve"):
+        assert "manipulation failed" in ctx.complete(id)["skipped"]
+    assert not (ctx.runs / "grid" / "rl+tenstrong/0.6b/mgsm-en/s1" / "plan.json").exists()
+    g = lambda id: read_json(ctx.runs / "grid" / id / "plan.json")  # noqa: E731
+    # plans: OLMo rkl and fkl differ only by the objective; the T-en arm only by the teacher prompt
+    S, T = "olmo-3-7b-instruct", "olmo-3.1-32b-instruct"
+    a, b = g(f"opd/{S}/{T}/T-def+rkl_sample/gsm8k/s1"), g(f"opd/{S}/{T}/T-def+fkl/gsm8k/s1")
+    assert {k: v for k, v in a.items() if k != "objective"} == {k: v for k, v in b.items() if k != "objective"}
+    c = g(f"opd/{S}/{T}/T-en+rkl_sample/mgsm-en/s5")
+    assert {s["condition"] for s in c["steps"]} == {"T-en"} and c["start"]["task"] == f"handoff/{S}/s5"
+    h = g(f"handoff/{S}/s1")
+    assert set(h["composition"]) == {"mgsm-en", "gsm8k"}
+    assert read_json(ctx.runs / "grid" / f"handoff/{S}/s1" / "task.json")["params"]["target_tasks"]["gsm8k"] == f"targets/{T}/gsm8k/s1"
+    # lr arms: the v7 selection's lr, like the v7 seed-B runs
+    sel = ctx.complete("v7/select/rkl_sample/0.6b/1.7b")["lr"]
+    assert g("opd/0.6b/1.7b/T-def+rkl_sample+lrsel/gsm8k/s4")["lr"] == sel
+    x, y = g("opd/0.6b/1.7b/T-def+rkl_sample+lrsel/gsm8k/s4"), g("opd/0.6b/1.7b/T-def+rkl_sample+lrsel/gsm8k/s3")
+    assert {k for k in x if x[k] != y[k]} <= {"seed", "steps", "start", "adapter_seed"}
+    # size and th/zh runs record r
+    ev = ctx.complete("opd/1.7b/30b-a3b/T-en+rkl_sample/mgsm-en/s3/eval")
+    assert ev["language"]["r"] is not None
+    assert ctx.complete("rl/1.7b/mgsm-zh/s3/curve")["points"]["0"]["language"] is not None
+    # records
+    path, rows, check = records(ctx)
+    assert check["ok"], check["problems"]
+    assert check["skipped"] == 1 and check["finished"] == check["runs"] == check["curves"]
+    assert {r["series"] for r in rows} == {"train_batch", "heldout_eval", "heldout_eval_full"}
+    lang_runs = {r["run"] for r in rows if r["unit"].startswith("mgsm-") and "+lrsel" not in r["run"]}   # v7-like arms: no r
+    assert all(r.get("r") is not None for r in rows if r["run"] in lang_runs and r["series"] != "train_batch")
+    assert all(r.get("train_strict_reward") is not None for r in rows if r["series"] == "train_batch")
+    # analysis (GlotLID replaced by the stub identifier) and CLI
+    res = analyze(ctx, lid_identifier=conftest.StubIdentifier())
+    t = res["tests"]
+    assert t["O1"]["pairs"] == t["O1"]["pairs_expected"] == 4 and t["O2"]["pairs"] == 2 and t["O5"]["pairs"] == 2
+    assert t["L1"]["pairs"] == t["L1"]["pairs_expected"] == 2
+    assert t["T1"]["verdict"].startswith("not run: v9/gate/tenstrong") or t["T1"]["verdict"].startswith("not run")
+    assert t["W1"]["pairs"] == 1 and t["S2"]["pairs_expected"] == 1
+    assert t["M1"]["pairs"] == t["M1"]["pairs_expected"] == 8
+    rows_m = res["measured"]["matched"]["rows"]
+    assert all(r["rkl_gpu_hours"] > 0 and r["acc"]["rl_at_equal_gpu"] is not None for r in rows_m)
+    assert res["lid"]["status"] == "ok" and res["lid"]["languages"]
+    assert res["families"]["olmo primary"]["complete"]
+    text = report(dict(res, records=check))
+    assert "O1" in text and "matched" in text and "lid" in text and "skipped by the gate" in text
+    assert not any("olmo" in str(k) for k in v3_collect(ctx))
+    # gate passes: the skipped runs are cleared and train
+    for id in ("v9/gate/tenstrong", "rl+tenstrong/0.6b/mgsm-en/s1", "rl+tenstrong/0.6b/mgsm-en/s1/eval",
+               "rl+tenstrong/0.6b/mgsm-en/s1/curve"):
+        shutil.rmtree(ctx.runs / "grid" / id, ignore_errors=True)   # eval and curve live inside the run directory
+    over["v9"]["tenstrong"]["manipulation_min_pp"] = -1e9
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    assert run_queue(ctx, log=lambda m: None, gpus=2) == 4
+    assert ctx.complete("v9/gate/tenstrong")["passed"] is True
+    assert ctx.complete("rl+tenstrong/0.6b/mgsm-en/s1")["updates"] >= 1 and not ctx.complete("rl+tenstrong/0.6b/mgsm-en/s1").get("skipped")
+    assert g("rl+tenstrong/0.6b/mgsm-en/s1")["start"]["task"] == "handoff+tenstrong/0.6b/s1"
+    path, rows, check = records(ctx)
+    assert check["ok"] and check["skipped"] == 0, check["problems"]
+    conf = tmp_path / "v9.json"
+    conf.write_text(json.dumps(over))
+    main(["--config", str(conf), "--root", str(tmp_path), "v9", "--records"])
+    main(["--config", str(conf), "--root", str(tmp_path), "v9"])          # GlotLID missing: reported, no crash
+    out = capsys.readouterr().out
+    assert "v9 records:" in out and "PROBLEM" not in out and "design v9" in out and "DIAGNOSIS" in out
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
+    assert "v9 OLMo arms" in screen and "v9 SFT check" in screen and "screen counts disagree" not in screen, screen
+
+
+def test_v9_english_only_targets_keep_only_english_correct_samples(grid_env, tmp_path, monkeypatch):
+    """The real target path (source teacher): the tenstrong target task samples the T-en teacher target_samples
+    times and keeps only a correct sample whose target-language r <= target_r_max."""
+    from opdgrid import measure
+    from opdgrid.grid import Context, build_queue, execute, load_config
+    m = grid_env["models"]
+    over = _v8_overrides(grid_env, tmp_path / "runs")
+    over["teacher_targets"] = {"samples": 2, "source": "teacher", "label": "opdgrid-teacher-target"}
+    over["v9"] = {"design": "x", "alpha": 0.05,
+                  "record": {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2},
+                  "tenstrong": {"students": [m["Qwen3-0.6B"]], "units": ["mgsm-ru"], "seeds": [1],
+                                "variant": "+tenstrong", "target_samples": 3, "target_r_max": 0.2,
+                                "manipulation_min_pp": 30.0, "margin_pp": 10.0}}
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    by = {t["id"]: t for t in build_queue(ctx)}
+    seen = []
+
+    def fake(runtime, problems, *, samples, condition, **kw):
+        from opdgrid.records import response_rows
+        seen.append((condition, samples))
+        texts, probs, ids, extras = [], [], [], []
+        for p in problems:
+            for j in range(samples):   # sample 0: Russian and correct, 1: English and wrong, 2: English and correct
+                text = {0: f"Ответ.\n#### {p['gold']}", 1: "The answer.\n#### 0", 2: f"The answer.\n#### {p['gold']}"}[j]
+                i = runtime.tokenizer.encode(text, add_special_tokens=False) + [runtime.eos[0]]
+                texts.append(text), probs.append(p), ids.append(i), extras.append({"sample": j, "response_ids": i})
+        rows = response_rows(texts, probs, response_ids=ids, truncated=[False] * len(texts), identifier=kw.get("identifier"),
+                             extras=extras)
+        assert [r["r"] for r in rows[:3]] == [1.0, 0.0, 0.0]
+        return rows, {}
+    monkeypatch.setattr(measure, "generate", lambda runtime, problems, **kw: fake(runtime, problems, **kw))
+    execute(ctx, by["targets/30b-a3b/mgsm-ru/s1/T-en-strong"])
+    assert seen == [("T-en", 3)]
+    c = ctx.complete("targets/30b-a3b/mgsm-ru/s1/T-en-strong")
+    assert c["target_r_max"] == 0.2 and c["samples"] == 3 and c["verified"] == c["items"] > 0
+    import json
+    targets = json.load(open(ctx.runs / "grid" / "targets/30b-a3b/mgsm-ru/s1/T-en-strong" / "targets.json"))
+    dec = [ctx.runtime(teacher=m["Qwen3-30B-A3B"]).decode(v["response_ids"]) for v in targets.values() if v]
+    assert dec and all("The answer" in x for x in dec), (dec, targets)
+    assert {v["teacher_sample"] for v in targets.values() if v} == {2}
+
+
+def test_v9_registered_tests_holm_and_gate_on_synthetic_records(tmp_path):
+    """Synthetic E_u records for the registered configs: pair counts of every registered test, Holm within each
+    family, no verdicts while a family is incomplete, built-in effects recovered (OLMo rkl = rl within 1 pp, rkl >
+    fkl by 5 pp, size slope positive, low-resource drift), and T1 not run when the gate failed."""
+    import random
+    import pytest
+    from opdgrid.grid import PAIR, Context, build_queue, load_config
+    from opdgrid.stats import holm
+    from opdgrid.util import model_size, write_json
+    from opdgrid.v9 import analyze
+    cfg = load_config(V9_CONFIGS, {"paths": {"runs": str(tmp_path / "r")}})
+    ctx = Context(cfg, root=tmp_path)
+    res = analyze(ctx, with_lid=False)
+    assert all(r["pairs"] == 0 and (r["verdict"].startswith("partial") or r["verdict"] == "no test")
+               for r in res["tests"].values())
+    rng = random.Random(0)
+    for t in build_queue(ctx):
+        if t["kind"] != "eval" or t["params"].get("curve") or t["params"].get("split"):
+            continue
+        id, p = t["id"], t["params"]
+        acc, r = 60 + rng.gauss(0, 1), 90 + rng.gauss(0, 1)
+        if "T-def+fkl" in id:
+            acc -= 5
+        if "T-en+rkl_sample" in id:
+            size = model_size(p["student"]) if "olmo" not in id else 0.6
+            r -= 3 * math.log2(size / 0.3)
+        if id.startswith("rl/") and p["unit"] in ("mgsm-bn", "mgsm-th", "mgsm-sw"):
+            r -= 10
+        out = ctx.runs / PAIR / id
+        out.mkdir(parents=True, exist_ok=True)
+        write_json(out / "COMPLETE.json", {"acc": acc / 100, "strict_acc": (acc - 2) / 100, "task": id,
+                                           "language": {"r": r / 100, "language_match": 1.0}})
+    write_json(ctx.runs / PAIR / "v9/gate/tenstrong" / "COMPLETE.json",
+               {"passed": False, "reason": "manipulation failed: mean r difference 3.00 pp < 30 pp over 48 pairs"})
+    ctx = Context(cfg, root=tmp_path)
+    res = analyze(ctx, with_lid=False)
+    t = res["tests"]
+    assert {k: t[k]["pairs"] for k in ("O1", "O2", "O3", "O4", "O5", "O6", "L1", "L2", "S1", "S2", "W1")} == \
+        {"O1": 72, "O2": 36, "O3": 72, "O4": 72, "O5": 24, "O6": 72, "L1": 72, "L2": 72, "S1": 12, "S2": 12, "W1": 16}
+    assert t["T1"]["verdict"].startswith("not run: manipulation failed")
+    for fam in (("O1", "O2", "O3"), ("O4", "O5", "O6"), ("L1", "L2")):
+        adj = holm({k: t[k]["p"] for k in fam})
+        assert all(t[k]["p_holm"] == pytest.approx(adj[k]) for k in fam)
+    assert t["O1"]["verdict"].startswith("equivalent") and t["O2"]["verdict"] == "supported"
+    assert t["S1"]["verdict"] == "supported" and t["S1"]["mean"] == pytest.approx(3, abs=0.5)
+    assert t["W1"]["verdict"] == "differs, negative" and t["W1"]["mean"] == pytest.approx(-10, abs=1)
+    assert t["L1"]["signflip"]["clusters"] == 8 and t["O1"]["signflip"]["clusters"] == 8
+    assert res["measured"]["lrseed"]["pooled_with_v7_seed_b"]["acc"]["signflip"]["clusters"] == 16
+    assert t["M1"]["pairs"] == 0 and not res["families"]["matched"]["complete"]   # no curves or rows here

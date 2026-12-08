@@ -1,0 +1,23 @@
+\section{Related Work}
+\label{sec:related}
+
+\textbf{On-policy distillation.}
+For OPD and its variants, see \citet{agarwal2023gkd,song2026survey}.
+\citet{li2026rethinking} find that OPD can benefit from compatible reasoning patterns and from capabilities the teacher has and the student lacks. \citet{wang2026demystifying} argue that OPD can guide exploration without raising the student's capability ceiling and describe a failure when teacher and student distributions differ. Teacher supervision also weakens at later token positions in some settings~\citep{xie2026position,ziheng2026esr}.
+Other studies examine mismatched tokens~\citep{yu2026mismatch}, agreement on failed trajectories~\citep{ma2026outcome}, noisy teacher targets~\citep{ding2026really}, length inflation from mismatched end-of-sequence tokens~\citep{yang2026eos} and failures of sampled-token OPD~\citep{fu2026revisiting}.
+In on-policy self-distillation the teacher sees privileged context, such as a verified solution or a demonstration~\citep{zhao2026opsd,shenfeld2026sdft}. Prompt-efficiency studies inform M3~\citep{li2026datafree,wang2026beyond}, and prompt-level OPD--GRPO routing motivates M5~\citep{zhang2026tgopd}.
+\citet{li2026sequential} find that OPD followed by RL outperforms training with either method alone or using both jointly. \citet{liu2026tgpo} study distillation when policies diverge substantially.
+
+\textbf{SFT followed by RL.}
+SFT scores can be a poor guide to performance after RL~\citep{kang2025quagmires}. \citet{ding2025expert} find an advantage for SFT followed by RL and study when to switch. Other work studies data for each stage~\citep{he2026stage}, overlap between SFT and GRPO data~\citep{su2026overlap}, weight interpolation before RL~\citep{dang2025weight} and how SFT and GRPO affect the same problems differently~\citep{rajani2025scalpel}.
+Difficulty can also guide RLVR data selection~\citep{bae2025online} and dynamic sampling~\citep{yu2025dapo}.
+On-policy RL forgets less than SFT, and the KL divergence from the base policy on the new task predicts how much is forgotten~\citep{shenfeld2025razor}.
+
+\textbf{Reward from code execution.}
+CodeRL trains a critic to predict whether generated programs pass their unit tests and uses it as dense feedback~\citep{le2022coderl}. RLTF uses unit-test feedback at several levels of detail in online RL~\citep{liu2023rltf}, and StepCoder uses compiler feedback and excludes unexecuted code segments from optimization~\citep{dou2024stepcoder}.
+KodCode provides question--solution--test triplets checked by self-verification~\citep{xu2025kodcode}.
+
+\textbf{Format and evaluation.}
+Format restrictions on generation can lower reasoning accuracy, and stricter restrictions lower it more~\citep{tam2024speak}. Gains on reasoning benchmarks can come from answer format~\citep{lyu2026same,gupta2026format}.
+We use two extractors because scores vary with the benchmark and evaluation setup~\citep{madaan2024variance,miller2024error,hochlehnert2025sober}. Related problems include confounds in measuring RLVR~\citep{wu2025hidden}, shrinking output support under RLVR~\citep{wu2025leash} and systematic verifier errors~\citep{egashira2026delay}.
+We pair runs to account for variation across RL seeds~\citep{henderson2018matters,agarwal2021precipice}. Underpowered tests are common in NLP~\citep{card2020power}. For significance testing in NLP, see \citet{dror2018hitchhiker}.

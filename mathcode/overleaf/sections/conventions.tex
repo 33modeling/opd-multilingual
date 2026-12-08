@@ -1,0 +1,55 @@
+\section{What the Student Takes from the Teacher}
+\label{sec:conventions}
+
+\subsection{English evidence: the answer line}
+\label{sec:english-format}
+Three entries in the English record concern the answer line. We report their original status (Appendix~\ref{app:record}, Table~\ref{tab:partI}).
+
+\textbf{P2 (observed in several experiments).}
+With forward-KL OPD, the student begins to end its answers like the teacher. In a replication on two new seeds, we ran OPD after 25 SFT updates and compared it with 200 further SFT updates. Across the two seeds, OPD gained 73 problems under lenient scoring (95\% interval [32, 114]) and lost 974 under strict scoring ([$-1039$, $-909$]).
+The strict score also fell in the Base-student replication ($-366$ problems), the OPD data-rule comparison ($-7.84$\pp), and the sampled evaluation in Figure~\ref{fig:a0}.
+A token-level comparison of checkpoints that differed only in stage order puts much of the difference at the end of the response. The answer line made up 3.5\% of the tokens and accounted for 22--42\% of the KL divergence (8.9--22.5 times the per-token KL of the body). The end-of-sequence token contributed another 6--10\%. This mechanism has precedents.
+
+\textbf{P3 (preregistered).}
+We compared continued SFT with OPD that used cross-entropy on the student's own answer line and forward KL elsewhere. The lenient difference of $+0.59$\pp{} ([$-0.41$, $+1.56$]) did not support superiority. In the conditional non-inferiority check for strict accuracy (margin $-3$\pp), the observed difference was $+3.12$\pp{} and met the criterion.
+Relative to plain OPD, fixing the line lowered lenient accuracy by $1.00$\pp{} ([$-1.91$, $-0.09$]) and raised strict accuracy by $30.75$\pp.
+Fixing the line restored the strict score. The two seeds did not establish a lenient advantage over continued SFT.
+
+\textbf{P1 (preregistered, 200 problems).}
+Across five seeds, OPD$\to$RL minus RL$\to$OPD yielded lenient differences of $-3, +2, +1, -5, -6$ problems (noise width 15). The strict difference averaged $+17.8$ problems and followed the final stage. Using RLVR for the last 25 updates rather than OPD raised the strict counts by $62, 59, 41, 54, 85$ problems.
+The order hypotheses were not supported. We did not revisit the 200-problem verdicts on the full test set. An eight-seed re-measurement is optional. \pending{R2}{re-measure stage order}
+
+\subsection{M1: does a teacher's format convention transfer?}
+\label{sec:m1}
+The answer line showed that OPD can move a convention from teacher to student. Here we change the convention directly in the teacher's prompt.
+
+The teacher receives either the student prompt unchanged (\Tdef) or the student prompt with one convention instruction (\Tconv): \texttt{Put the final answer in \textbackslash boxed\{\}.} in math and \texttt{Include a docstring and comments in the code.} in code (Appendix~\ref{app:prompts}). The student's prompt is the same in both conditions. The outcome is the marker $c$, $\cbox$ in math and $\cdoc$ in code. Neither marker affects the strict reward or the lenient score. We take the two math units and the two code units with the highest $p_t$.
+
+\textbf{M1a} checks the manipulation and gives the SFT comparison: continued SFT on \Tconv{} solutions should yield a higher student $c$ than continued SFT on \Tdef{} solutions.
+\textbf{M1b}, the primary test, predicts $c(\text{OPD}\mid\Tconv) - c(\text{OPD}\mid\Tdef) > 0$.
+We also record the M1b difference divided by the M1a difference (\textbf{M1c}) and the accuracy difference between teacher conditions (\textbf{M1d}).
+
+In the English runs, the answer-line convention transferred under OPD, and a \boxedcmd{} answer sits at the same place. Under OPD, however, the teacher scores the student's prefix: a teacher that sees a code block without a docstring may continue without one~\citep{ziheng2026esr}, so we expect M1c below 1 in code.
+
+\textbf{Manipulation check.}
+The teacher's own \Tconv{} samples must have a marker $c$ at least 0.30 higher than its \Tdef{} samples in 3 of 4 units. The selected units were algebra, prealgebra, kc-taco and kc-algorithm. The check failed: the teacher's gap in $c$ was 0.07, 0.28, 0.44 and 0.28, so only kc-taco reached 0.30.
+If the check fails, M1 goes in the record without a verdict.
+
+\textbf{Test.}
+We use a one-sided paired $t$ test on sixteen unit--seed pairs (df 15). The test treats pairs within a unit as independent. We also count the units with a positive mean and run a seed-level test after averaging over units (df 3). We call the result supported only if the pair test is significant, at least 3 of 4 units have a positive mean and the seed-level mean is positive.
+
+\textbf{Result (record; Figure~\ref{fig:m1}, Appendix~\ref{app:m1fig}).}
+SFT on \Tconv{} solutions raised the student's $c$ by 21.62\pp{} (M1a; SD 16.12, 15 of 16 pairs positive, $p<10^{-4}$, MDE 10.51). OPD under \Tconv{} raised it by 20.81\pp{} (M1b; SD 13.42, 16 of 16 positive, $p<10^{-5}$, MDE 8.75). Both would have been supported had the check passed. M1c was 0.96.
+By unit, OPD raised $c$ by 5.5 (algebra), 15.7 (prealgebra), 22.0 (kc-algorithm) and 40.1\pp{} (kc-taco), against 3.9, 12.1, 26.6 and 43.9\pp{} for SFT. The ratio was above 1 in the two math units and below 1 (0.83, 0.91) in the two code units, the direction expected from the prefix argument.
+OPD under \Tconv{} also scored 3.63\pp{} higher in accuracy than under \Tdef{} (M1d, two-sided $p=0.004$), from algebra ($+8.5$) and prealgebra ($+5.9$). The code units changed by less than 0.3\pp.
+
+
+
+\subsection{M2: which tokens carry the change?}
+\label{sec:m2}
+\textbf{M2a} uses existing OPD runs. We compute the share of the OPD loss at convention positions: the first 16 tokens, the math answer line, the code-block boundaries, and docstring and comment lines. We flag any group whose share of KL is at least five times its share of tokens.
+\citet{xie2026position} find that training on the first 30\% of tokens performs comparably to training on all tokens. A docstring appears early in the response and a \boxedcmd{} answer at the end, so the two domains test both ends of the response.
+Under \Tdef, code-block boundaries with docstring and comment lines held 29.2\% of the OPD loss and 17.4\% of tokens (mean over code units). The math answer line held 3.1\% and 2.7\%. No group reached five times its token share. Under \Tconv, the convention share of the loss rose by 12 to 25\pp{} in the code pairs and changed by less than 1\pp{} in the math pairs (16 pairs, mean $+9.2$\pp).
+
+\textbf{M2b} removes the KL term at convention positions and keeps it elsewhere. Under \Tconv{}, we test whether this masked OPD keeps the student's marker $c$ at its handoff level (non-inferiority margin $-3$\pp). We also record the accuracy difference from plain OPD. This extends the English answer-line control (P3).
+M2b required a supported M1b, so it is a record. Masked OPD finished below the handoff $c$ by 0.1 to 3.5\pp{} in algebra and by 37 to 45\pp{} in kc-taco (mean $-21.8$\pp). Its accuracy was 2.21\pp{} below plain OPD under \Tconv{} (two-sided $p=0.34$).

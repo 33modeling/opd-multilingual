@@ -1,0 +1,73 @@
+{
+ "name": "opdgrid-v9",
+ "note": "design v9 (docs/DESIGN-v9-replication-family-2026-12-08.md), merged over configs/grid.json and configs/v4-v8.json by scripts/grid/run.sh: what the finished v3-v8 grid leaves open. olmo: the reverse-KL vs RLVR comparison in a second model family (OLMo 3 7B student, OLMo 3.1 32B teacher, shared tokenizer), eight seeds. lowres: RL at seeds 501-531 on two more low-resource MGSM languages (th, sw) for the low-resource drift test. tenstrong: rerun of v8 V3 (its manipulation check failed, 18.97 < 30 pp) with English-only T-en targets, gated by the same check. lrseed: the v7 K3 arms at four new seeds. sizelang: the reverse-KL teacher-language transfer of the 14B student and at seeds 501-531 (size trend). matched and lid are CPU analyses of finished runs (no task). v3-v8 task ids, plans and analyses are unchanged.",
+ "model_settings": {
+  "allenai/Olmo-3-7B-Instruct": {"stop_tokens": ["<|im_end|>"]},
+  "allenai/Olmo-3.1-32B-Instruct": {"template_from": "allenai/Olmo-3-7B-Instruct", "stop_tokens": ["<|im_end|>"]},
+  "note": "OLMo 3: both checkpoints share tokenizer.json (sha256 identical on the Hub, vocab 100278, eos 100257 <|endoftext|>, pad 100277), but their chat templates differ in the default system line; every OLMo prompt (student, teacher, teacher targets) is rendered with the 7B student's template. <|im_end|> (100265, in the 7B generation config) ends a turn as well as <|endoftext|>. Qwen models have no entry (unchanged)."
+ },
+ "v9": {
+  "design": "docs/DESIGN-v9-replication-family-2026-12-08.md",
+  "alpha": 0.05,
+  "record": {"snapshot_every": 25, "max_gap_updates": 25, "curve_items": 64, "curve_samples": 4,
+             "note": "v6 rule: adapters every 25 updates, held-out curve (first 64 E_u items x 4 samples) at update 0, every kept adapter and the end; MGSM runs also store r at every point; training-batch rewards and held-out values are separate series in runs-grid/analysis/v9-records.jsonl"},
+  "olmo": {
+   "student": "allenai/Olmo-3-7B-Instruct",
+   "teacher": "allenai/Olmo-3.1-32B-Instruct",
+   "seeds": [87, 97, 117, 127, 501, 511, 521, 531],
+   "fkl_seeds": [87, 97, 117, 127],
+   "ten_units": ["mgsm-de", "mgsm-ja", "mgsm-bn"],
+   "u128": {"variant": "+u128", "updates": 128, "rollout_budget": null, "plan_responses_factor": 3.2},
+   "margin_pp": 1.0,
+   "language_margin_pp": 10.0,
+   "note": "same units, splits, lengths, LoRA, lr 1e-4, rollout budget, evaluation and recording as the Qwen grid; the OLMo 32B teacher writes the handoff targets of every unit (T-def), the 7B student gets one handoff SFT per seed; forward KL only at the grid seeds (R1 is settled in Qwen; it is the replication control here)"
+  },
+  "lowres": {
+   "units": ["mgsm-th", "mgsm-sw"],
+   "students": ["Qwen/Qwen3-0.6B", "Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B"],
+   "seeds": [501, 511, 521, 531],
+   "low": ["mgsm-bn", "mgsm-th", "mgsm-sw"],
+   "high": ["mgsm-de", "mgsm-ja"],
+   "note": "start evaluation and RL (v3 rl plan) on th and sw from the grid handoff of seeds 501-531 (that SFT has no th or sw targets; the start r is measured, not assumed); bn, de and ja come from the v8 V2 runs at the same seeds. te is not in the MGSM data of this repo (data/processed: en bn de es fr ja ru sw th zh)"
+  },
+  "tenstrong": {
+   "students": ["Qwen/Qwen3-0.6B", "Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B"],
+   "units": ["mgsm-de", "mgsm-ja", "mgsm-bn"],
+   "seeds": [87, 97, 117, 127],
+   "variant": "+tenstrong",
+   "target_samples": 16,
+   "target_r_max": 0.2,
+   "manipulation_min_pp": 30.0,
+   "margin_pp": 10.0,
+   "note": "v8 handoff+ten took the first correct T-en sample, which for de and ja was mostly written in the target language (v8: forward KL with the T-en teacher still had r 89-92 on de and ja); here the T-en teacher draws 16 samples (the first 4 are the v8 samples) and a target must be correct and have r <= 0.2 (English reasoning); same SFT updates, batch and unit mix as the grid handoff. Gate v9/gate/tenstrong: mean r(start) - r(start+tenstrong) >= 30 pp over 48 pairs, else the RL runs record skipped"
+  },
+  "lrseed": {
+   "seeds": [541, 551, 561, 571],
+   "note": "v7 lr arm-cells (rkl_sample 0.6B x 8B, rkl_sample 8B x 30B-A3B, rl 0.6B, rl 8B), each at the learning rate its v7 selection task recorded (no new selection), on four new seeds with their own grid handoff"
+  },
+  "sizelang": {
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "students": ["Qwen/Qwen3-14B"],
+   "seeds": [87, 97, 117, 127],
+   "new_seed_students": ["Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B", "Qwen/Qwen3-14B"],
+   "new_seeds": [501, 511, 521, 531],
+   "units": ["mgsm-de", "mgsm-ja", "mgsm-bn"],
+   "all_students": ["Qwen/Qwen3-0.6B", "Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B", "Qwen/Qwen3-14B"],
+   "note": "rkl_sample with the T-en teacher (30B-A3B) from the T-def handoff; controls rkl_sample T-def exist (v4/v5 at the grid seeds, v6-replicate at 501-531); 0.6B-8B at the grid seeds come from v8-cross. 0.6B has no rkl_sample T-def x 30B-A3B run at 501-531, so it is not in the new-seed set"
+  },
+  "matched": {
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "students": ["Qwen/Qwen3-0.6B", "Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B", "Qwen/Qwen3-14B"],
+   "seeds": [87, 97, 117, 127],
+   "margin_pp": 1.0,
+   "note": "CPU only: rkl_sample (v4/v5, teacher 30B-A3B) scored on the held-out curve items of the same unit (its final E_u rows restricted to the first 64 items; the evaluation seeds are the curve seeds), against rl+u128 (v6-updates) interpolated on its held-out curve at the rkl_sample run's training GPU-seconds (updates.jsonl seconds x GPUs)"
+  },
+  "lid": {
+   "repo": "cis-lmu/glotlid",
+   "revision": "e9592e0a9bc3b6f2a946de94faaa188d1dd6f522",
+   "file": "model.bin",
+   "sha256": "3b26297652e105cb63acde0fbf5aa228161528b519331e58a7c94ea9fe58474c",
+   "note": "CPU only: GlotLID (fastText format, ISO 639-3 + script labels) applied with the same sentence rule as lid.176 to the stored v8 and v9 MGSM evaluation rows; per language: r with the repo rule vs r with GlotLID, response-level language-match agreement, and the v8 test estimates recomputed with GlotLID r (measured only)"
+  }
+ }
+}

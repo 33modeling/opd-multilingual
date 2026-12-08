@@ -1,0 +1,60 @@
+\section{Tasks, Scoring and Training}
+\label{sec:setup}
+
+\subsection{Task units}
+\label{sec:units}
+Table~\ref{tab:units} lists the ten units $T_{10}$. The six math units are GSM8K~\citep{cobbe2021gsm8k} and five subjects of MATH~\citep{hendrycks2021math}. The four code units are MBPP~\citep{austin2021mbpp} and three subsets of KodCode-Light-RL-10K~\citep{xu2025kodcode}. MBPP problems show one test line in the prompt, as in its standard format. KodCode tests are pytest-style functions. We fix the Hugging Face revision and the SHA-256 hash of every source file.
+When we build the data, we drop code problems whose reference solution fails our executor and list their IDs in the data manifest. This removed 21 kc-algorithm problems and no others. We also drop two number-theory training problems whose solution has no \boxedcmd{} answer. The math pools hold 1,024 problems (gsm8k, algebra, prealgebra), 867 (number theory), 771 (counting and probability) and 870 (geometry). Table~\ref{tab:units} gives the code pools.
+
+For each seed and unit we draw three disjoint splits from the training pool with a seeded rule: $S_0$ (128 problems, shared by all seeds) for stage-0 measurement, $F$ (64) for handoff SFT and $U$ (128) for the second stage. The GSM8K pool follows the English record's rule.
+On the evaluation set $E_t$ we draw four samples per problem at temperature 1, with at most 512 new tokens for GSM8K and 768 for MATH and code, and record the truncation rate. HumanEval~\citep{chen2021codex} is a secondary record for code.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.6cm}@{}}
+\toprule
+Unit $t$ & Training pool & Evaluation $E_t$ \\
+\midrule
+gsm8k & GSM8K train & first 500 of test \\
+algebra & MATH train, algebra & first 500 of test \\
+prealgebra & MATH train, prealgebra & first 500 of test \\
+number\_theory & MATH train, number theory & first 500 of test \\
+counting\_prob. & MATH train, counting \& prob. & full test (474) \\
+geometry & MATH train, geometry & full test (479) \\
+\midrule
+mbpp & MBPP train, validation and prompt (474) & full test (500) \\
+kc-leetcode & KodCode Leetcode (733) & 250 held out \\
+kc-algorithm & KodCode Algorithm (786) & 250 held out \\
+kc-taco & KodCode Taco (691) & 250 held out \\
+\bottomrule
+\end{tabularx}
+\caption{The ten task units. Held-out KodCode problems come from the same subset and do not overlap with the training pool.}
+\label{tab:units}
+\end{table}
+
+\subsection{Scoring}
+\label{sec:metrics}
+Each response gets a strict score, a lenient score and a convention marker $c$. Appendix~\ref{app:scoring} gives the full rules.
+
+In math, the strict score (also the RLVR reward) requires a final line \textquotedblleft\ans{} $N$\textquotedblright{} with the reference answer; the lenient score also accepts the last \boxedcmd{} or the last expression, with the normalization of \citet{hendrycks2021math}. In code, the strict score requires that the first \fence{} block pass all tests; the lenient score accepts any code block or a bare \texttt{def}. The marker $\cbox$ is the fraction of responses with the final answer in \boxedcmd{}, and $\cdoc$ the fraction whose first code block has a docstring or comment.
+
+We use lenient pass@1 for the primary outcome $\text{Acc}_t$ and for verdicts. In the English record, the greedy teacher solved 1,023 of 1,319 GSM8K test problems under lenient scoring and 372 under strict scoring.
+
+Programs run in isolated processes with time and memory limits (Appendix~\ref{app:scoring}). The scorer check requires at least 98\% of reference solutions to pass and the MATH answer field to match the last \boxedcmd{} on at least 99\% of problems; it passed in every unit.
+
+\subsection{Models and methods}
+\label{sec:models}
+We use Qwen3-0.6B as the student and Qwen3-1.7B as the teacher~\citep{yang2025qwen3}. Both use the chat template with thinking disabled. The teacher stays frozen.
+We train LoRA adapters on the student's query and value projections~\citep{hu2021lora}, with rank 4, $\alpha=8$ and 573,440 trainable parameters. AdamW uses a learning rate of $10^{-4}$ and gradient clipping at 1. The English study ran on one 6\,GB GPU. The math and code runs use one H100 per run with the same training settings.
+A second pair, Qwen2.5-0.5B-Instruct as student and Qwen2.5-1.5B-Instruct as teacher~\citep{qwen2024qwen25}, repeats part of the grid (\S\ref{sec:m5}).
+
+\textbf{Handoff SFT} runs 32 updates of 8 sequences from the initial student and mixes the $F$ splits of the ten units equally. The target is the first teacher sample (temperature 1) that is correct under lenient scoring. In math we rewrite its final line as \textquotedblleft\ans{} $N$\textquotedblright. In code we keep only the code and wrap it in a single \fence{} block.
+\textbf{OPD} draws four student responses per problem, one problem per update, for 128 updates. Rollouts stop at 384 new tokens for GSM8K and 512 for MATH and code. At every sampled position, we minimize forward KL from the teacher's distribution to the student's over the full vocabulary~\citep{agarwal2023gkd}.
+\textbf{RLVR} uses GRPO with the strict reward~\citep{shao2024deepseekmath}, four responses per problem and 128 updates. If all four rewards for a problem are equal, we move to the next candidate problem, up to eight times~\citep[cf.\ dynamic sampling in][]{yu2025dapo}. The optimizer starts fresh from the handoff weights.
+\textbf{Continued SFT} is a reference arm with 128 updates of 8 verified teacher solutions.
+
+We chose the 32-update handoff from the English record. All four RLVR reruns from the 128-update SFT checkpoint finished below their start (mean $-3.61$\pp). From the 32-update checkpoint, every rerun finished above its start ($+3.84$\pp). Across four SFT seeds the mean was $+4.70$\pp{} and all four changes were positive.
+
+The student prompt in math asks for brief reasoning and a final line \textquotedblleft\ans{} $N$\textquotedblright. In code it asks for a Python function in one \fence{} block and gives the task with one MBPP test line or the KodCode function signature. Appendix~\ref{app:prompts} gives the texts.

@@ -1,0 +1,493 @@
+\section{Earlier English Experiments}
+\label{app:record}
+
+This appendix summarizes the English experiments that fixed our training settings and decision rule.
+The English record has 188 entries, and some cover several hypotheses from the same experiment. It contains 77 unsupported entries, 40 that were never run, 32 baselines or analyses without a hypothesis, 26 supported entries, 10 inconclusive entries and 3 that stopped.
+The 26 supported entries include comparisons with the initial model that later rules excluded from hypothesis testing, one conditional check, one exploratory run and post-hoc analyses.
+Toy CPU experiments, vision--language experiments and entries that never ran appear only in the full table.
+Table~\ref{tab:partI} gives the status of the five statements used in the paper, and Table~\ref{tab:rows} lists the entries we cite.
+Each entry has a grade. A means that a registered rule decided the result or that several experiments confirmed it. B means one positive result without replication. C means exploratory or post-hoc work. X means a failed replication or no verdict.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.8\linewidth, height=4.2cm,
+  ybar=0.6pt, bar width=5pt, ymin=0, ymax=80, ytick={0,20,40,60},
+  ylabel={pass@1 (\%)}, ylabel style={font=\scriptsize},
+  symbolic x coords={SS,SO,SR,SOR}, xticklabels={SFT,OPD,RLVR,{OPD then\\RLVR}},
+  xtick={SS,SO,SR,SOR}, xticklabel style={font=\scriptsize, align=center},
+  yticklabel style={font=\scriptsize},
+  legend style={font=\tiny, at={(0.02,0.98)}, anchor=north west, draw=none, fill=none, legend columns=2},
+  enlarge x limits=0.18, title={\scriptsize English experiments}, title style={yshift=-4pt}]
+\addplot[fill=black!70, draw=black] coordinates {(SS,49.55) (SO,21.95) (SR,56.65) (SOR,54.10)};
+\addplot[fill=black!20, draw=black] coordinates {(SS,53.05) (SO,54.60) (SR,58.75) (SOR,54.90)};
+\legend{answer line, last number}
+\end{axis}
+\end{tikzpicture}
+\caption{English experiments. Four pipelines start from the same SFT checkpoint and continue for 200 updates with SFT, OPD, RLVR, or OPD followed by RLVR. Each bar averages two seeds, with four samples per GSM8K test problem scored by both scorers. OPD loses the answer-line format and RLVR retains it.}
+\label{fig:a0-en}
+\end{figure}
+
+\begin{figure}[t]
+\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\small
+\textbf{Box 1: a supported result that did not replicate (English, first 400 test problems).}
+Registered hypothesis: of two verified teacher solutions per problem, SFT on the one with the lower negative log-likelihood, followed by the same RLVR, compared with SFT on the one with the higher negative log-likelihood. Four pairs: $+1.03$\pp, 4 of 4 positive, $t=3.07$, 3 degrees of freedom, $p=0.027$ (Holm-adjusted 0.055), minimum detectable effect 1.11\pp.
+Registered replication with four new seeds: $-0.89$\pp, $p=0.703$, minimum detectable effect 4.94\pp.
+All eight seeds: $+0.07$\pp, $p=0.466$, minimum detectable effect 2.21\pp.
+Among the 15 registered hypotheses about the first stage, this was the only one supported under the registered rule.}}
+\end{figure}
+
+\subsection{The answer line}
+\label{app:english-format}
+This subsection shows that forward-KL OPD copies the teacher's answer line. Three statements from the English record concern the answer line, and Table~\ref{tab:partI} gives their original status.
+
+\textbf{Statement 2 (observed in several experiments).}
+With forward-KL OPD, the student begins to end its answers as the teacher does. In a replication with two new seeds, we compared OPD after 25 SFT updates with 200 further SFT updates. Summed over the two seeds, OPD gained 73 problems under last-number scoring (95\% interval [32, 114]) and lost 974 under answer-line scoring ([$-1039$, $-909$]).
+Answer-line accuracy also fell in the replication with the base model as student ($-366$ problems), in the comparison of OPD data rules ($-7.84$\pp) and in the sampled evaluation of Figure~\ref{fig:a0-en}.
+A token-level comparison of checkpoints that differed only in stage order places much of the difference at the end of the response. The answer line made up 3.5\% of the tokens and accounted for 22--42\% of the KL divergence (8.9--22.5 times the per-token KL of the body), and the end-of-sequence token contributed another 6--10\%. \citet{yang2026eos} report length inflation in OPD from mismatched end-of-sequence tokens.
+
+\textbf{Statement 3 (registered).}
+We compared continued SFT with OPD that applies cross-entropy on the student's own answer line and forward KL elsewhere. The last-number difference of $+0.59$\pp{} ([$-0.41$, $+1.56$]) did not support superiority. In the conditional non-inferiority check on answer-line accuracy (margin $-3$\pp), the observed difference of $+3.12$\pp{} met the criterion.
+Relative to unmodified OPD, this change lowered last-number accuracy by $1.00$\pp{} ([$-1.91$, $-0.09$]) and raised answer-line accuracy by $30.75$\pp.
+The change restored the answer-line score, but the two seeds did not show a last-number advantage over continued SFT.
+
+\textbf{Statement 1 (registered, 200 problems).}
+Across five seeds, OPD followed by RLVR minus RLVR followed by OPD gave last-number differences of $-3, +2, +1, -5, -6$ problems (noise width 15). The answer-line difference averaged $+17.8$ problems and followed the final stage. Ending with 25 RLVR updates instead of OPD raised the answer-line counts by $62, 59, 41, 54, 85$ problems.
+The order hypotheses were not supported. We did not re-examine the 200-problem verdicts on the full test set or repeat the measurement with eight seeds.
+
+\subsection{Differences after a second stage}
+\label{app:english-persist}
+This subsection shows that differences created by the SFT data rarely survived the RLVR stage. Table~\ref{tab:persist} compares runs that differed in their SFT data and then went through the same RLVR stage. In 8 of 9 comparisons, the difference after SFT and the change during RLVR have opposite signs. In 7 of 9, even the final difference after RLVR has the opposite sign to the difference after SFT.
+In a separate analysis of 48 completed runs of SFT followed by RLVR, the correlation between the starting score and the subsequent change was $-0.84$.
+Noise in the starting score alone can move the first two columns in opposite directions, because the second column subtracts the start. Five comparisons also share a control, and most effects are smaller than their minimum detectable effect. We therefore treat this as exploratory (statement 5). It agrees in direction with a larger study in which SFT scores did not predict performance after RLVR~\citep{kang2025quagmires}.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.3cm}c@{}}
+\toprule
+\# & Statement & Status & Grade \\
+\midrule
+1 & Stage order changes answer-line but not last-number accuracy; the answer-line difference follows the last stage & registered, not supported (200 problems) & A \\
+2 & Forward-KL OPD moves the answer line toward the teacher's, separately from last-number change & repeated in several experiments & A \\
+3 & OPD with cross-entropy on the answer line keeps answer-line accuracy but has no last-number gain over continued SFT & registered (superiority not supported; conditional non-inferiority supported) & A \\
+4 & With RLVR, variation between repeated runs and collapse, not evaluation sampling, set the detection limit & analysis, no new training & A \\
+5 & Differences between SFT data rules at the end of SFT do not predict differences after RLVR & exploratory, post hoc & C \\
+\bottomrule
+\end{tabularx}
+\caption{Five statements drawn from the English record, with their original status.}
+\label{tab:partI}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{@{}r>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.4cm}c@{}}
+\toprule
+\# & Question & Main numbers (points, or problems out of 1,319 when integer) & Verdict & Grade \\
+\midrule
+1 & rescoring of SFT checkpoints on all 1,319 problems & 25 SFT updates minus initial model $+119$ [85, 152] / $+122$ [87, 155]; three 200-problem verdicts corrected & supported & A \\
+2 & OPD then RLVR vs.\ RLVR then OPD (200 problems) & answer line $+35/{+}35/{-}12/{-}2/{+}33$ (mean $+17.8$); last number $-3/{+}2/{+}1/{-}5/{-}6$ (mean $-2.2$) & not supported & A \\
+3 & where checkpoints that differ in stage order differ & answer line 3.5\% of tokens, 22--42\% of KL, 8.9--22.5$\times$ the body per token; end-of-sequence token 6--10\% & analysis & A \\
+4 & 25 SFT then 225 OPD updates vs.\ 225 SFT updates, new seeds & last number $+73$ [32, 114]; answer line $-974$ [$-1039$, $-909$] & supported & A \\
+5 & base-model student, 50 vs.\ 200 OPD updates & last number $+72$ [23, 121] (1,119 problems); answer line $-366$ [$-430$, $-303$] & supported & A \\
+6 & 25 SFT then 200 RLVR updates vs.\ 225 SFT updates & last number $+155$ [102, 208]; answer line $+157$ [104, 211] & supported & A \\
+7 & rescoring of the base-model verdicts with truncation taken into account & 7 of 12 verdicts change category; 200 OPD minus 200 SFT updates: $+147$ [72, 224] $\to$ $+34$ [$-33$, 102] & analysis & A \\
+8 & 100 OPD then 100 RLVR updates vs.\ 200 RLVR updates & last number $-126$ [$-179$, $-73$] & not supported (opposite) & A \\
+9 & features of training subsets vs.\ gains & OPD gain vs.\ teacher gap Spearman $+0.87$ ($n=8$), 149 uncorrected tests & exploratory & C \\
+10 & RLVR on the 32 problems with the highest $q(1-q)$ vs.\ random & $-5.1$ [$-8.3$, $-2.0$] & not supported (opposite) & A \\
+11 & OPD on the 32 problems with the largest gap vs.\ random & $+3.0$ [$+0.4$, $+5.6$]; replication cancelled & supported & B \\
+12 & SFT then OPD, OPD data rule vs.\ RLVR data rule & last number $+0.61$ [$-0.31$, $+1.54$]; answer line $-7.84$ [$-8.85$, $-6.79$] & not supported & A \\
+13 & four pipelines, sampled evaluation (full test set, four samples) & RLVR minus SFT $+5.74$ [4.59, 6.91]; OPD minus SFT $+1.58$ [0.63, 2.53], answer line $-27.63$ [$-29.22$, $-26.10$]; OPD then RLVR minus RLVR $-3.88$ & analysis & A \\
+14 & OPD with cross-entropy on the answer line vs.\ SFT & $+0.59$ [$-0.41$, $+1.56$]; answer line $+3.12$ [2.12, 4.13]; vs.\ unmodified OPD last number $-1.00$, answer line $+30.75$ & not supported; conditional check supported & A \\
+15 & premises of three earlier designs; false-positive rate & 13 of 18 RLVR runs below start; residual SD 3.32; $\approx$23\% ``supported'' at zero effect & analysis & A \\
+16 & repeated OPD and RLVR runs & OPD SD 0.44; RLVR SD 1.34/2.40/1.98, above start 0/4, 2/4, 4/4, mean $-3.61/{+}0.20/{+}3.84$ & analysis & A \\
+17 & RLVR after 32 SFT updates & $+5.06/{+}2.38/{+}4.38/{+}7.00$, mean $+4.70$ & premise met & A \\
+18 & SFT data with lower vs.\ higher negative log-likelihood, then RLVR (Box 1) & four seeds $+1.03$, $p=0.027$; replication $-0.89$, $p=0.703$; eight seeds $+0.07$, $p=0.466$ & supported; not supported & X \\
+19 & same SFT data, then OPD & $+0.66$, $p=0.214$, minimum detectable effect 2.37; OPD change from start $+0.08$ & not supported & -- \\
+20 & SFT data rules, then the same RLVR & Table~\ref{tab:persist} & not supported & C \\
+21 & RLVR change vs.\ start score, 48 runs & correlation $-0.84$ & analysis & C \\
+22 & variance and minimum detectable effect, 172 score files & SE 0.89; RLVR SD 1.96; residual SD 3.20; minimum detectable effect 7.62 (4 pairs) & analysis & A \\
+23 & RLVR on unseen vs.\ reused SFT problems & $+1.75$, $p=0.134$, minimum detectable effect 4.25 & not supported & X \\
+24 & same as 23, 8 seeds $\times$ 2 repeats & raw pair mean $-0.98$ (3 of 8 positive); the analysis failed, no verdict \pending{H15}{official verdict} & inconclusive & X \\
+\bottomrule
+\end{tabularx}
+\caption{Selected entries from the English record. For entries before the paired-run rule, brackets give 95\% problem-level bootstrap intervals. The full table contains 188 entries, and Table~\ref{tab:labels} gives the record identifier of each row.}
+\label{tab:rows}
+\end{table*}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{2pt}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xrrr@{}}
+\toprule
+Comparison (SFT data rule) & SFT end & during RLVR & after RLVR \\
+\midrule
+broad $-$ repeated problems & $-0.72$ & $+2.13$ & $+1.41$ \\
+lower $-$ higher negative log-likelihood & $+0.61$ & $+0.42$ & $+1.03$ \\
+448 $-$ 112 problems & $-3.17$ & $+5.33$ & $+2.16$ \\
+human solutions mixed in $-$ teacher only & $-14.55$ & $+8.56$ & $-5.98$ \\
+diverse $-$ lower negative log-likelihood & $+0.11$ & $-1.56$ & $-1.45$ \\
+step 48 $-$ step 32 & $+1.48$ & $-2.19$ & $-0.70$ \\
+lower negative log-likelihood $-$ random & $-0.41$ & $+2.08$ & $+1.67$ \\
+lower $-$ higher (128 SFT updates) & $+0.95$ & $-2.30$ & $-1.34$ \\
+row 2, new seeds & $+2.97$ & $-3.86$ & $-0.89$ \\
+\midrule
+H6: multilingual $-$ English-only first stage (8 seeds, descriptive) & $+2.25$ & $-0.96$ & $+0.75$ \\
+\bottomrule
+\end{tabularx}
+\caption{Nine English comparisons that changed only the SFT data before the same RLVR stage (four seeds each, points, first 400 test problems), and the multilingual H6 comparison in the last row. This is a post-hoc summary. The change during RLVR subtracts the start score in each condition, so the same starting-score noise enters the first two columns with opposite signs. Rows 2 and 4--7 share a control condition. In the H6 row the SFT checkpoints are evaluated twice with separate sampling seeds (once for the difference at the end of SFT, once as the start of the RLVR change), so its three columns do not add up.}
+\label{tab:persist}
+\end{table}
+
+\paragraph{A case in which stage order reverses.}
+In the English record, 100 OPD updates followed by 100 RLVR updates scored 126 problems below 200 RLVR updates on the full test set (two seeds summed, [$-179$, $-73$]). \citet{li2026sequential} found an advantage for OPD followed by RLVR.
+Our teacher's answer format conflicts with the answer-line reward, so their result need not hold here. We did not run RLVR after the OPD variant of statement 3, which keeps the answer line. Whether the format conflict explains the result is therefore not known.
+
+\section{Variation between Runs and Gains by Language}
+\label{app:variation}
+\begin{table}[h]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabularx}{\linewidth}{@{}Xcc@{}}
+\toprule
+Quantity (points) & English & Multilingual \\
+\midrule
+Evaluation sampling SE (400 problems) & 0.89 & -- \\
+OPD repeat SD (3 runs, full test set) & 0.44 & 1.02/0.87 \\
+RLVR repeat SD, settings a/b/c & 1.34/2.40/1.98 & 1.15/1.30 \\
+RLVR repeat SD, pooled & 1.96 & -- \\
+Paired residual SD, one condition & 3.20 & -- \\
+\midrule
+Minimum detectable effect, 4 pairs & 7.62 (4.61) & -- \\
+Minimum detectable effect, 8 pairs & 4.48 (2.73) & -- \\
+Minimum detectable effect, 8 pairs $\times$ 2 repeats & 3.17 (1.93) & -- \\
+\bottomrule
+\end{tabularx}
+\caption{Variation between repeated runs and in evaluation. English values use the first 400 test problems unless noted. Setting a starts after 128 SFT updates, setting b is setting a with 8 problems per update for 16 updates, and setting c is setting a started after 32 SFT updates. The minimum detectable effect uses a one-sided $\alpha=0.05$, power 0.8 and the distribution of paired residuals including collapsed runs. Parentheses give the value from repeat variation alone. The multilingual column gives four repeated runs each in English and Bengali (en/bn, $E_\ell$).}
+\label{tab:budget}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.62\linewidth, height=4.2cm, xmin=0, xmax=13, ymin=0, ymax=13,
+  xtick={0,4,8,12}, ytick={0,4,8,12},
+  xlabel={OPD gain (points)}, ylabel={RLVR gain (points)}, ylabel style={yshift=-6pt},
+  xlabel style={font=\scriptsize}, ylabel style={font=\scriptsize},
+  xticklabel style={font=\tiny}, yticklabel style={font=\tiny},
+  title={\scriptsize Nine languages}, title style={yshift=-4pt}]
+\addplot[domain=0:13, dashed, gray] {x};
+\addplot[only marks, mark=*, mark size=1.2pt, nodes near coords, point meta=explicit symbolic, every node near coord/.style={font=\tiny, anchor=south west, inner sep=1pt}]
+  coordinates {(0.90,3.37)[en] (3.06,4.96)[es] (4.03,6.29)[fr] (7.44,11.84)[de] (1.38,2.51)[ru] (1.28,4.13)[zh] (4.05,3.36)[ja] (2.96,4.11)[th] (3.65,4.29)[bn]};
+\end{axis}
+\end{tikzpicture}
+\caption{Last-number accuracy change from the SFT checkpoint after 128 OPD or RLVR updates, mean of four seeds per language. Points above the dashed line are languages in which RLVR gained more.}
+\label{fig:a0}
+\end{figure}
+
+\section{Pre-registration}
+\label{app:prereg}
+This appendix states what was registered, what changed after registration and what the repetition on new seeds found.
+We registered the specification in a Git tag on 2026-11-25, before the first multilingual run. The registration file contains the hypotheses, tests, inclusion checks, selection rules, 15 implementation decisions and SHA-256 hashes of the analysis code and data. The files of the baseline measurements record hashes of the results used to choose languages. Table~\ref{tab:labels} maps the labels used in this paper to the identifiers in the registration records.
+We made three changes after registration, each recorded before the affected runs. On 2026-11-26, before any result existed, translations more than four times as long as the English question began to count as missing (\S\ref{sec:data}), and the splits were redrawn. On 2026-11-27 we added dynamic sampling to RLVR (\S\ref{sec:models}) and repeated every RLVR experiment. On 2026-11-28, after we had seen the results above, we registered a confirmation study. It uses eight new seeds (401--471), and its language sets and tests were fixed before it ran. It repeats H4 on bn, th, ja and de (32 pairs) and H1b on de, ru, th and ja (32 pairs). For H1b the only manipulation check is the teacher's own-sample ratio. It repeats H3b on the nine included languages with the first four new seeds, and H6a and H6b without the precondition. Holm adjustment covers the repetitions of H4, H3b, H1b and H6a. The confirmation study adds new verdicts and does not change those for H1a--H6b.
+
+\textbf{Confirmation results.} The repetition of H4 had the same direction as H4. The English-question prompt minus the default prompt was $+1.19$\pp{} (SD 3.19, 22 of 32 pairs positive, $p=0.022$), but the Holm-adjusted $p$ over the confirmation family was 0.065, so it is not supported. The repetition of H1b was supported, with the student's target-language ratio falling by 62.2\pp{} (SD 13.3, 32 of 32, Holm-adjusted $p=1.4\times10^{-22}$). H3b did not replicate (Spearman $-0.17$, $p=0.34$). The repetitions of H6a ($+0.51$\pp, $p=0.32$, minimum detectable effect 2.87) and H6b ($+2.3$\pp, $p=0.38$) were not supported. The second model pair used Qwen2.5-0.5B-Instruct as the student and Qwen2.5-1.5B-Instruct as the teacher. OPD scored below RLVR in en ($D=-14.55$\pp; OPD $-7.88$ and RLVR $+6.67$ from the start) and in de ($-10.38$\pp; $-4.35$ and $+6.03$). Three of the en OPD runs collapsed.
+
+We use one-sided paired $t$ tests at $\alpha=0.05$ and, for H3, one-sided Spearman permutation tests, and we record Holm-adjusted $p$ values. H1 and H4 require agreement between the paired test, the direction in at least 3 of 4 languages and the seed-level result.
+The analysis code handles one-sided tests in both directions, two-sided tests and non-inferiority tests. Before each experiment we ran the full analysis on synthetic data, because a missing test direction had stopped the analysis of one English hypothesis (Table~\ref{tab:rows}, row 24).
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+Check & Criterion (action on failure) \\
+\midrule
+scorer & normalized last-number scoring agrees with unnormalized scoring on $\ge$99\% of English problems (fix scorer) \\
+inclusion & $p_\ell\ge0.05$, $q_\ell\ge0.10$, $\ge$56 verified $F$ problems (drop language; fewer than 6 left: H3 descriptive only) \\
+format & answer-line to last-number ratio $\ge0.8$ at the SFT checkpoint (extend SFT to 48 updates once, else drop) \\
+range (H3) & $\max g_\ell-\min g_\ell\ge0.15$ for H3a; $\max p_\ell-\min p_\ell\ge0.15$ for H3b (no verdict) \\
+H3 precondition & $|\bar D(\text{low }p)-\bar D(\text{high }p)|\ge4$, two languages, two seeds (descriptive only; all experiments were scheduled together, so it does not stop the main language comparison) \\
+RLVR variation & repeat SD $\le$3.0 in both languages; English 3 of 4 above start (check setup; raise seeds to 6) \\
+OPD variation & repeat SD $\le$1.5 (inspect before continuing) \\
+H1 & Latin-script mass gain $\ge$0.10 (3 of 4); teacher ratio drop $\ge$0.30 (H1b descriptive only) \\
+H4 & teacher gain from the English question $\ge$0.10 (3 of 4) (H4 descriptive only) \\
+H5 & H3a or H3b supported and $\bar D(A)-\bar D(B)\ge6$ (descriptive only) \\
+H6 & multilingual minus English-only at the end of SFT $\ge+2$ on the first evaluation, 3 of 4 seeds (descriptive only) \\
+\bottomrule
+\end{tabularx}
+\caption{Registered checks. All experiments were run. An experiment that fails a check is reported without a confirmatory verdict (\S\ref{sec:rule}).}
+\label{tab:gates}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{7.2cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Label in this paper & Identifier in the registration records \\
+\midrule
+H1a, H1b; transfer ratio; accuracy difference between teacher prompts & M1a, M1b; M1c; M1d \\
+loss decomposition by position; H2 & M2a; M2b \\
+H3a, H3b, H3c, H3d; predictor comparison; H3 precondition & M3a, M3a-p, M3b, M3c; M3d; M3 pilot \\
+H4, H5, H6a, H6b & M4, M5, M6a, M6b \\
+repetitions on new seeds of H1b, H3b, H4, H6a, H6b & C-M1b, C-M3a-p, C-M4, C-M6a, C-M6b \\
+H7, H8, H9 & Q1, Q2, Q3 \\
+two-pair comparison: sampled-token reverse KL vs.\ forward KL; vs.\ RLVR & R1; R2 \\
+two-pair comparison: full-vocabulary vs.\ sampled-token reverse KL; sampled-token reverse KL vs.\ RLVR at rank 32; gains from rank 32 & R3; R4; R5 \\
+all 15 pairs: equivalence with RLVR; slope on student size; slope on teacher size & E1; E2; E3 \\
+loss and stage: H10, H11, H12; H13a, H13b, H13c & V1, V2, V3; V4, V5, V6 \\
+forward KL; full-vocabulary reverse KL; sampled-token reverse KL & fkl; rkl\_full; rkl\_sample \\
+default, English-reasoning and English-question teacher prompts & T-def, T-en, T-priv \\
+answer-line scoring; normalized last-number scoring & strict; lenient\_norm \\
+SFT checkpoint; first-stage SFT & handoff checkpoint; handoff SFT \\
+baseline measurements; main language comparison; its default-prompt SFT reference; cross-language evaluation & blocks S0-a to S0-d; G; G-ref; G-x \\
+experiments for H1, H2, H4, H5, H6; second model pair; confirmation study & blocks I, B, K, A, W; X; C \\
+first 400 GSM8K test problems; full GSM8K test set & E400; E1319 \\
+English record, Table~\ref{tab:rows} rows 1--24 & RESCORE-SFT; ORDER-EFFECT H1, H2; TOKEN-ACT; 5.8; 5.22; 5.23; 5.24; 5.29 ORD1; SUBSET-FEATURES; 5.30 SEL6; 5.31 SEL7; 5.41 T5; A0; 5.42 X1-H1, H1f; PREMISE-1105; 5.50, 5.54; 5.63 H0; 5.66 H2, 5.70 H11; 5.60 H3; H1, H5--H10; REUSE-PRE-1117; POWER-1118; 5.73 H12; 5.75 H15 \\
+English record, Table~\ref{tab:persist} rows 1--9; Table~\ref{tab:partI} statements 1--5 & H1, H2, H5, H6, H7, H8, H9, H10, H11; P1--P5 \\
+\bottomrule
+\end{tabularx}
+\caption{Labels used in this paper and the corresponding identifiers in the registration records and the released English record.}
+\label{tab:labels}
+\end{table*}
+
+\pendingbox{REG}{table of registration time and run start time for each experiment (baseline measurements, main language comparison with its reference and cross-language runs, H1, H4, H5, H6, H2 and the second model pair), from the registration records.}
+
+The size grid and its two extensions used 912 H100 GPU-hours, and 1,807 with all later follow-ups (Appendices~\ref{app:grid} and~\ref{app:stage}).
+\pendingbox{COMPUTE}{measured H100 hours per language experiment.}
+
+\section{Design of H5}
+\label{app:m5}
+This appendix gives the design of H5, which assigns OPD or RLVR by language.
+H5 requires support for H3a or H3b and a difference of at least 6\pp{} in $\Dbar$ between the groups. Group A consists of the two non-English languages with the largest $g_\ell$. Group B consists of the two remaining languages with the highest $p_\ell$, with English eligible.
+The matched allocation trains A with OPD and B with RLVR, and the swapped allocation reverses the assignment.
+Each run alternates A and B problems for 128 updates. Both allocations use the same problems, order and update counts for OPD and RLVR. We average accuracy over the four languages and use a one-sided paired $t$ test on eight new seeds (7 degrees of freedom).
+
+Routing single prompts to OPD or RLVR has been studied~\citep{zhang2026tgopd}; we assign whole languages instead.
+The experiment ran, but its precondition did not hold. The difference in $\Dbar$ between the groups was 0.14\pp, below the required 6\pp. Descriptively, matched minus swapped was $-0.51$\pp{} (SD 1.06, 2 of 8 positive, $p=0.89$, minimum detectable effect 1.04).
+
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Hypothesis & pairs & mean (SD) & $p$ / detectable \\
+\midrule
+H4 & 16 & $+1.53$ (3.00) & 0.030 / 1.96 \\
+H5$^\dagger$ & 8 & $-0.51$ (1.06) & 0.89 / 1.04 \\
+H6a$^\dagger$ & 8 & $+1.50$ (1.44) & 0.011 / 1.41 \\
+H6b$^\dagger$ & 8 & $+6.02$ (16.09) & 0.16 / 15.74 \\
+\bottomrule
+\end{tabular}
+\caption{Confirmatory comparisons other than H1 and H3 (points; H6b in points of $r$), with the minimum detectable effect after $p$. $^\dagger$Descriptive: the experiment failed its precondition, so there is no verdict. Appendix~\ref{app:pairs} lists the individual pairs.}
+\label{tab:pairs}
+\end{table}
+
+\section{Masked OPD (H2)}
+\label{app:m2}
+This appendix reports H2, which masks the OPD loss at the positions that carry the language and the answer line.
+At the first $k$ tokens and at the answer line, it replaces the KL term of OPD with cross-entropy on the student's own sample, as in the English answer-line control (Appendix~\ref{app:english-format}). With the English-reasoning prompt, it tests non-inferiority in language consistency against the SFT checkpoint (margin $-3$\pp). It also records the accuracy difference from unmodified OPD.
+H2 was registered to run only if H1b supported transfer. The experiment ran on ru and th with four seeds, but this condition did not hold, so we report it descriptively. Relative to the SFT checkpoint, masked OPD with the English-reasoning prompt changed language consistency by $-24.6$\pp{} on average. The ru pairs stayed within the $-3$-point margin ($-2.95$ to $+1.40$), while the th pairs fell by 10.4 to 87.0\pp. Accuracy was 6.35\pp{} lower than with unmodified OPD under the same prompt (8 of 8 pairs negative).
+
+\section{Size Grid and Loss Comparisons}
+\label{app:grid}
+This appendix gives the design and further results of the size grid (\S\ref{sec:scale}) and of the two loss comparisons (\S\ref{sec:followup}).
+
+\textbf{Grid.} The grid was registered before any grid run. Students are Qwen3-0.6B, 1.7B, 4B, 8B and 14B, and teachers are Qwen3-1.7B, 4B, 8B, 14B and 30B-A3B, with thinking disabled. For each task and seed, the 30B-A3B teacher samples four solutions on the task's $F$ problems (112 for the four multilingual tasks, 64 for the others), and first-stage SFT uses the verified ones. OPD and RLVR train on the task's 128 $U$ problems. Responses are sampled at temperature 1 with at most 512 new tokens. Evaluation uses four samples per problem with at most 768 new tokens (multilingual tasks and GSM8K) or 1,024 (MATH and code). For GSM8K, the $F$ and $U$ problems of a seed exclude the problems used for the multilingual tasks of that seed, because all 1,024 pool problems come from the GSM8K training set.
+H7 fits $D\sim\ln S+\ln(T/S)$ with random intercepts for task and for each combination of student, task and seed. All teachers of one student, task and seed share one RLVR run and one start. The $\ln S$ coefficient is tested against a $t$ distribution with 3 degrees of freedom, since $\ln S$ varies only across the five students. H8 fits OPD accuracy $\sim\ln T$ with student fixed effects and the same random intercepts, over the students with at least two teachers. H9 fits the difference between the English-reasoning and the default prompt $\sim\ln S$ with random intercepts for task and for each combination of student and seed. For each student--teacher pair we also report $D$ with a two-sided paired $t$ test over its 36 paired comparisons. The grid used 459 GPU-hours.
+
+\textbf{Two-pair comparison.} This comparison was registered after the grid and before any of its runs. \citet{yang2025qwen3} do not state the direction of their divergence, and the best divergence depends on the task~\citep{agarwal2023gkd}. For a response $x_{1:n}$ with student probabilities $p$ and teacher probabilities $q$ at each position, the three OPD losses, averaged over positions, are
+the forward KL $\sum_v q(v)\,(\log q(v)-\log p(v))$;
+the full-vocabulary reverse KL $\sum_v p(v)\,(\log p(v)-\log q(v))$, with gradients through $p$;
+and the sampled-token reverse KL $-a_t\log p(x_t)$ with $a_t=\log q(x_t)-\log p(x_t)$ held fixed.
+The forward KL weights tokens by the teacher's probabilities, and the two reverse forms weight them by the student's.
+Responses come from the current policy with one update per batch, so the importance ratio in \citet{lu2025onpolicy} equals one. The expected gradient of the sampled-token loss over $x_t\sim p$ equals the gradient of the full-vocabulary loss at that position. In other words, the sampled-token loss is an unbiased one-sample estimate of the full-vocabulary loss gradient. We checked this numerically against the exact expectation.
+The rank-32 adapter ($\alpha=32$) covers the query, key, value, output, gate, up and down projections. The first-stage adapter is kept as a separate fixed term in 32-bit precision rather than merged into the 16-bit weights, where rounding would remove much of a small update, and the new adapter is initialized at zero. The rank-32 conditions also save the adapter at the first update at which the cumulative number of responses reaches 128 (32 updates for OPD). At that point, the rank-32 sampled-token reverse KL was 1.67\pp{} above the start and rank-32 forward-KL OPD 3.44\pp{} below it (both students, nine tasks).
+Tests use the 72 paired comparisons from the two student--teacher pairs and give a verdict only when all of them are present. Because the tasks of one student and seed share a start, we also report an exact sign-flip test over the eight student--seed means, which does not decide verdicts. The comparison used 266 GPU-hours (725 for the grid and this comparison together).
+RL with LoRA can match full fine-tuning even at rank 1, while supervised learning on large datasets can exceed LoRA capacity~\citep{schulman2025lora}. Our adapter has rank 4 on two projections. The new conditions (Table~\ref{tab:v4}), for the 1.7B and 8B students with the 30B-A3B teacher, share the start, problems, order, sampling seeds and 512-response budget of their counterparts in Table~\ref{tab:grid} and form three sets. The first trains OPD with the sampled-token and with the full-vocabulary reverse KL. The second trains the sampled-token reverse KL, forward-KL OPD and RLVR with the rank-32 adapter, added to the fixed first-stage adapter. The third trains the three methods at learning rates $3\times10^{-5}$ and $3\times10^{-4}$ (1.7B student, three tasks, two seeds). The two primary predictions, that the sampled-token reverse KL scores above forward-KL OPD and above RLVR, are one-sided paired $t$ tests with Holm adjustment over the two. The three secondary tests, Holm-adjusted together, compare the full-vocabulary with the sampled-token reverse KL (two-sided), the sampled-token reverse KL with RLVR at rank 32, and the gains of these two methods from rank 32.
+The difference between the sampled-token reverse KL and forward-KL OPD had SE 0.49 and was positive in 71 of 72 pairs; the difference from RLVR had SE 0.23, and its cluster sign-flip test gave $p=0.004$. The full-vocabulary reverse KL scored 0.41\pp{} above the sampled-token version (Holm $p=0.006$; answer-line Holm $p=0.35$). The sampled-token reverse KL ended above the start for both students ($+2.69$ and $+1.66$\pp). Rank 32 changed forward-KL OPD by less than 0.5\pp{} and lowered RLVR ($-1.65$ and $-0.61$\pp). At rank 32 the sampled-token reverse KL scored 2.25\pp{} above RLVR under last-number scoring (Holm $p=0.006$; answer-line Holm $p=0.35$). At the best of three learning rates, the sampled-token reverse KL reached 80.0, RLVR 79.0 and forward-KL OPD 73.6. The gain of the sampled-token reverse KL from rank 32 exceeded that of RLVR by 1.71\pp{} (Holm $p=0.014$). This was supported under last-number but not under answer-line scoring (Holm $p=0.35$), and it comes mainly from the drop of RLVR at rank 32.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{1.7pt}
+\begin{tabular}{@{}lc|cccc|ccc@{}}
+\toprule
+ & & \multicolumn{4}{c|}{rank 4 (Table~\ref{tab:grid})} & \multicolumn{3}{c}{rank 32, all layers} \\
+Student & start & {\scriptsize Forward} & {\scriptsize Sampled} & {\scriptsize Full} & {\scriptsize RLVR} & {\scriptsize Forward} & {\scriptsize Sampled} & {\scriptsize RLVR} \\
+\midrule
+1.7B & 65.7 & 61.7 & 68.4 & 69.1 & 67.8 & 62.1 & 69.2 & 66.1 \\
+8B & 82.6 & 80.5 & 84.3 & 84.3 & 83.8 & 80.4 & 84.6 & 83.2 \\
+\bottomrule
+\end{tabular}
+\caption{Two-pair comparison with the 30B-A3B teacher: last-number accuracy over nine tasks and four seeds (36 runs per entry). Forward: forward-KL OPD. Sampled, Full: reverse KL on the sampled token or over the full vocabulary.}
+\label{tab:v4}
+\end{table}
+
+\textbf{All 15 pairs.} The extension of the sampled-token reverse KL to the other 13 pairs was registered after the two-pair comparison and before any of its runs. The new runs use the rank-4 adapter, learning rate, problems, order and sampling seeds of the forward-KL runs, and the runs of the two-pair comparison are reused. The equivalence test averages the difference from RLVR over the teachers of each student, task and seed, because these share one RLVR run and one start; this gives 180 values, and the test takes the larger $p$ of two one-sided $t$ tests against $-1$ and $+1$ point. The two slope tests use the models of H7 and H8 with the sampled-token reverse KL in place of forward-KL OPD. The three tests are Holm-adjusted together, and verdicts require all 540 paired comparisons. An exact two-sided sign-flip test of zero mean over the 20 student--seed means, which does not decide verdicts, gave $p=0.001$ under last-number and $p=0.68$ under answer-line scoring. The unadjusted $p$ values of the slope tests were 0.0225 ($\ln S$) and 0.012 ($\ln T$) under last-number scoring. The registered interpretation states that a mean difference above the margin is reported as exploratory. Table~\ref{tab:v5full} lists every pair under both scorings. The extension used 187 GPU-hours (912 for the grid and its two extensions). With the 1.7B student a run took 0.26 GPU-hours with the sampled-token reverse KL and 0.21 with RLVR.
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}ll|cccc|rccr|cccc|rccr@{}}
+\toprule
+ & & \multicolumn{8}{c|}{last-number scoring} & \multicolumn{8}{c}{answer-line scoring} \\
+Student & Teacher & start & Forw. & RLVR & Rev. & Rev.$-$RLVR & $p$ & $p_{\text{eq}}$ & Rev.$-$Forw. & start & Forw. & RLVR & Rev. & Rev.$-$RLVR & $p$ & $p_{\text{eq}}$ & Rev.$-$Forw. \\
+\midrule
+0.6B & 1.7B & 37.7 & 39.3 & 40.5 & 45.2 & $+4.62$ & .001 & .996 & $+5.82$ & 34.7 & 24.3 & 39.6 & 33.3 & $-6.34$ & .103 & .916 & $+8.98$ \\
+0.6B & 4B & 37.7 & 36.3 & 40.5 & 44.2 & $+3.69$ & .043 & .933 & $+7.96$ & 34.7 & 35.1 & 39.6 & 43.7 & $+4.14$ & .028 & .955 & $+8.68$ \\
+0.6B & 8B & 37.7 & 37.6 & 40.5 & 46.8 & $+6.22$ & $<$.001 & 1.000 & $+9.15$ & 34.7 & 35.1 & 39.6 & 45.8 & $+6.20$ & $<$.001 & 1.000 & $+10.69$ \\
+0.6B & 14B & 37.7 & 37.6 & 40.5 & 46.5 & $+5.99$ & $<$.001 & 1.000 & $+8.91$ & 34.7 & 36.3 & 39.6 & 45.8 & $+6.22$ & $<$.001 & 1.000 & $+9.56$ \\
+0.6B & 30B-A3B & 37.7 & 38.3 & 40.5 & 46.3 & $+5.74$ & $<$.001 & 1.000 & $+7.96$ & 34.7 & 34.9 & 39.6 & 44.6 & $+4.98$ & $<$.001 & .999 & $+9.65$ \\
+1.7B & 4B & 65.7 & 57.4 & 67.8 & 67.5 & $-0.29$ & .814 & .284 & $+10.08$ & 55.9 & 56.3 & 67.2 & 66.8 & $-0.39$ & .754 & .312 & $+10.47$ \\
+1.7B & 8B & 65.7 & 60.4 & 67.8 & 68.3 & $+0.52$ & .341 & .191 & $+7.92$ & 55.9 & 57.6 & 67.2 & 66.9 & $-0.26$ & .663 & .114 & $+9.35$ \\
+1.7B & 14B & 65.7 & 63.0 & 67.8 & 68.3 & $+0.51$ & .317 & .168 & $+5.32$ & 55.9 & 61.3 & 67.2 & 67.1 & $-0.08$ & .895 & .059 & $+5.84$ \\
+1.7B & 30B-A3B & 65.7 & 61.7 & 67.8 & 68.4 & $+0.59$ & .159 & .163 & $+6.70$ & 55.9 & 57.4 & 67.2 & 66.4 & $-0.77$ & .199 & .345 & $+9.05$ \\
+4B & 8B & 79.6 & 75.8 & 81.5 & 80.3 & $-1.27$ & .030 & .683 & $+4.48$ & 77.7 & 73.9 & 81.4 & 78.8 & $-2.57$ & .001 & .980 & $+4.91$ \\
+4B & 14B & 79.6 & 79.1 & 81.5 & 82.4 & $+0.88$ & $<$.001 & .304 & $+3.34$ & 77.7 & 77.7 & 81.4 & 81.9 & $+0.55$ & .097 & .084 & $+4.20$ \\
+4B & 30B-A3B & 79.6 & 77.2 & 81.5 & 82.2 & $+0.63$ & .015 & .068 & $+4.97$ & 77.7 & 71.7 & 81.4 & 80.7 & $-0.70$ & .255 & .308 & $+8.98$ \\
+8B & 14B & 82.6 & 82.3 & 83.8 & 84.7 & $+0.89$ & .001 & .341 & $+2.34$ & 80.3 & 81.3 & 83.4 & 84.3 & $+0.82$ & .013 & .278 & $+2.98$ \\
+8B & 30B-A3B & 82.6 & 80.5 & 83.8 & 84.3 & $+0.50$ & .030 & .014 & $+3.78$ & 80.3 & 75.8 & 83.4 & 82.4 & $-1.03$ & .109 & .519 & $+6.64$ \\
+14B & 30B-A3B & 86.2 & 83.7 & 87.0 & 87.3 & $+0.30$ & .169 & .001 & $+3.61$ & 85.5 & 80.3 & 86.8 & 84.1 & $-2.70$ & .097 & .855 & $+3.79$ \\
+\bottomrule
+\end{tabular}
+\caption{All 15 student--teacher pairs under both scorings (nine tasks, four seeds, 36 runs per entry). Start: SFT checkpoint. Forw.: forward-KL OPD. Rev.: sampled-token reverse-KL OPD. $p$: two-sided paired $t$ test of the difference from RLVR over 36 pairs. $p_{\text{eq}}$: equivalence test with a margin of 1\pp{} for the single pair, not used for verdicts.}
+\label{tab:v5full}
+\end{table*}
+
+\textbf{New seeds and RLVR budgets.}\label{app:budget} This follow-up (\S\ref{sec:followup}) was registered after the extension to all 15 pairs and before any of its runs. It has three parts. First, it repeats the sampled-token reverse KL and RLVR for the 1.7B, 4B, 8B and 14B students on four new seeds; the equivalence test uses margins of $\pm1$ point and the same averaging over teachers as the extension (360 paired comparisons). Second, it trains RLVR for 128 updates on the grid seeds, with the prompts, order and sampling seeds of RLVR with 512 responses, so RLVR draws more responses (1,299 to 2,690 per run). Third, it trains both methods with 2,048 responses for the 0.6B and 1.7B students with the 30B-A3B teacher, on nine tasks and two seeds. The follow-up used 756 runs, all with held-out curves every 25 updates.
+On the new seeds the sampled-token reverse KL was equivalent to RLVR within 1 point under last-number scoring (difference $0.00$\pp, SE 0.20, Holm $p<0.001$). Under answer-line scoring equivalence was not shown ($-1.20$\pp, SE 0.36).
+RLVR with 128 updates scored 1.33\pp{} above RLVR with 512 responses (answer-line $+1.54$; both Holm $p<0.001$). It used 1,299 to 2,690 responses and 0.58 to 1.13 GPU-hours per run. Against this stronger RLVR, the sampled-token reverse KL was non-inferior with a 1-point margin under last-number scoring ($0.00$\pp, Holm $p<0.001$) but not under answer-line scoring ($-1.75$\pp).
+With 2,048 responses, the sampled-token reverse KL still scored above RLVR for the 0.6B student ($+4.54$\pp, Holm $p=0.001$). For the 1.7B student the difference was $-0.07$\pp{} ($p=0.89$) under last-number and $-2.33$\pp{} ($p=0.019$) under answer-line scoring.
+
+\textbf{The answer-line gap.} This follow-up was registered after the previous one and before its runs, with answer-line scoring as the primary score. The primary family (three tests, Holm-adjusted) contains the truncation test, the test of the added answer-line reward against RLVR and the learning-rate test. The secondary family (five tests) repeats them under last-number scoring and compares the added reward with OPD without it and with RLVR trained for 128 updates. The truncation test raises the training limit to the evaluation limit (1,024 tokens for number theory and algebra, 768 for MGSM Bengali) for both methods with the 4B student and 8B teacher, and compares the change in the OPD--RLVR difference over three tasks and four new seeds (12 pairs). The same change for the 0.6B student and 1.7B teacher was measured but not tested. The added reward uses weight 1 on RLVR's group-normalized answer-line advantage. Learning rates were chosen from $3\times10^{-5}$, $10^{-4}$ and $3\times10^{-4}$ by the mean answer-line score on $S_0$ over nine tasks and two seeds, and tested on four other seeds. The follow-up used 468 runs, all with held-out curves.
+\textbf{Truncation.} On the three tasks with the most truncation, 20 to 49\% of the 4B student's OPD training responses were cut at 512 tokens, against 16 to 31\% for RLVR. Raising the training limit to the evaluation limit for both methods (4B student, 8B teacher) changed the difference by $+2.67$\pp{} (SE 3.78, Holm $p=0.50$, 12 pairs), so truncation was not shown to cause the gap.
+\textbf{Answer-line signal.} We added RLVR's group-normalized answer-line reward to the sampled-token advantage in the three pairs where the sampled-token reverse KL trailed RLVR by more than 2 points under answer-line scoring (Table~\ref{tab:v5}). Under answer-line scoring, the combined loss scored 2.85\pp{} below RLVR (Holm $p=0.99$, 108 pairs) and 1.02\pp{} above the same loss without the reward (Holm $p=0.24$). Against RLVR trained for 128 updates, it scored 4.57\pp{} lower (Holm $p<0.001$), while under last-number scoring it scored 1.68\pp{} above RLVR (Holm $p<0.001$). Training on both signals at once did not close the gap, in line with the interference reported by \citet{li2026sequential}.
+\textbf{Learning rate.} Each method chose one of three learning rates on $S_0$ with separate seeds. The sampled-token reverse KL chose $10^{-4}$, the rate used throughout, in both pairs (0.6B with 8B and 8B with 30B-A3B). RLVR chose $10^{-4}$ for the 0.6B and $3\times10^{-4}$ for the 8B student. On four new seeds the sampled-token reverse KL scored 2.44\pp{} above RLVR under answer-line scoring (Holm $p=0.003$; sign-flip test over student--seed means $p=0.13$) and 3.08\pp{} above it under last-number scoring. Because OPD kept its rate, this repeats the earlier result for these two pairs on new seeds. It does not show that another learning rate helps OPD.
+
+\section{Loss, Stage and Reasoning Language}
+\label{app:stage}
+This experiment (\S\ref{sec:stage}) was registered after the answer-line follow-up and before any of its runs. It uses the 30B-A3B teacher, the 0.6B, 1.7B, 4B and 8B students and the three non-English grid tasks (de, ja, bn). The value is the student's target-language ratio $r$ on the final evaluation (points); accuracy is secondary. It adds three sets of runs. First, the sampled-token reverse KL with the English-reasoning teacher, started from the default-prompt SFT checkpoint (grid seeds, 48 runs); the forward-KL runs with both prompts and the reverse-KL runs with the default prompt already existed. Second, a first-stage SFT on English-reasoning solutions for the three tasks (default-prompt solutions for the other six, same updates, problems and order), its start evaluation and RLVR from it (grid seeds, 48 runs). Third, RLVR of the 0.6B student on seeds 501--531, which completes RLVR after the default-prompt SFT on four seeds not used before (12 runs). All 108 runs saved the adapter and a held-out curve every 25 updates.
+The primary family (Holm over three) contains H10, a one-sided paired $t$ test of [forward KL (default) $-$ forward KL (English)] $-$ [reverse KL (default) $-$ reverse KL (English)], and H11 and H12, two one-sided tests of equivalence within $\pm10$ points between $r$ after RLVR and $r$ at its start, after the default-prompt and after the English-reasoning SFT. H12 required the English-reasoning SFT to lower $r$ by at least 30 points. The secondary family (Holm over three) contains equivalence of the reverse KL with the two prompts within $\pm10$ points (H13a), a larger RLVR change in bn than in de and ja (H13b, two-sided) and the accuracy difference of the reverse KL between prompts (H13c, two-sided). Each test uses 48 student--task--seed pairs (16 for H13b), with an exact sign-flip test over the 16 student--seed means that does not decide verdicts.
+
+\textbf{Results.} H10 was supported ($+17.11$\pp, SE 3.61, $p=1.0\times10^{-5}$, Holm $3.1\times10^{-5}$; sign-flip $p<10^{-4}$). H11 was not shown ($-9.64$\pp, SE 3.43, Holm $p=0.92$); the one-sided test for a decrease gave $p=0.004$ (sign-flip $p<0.001$), which is outside the registered family. The English-reasoning SFT lowered $r$ by 18.97\pp, below the required 30, so H12 has no verdict; RLVR after it lowered $r$ by a further 19.96\pp. H13a was not shown ($+9.48$\pp, Holm $p=0.64$), H13b gave $-23.00$\pp{} ($p=0.026$, Holm 0.079) and H13c $-0.25$\pp{} (Holm 0.64). Table~\ref{tab:stage} gives the differences by student and by task. Every effect is largest in bn. The reverse-KL transfer grew with student size, from 1.24\pp{} for the 0.6B to 21.52\pp{} for the 8B student; this trend was not registered. In the earlier 0.6B multilingual study, an exploratory comparison of existing runs gave a decrease in $r$ of 21.1\pp{} under RLVR (90 runs) and an increase of 2.5\pp{} under forward-KL OPD with the default prompt (110 runs). The grid with all its follow-ups used 1,807 measured H100 GPU-hours.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}l|ccc|cc@{}}
+\toprule
+ & \multicolumn{3}{c|}{default $-$ English prompt} & \multicolumn{2}{c}{RLVR $-$ start} \\
+ & SFT & Forw. & Rev. & default & English \\
+\midrule
+0.6B & 11.6 & 27.7 & 1.2 & $-2.6$ & $-17.5$ \\
+1.7B & 22.3 & 25.5 & 4.1 & $-24.7$ & $-24.8$ \\
+4B & 29.5 & 26.5 & 11.1 & $-10.7$ & $-24.0$ \\
+8B & 12.5 & 26.5 & 21.5 & $-0.5$ & $-13.6$ \\
+\midrule
+de & 10.8 & 5.9 & $-0.4$ & $-2.2$ & $-15.0$ \\
+ja & 6.5 & 7.2 & 0.0 & $-1.8$ & $-6.5$ \\
+bn & 39.6 & 66.6 & 28.8 & $-25.0$ & $-38.4$ \\
+\midrule
+all & 19.0 & 26.6 & 9.5 & $-9.6$ & $-20.0$ \\
+\bottomrule
+\end{tabular}
+\caption{Target-language ratio $r$ (points), 30B-A3B teacher. Left: default minus English-reasoning prompt, for the first-stage SFT and for forward-KL (Forw.) and sampled-token reverse-KL (Rev.) OPD. Right: RLVR minus its start, after the default-prompt SFT (seeds 501--531) and after the English-reasoning SFT (grid seeds). Rows by student average three tasks (12 pairs); rows by task average four students (16 pairs).}
+\label{tab:stage}
+\end{table}
+
+\section{Number Normalization}
+\label{app:norm}
+\begin{enumerate}[leftmargin=*,itemsep=0pt,topsep=2pt]
+\item Apply Unicode NFKC to turn full-width digits and symbols into their half-width forms.
+\item Map Bengali, Thai, Devanagari and Arabic-Indic digits to ASCII. Leave Chinese numerals and numbers spelled out as words unchanged.
+\item Strip spaces, narrow no-break spaces and apostrophes between digits.
+\item Interpret the final number twice, first with comma grouping and a decimal period, then with period grouping and a decimal comma. Reject readings that break three-digit grouping. Accept the answer if a remaining reading matches the reference within absolute tolerance $10^{-4}$.
+\item Strip currency symbols, units and percent signs before extracting the number.
+\item For answer-line scoring, apply rules 1--5 only after the last \ans{}. NFKC maps a full-width \# to \#.
+\item For each language and condition, record the difference from a last-number score that skips rules 2 and 4. Count responses for which the two readings in rule 4 disagree and only one is correct, which bounds how often the rule can give extra credit.
+
+\end{enumerate}
+\pendingbox{NORM}{per-language accuracy under answer-line scoring, normalized last-number scoring, last-number scoring without rules 2 and 4, and last-number scoring after dropping the unfinished last line of truncated responses, for the initial student and teacher (baseline measurements), and the rule-4 disagreement counts.}
+
+\section{Language Identification Validation}
+\label{app:lid}
+A person annotates 50 responses per language and decides whether each response reaches the target-language threshold ($r\ge0.5$). We report agreement with the automatic labels, and languages below 90\% agreement are left out of the primary analysis of $r$.
+For Japanese we count kana and kanji together. We also record whether kana appears, which helps distinguish responses that look Chinese.
+
+\pendingbox{LID}{agreement per language (50 responses each), with responses drawn from the baseline measurements and from the H1 experiment.}
+
+\section{Prompts}
+\label{app:prompts}
+The student always gets the prompt below with the chat template and thinking disabled. \texttt{\{question\}} is in the question language, and \texttt{\textbackslash n} denotes a line break.
+\begin{quote}\raggedright\small\ttfamily
+\{question\}\textbackslash n\allowbreak Explain your reasoning briefly. End your response with \#\#\#\# followed by the final numeric answer.
+\end{quote}
+
+\textbf{Teacher prompts.}
+The default prompt is the student prompt unchanged.
+The English-reasoning prompt is the same prompt preceded by this system message:
+\begin{quote}\raggedright\small\ttfamily
+Write your reasoning in English, even when the question is in another language.
+\end{quote}
+The English-question prompt is one user message. It contains the question, a blank line, the line \texttt{The same problem in English:}, the English question and the student instruction. If the question is already in English, it equals the default prompt.
+
+\textbf{Baseline prompt checks.} We add one of the following lines after the student instruction:
+\texttt{Write your reasoning in English.} (reason in English);
+\texttt{Write your reasoning in \{language\}.} with the name of the question language (reason in the question language), so that $a_\ell$ is the accuracy difference between the two;
+\texttt{End your response with a line of the form "\#\#\#\# N", where N is only the final number.} (format control);
+\texttt{Write your reasoning in the same language as the question.} (language control).
+
+\section{Full Pair Values}
+\label{app:pairs}
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & en & es & fr & de & ru & zh \\
+\midrule
+$p_\ell$ & .59 & .43 & .40 & .34 & .36 & .46 \\
+$q_\ell$ (default) & .85 & .74 & .72 & .67 & .66 & .72 \\
+$q_\ell$ (English question) & .85 & .83 & .81 & .79 & .81 & .82 \\
+$g_\ell$ & .24 & .30 & .32 & .33 & .29 & .25 \\
+$r^S_\ell$ & .98 & .77 & .77 & .79 & .91 & .62 \\
+\midrule
+ & ja & th & bn & sw & & \\
+\midrule
+$p_\ell$ & .26 & .24 & .10 & -- & & \\
+$q_\ell$ (default) & .56 & .55 & .42 & .10 & & \\
+$q_\ell$ (English question) & .79 & .80 & .79 & .79 & & \\
+$g_\ell$ & .29 & .30 & .32 & -- & & \\
+$r^S_\ell$ & .84 & .87 & .39 & -- & & \\
+\bottomrule
+\end{tabular}
+\caption{Baseline measurements on $S_0$ (256 problems, four samples). $p_\ell$ is the answer-line solve rate of the student at the SFT checkpoint, $q_\ell$ the teacher's last-number accuracy, $g_\ell=q_\ell-p_\ell$ with $p_\ell$ recomputed under last-number scoring, and $r^S_\ell$ the student's target-language ratio at the SFT checkpoint. Swahili was excluded after first-stage SFT.}
+\label{tab:stage0}
+\end{table}
+
+\pendingbox{PAIRS}{all (language, seed) pair values for H1a, H1b, H4 and H2; per-language $\bar D_\ell$, $p_\ell$, $g_\ell$ for H3; seed pairs for H5, H6a, H6b; with pair SD, minimum detectable effect at that SD, opposite-direction test, Holm-adjusted $p$, answer-line accuracy and last-number pass@4.}
+\pendingbox{G-x}{cross-language evaluation: English OPD and RLVR runs of the main language comparison evaluated in the four H1 languages.}
+
+\section{Collapse and Truncation}
+\label{app:collapse}
+In the English experiments, responses of the base-model student repeated the answer line until the 512-token limit, and accounting for truncation changed 7 of 12 verdicts.
+For each multilingual condition we report the mean length, the fraction cut off at 512 tokens and the number of responses with an \ans{} line. We also record collapse, defined as ending more than 6\pp{} below the start.
+Conditions with more than 10\% truncation are rescored with last-number scoring after the unfinished last line of each truncated response is dropped.
+
+\pendingbox{COLLAPSE}{per-condition truncation rate, collapse count and sensitivity to dropping unfinished last lines, for all experiments.}

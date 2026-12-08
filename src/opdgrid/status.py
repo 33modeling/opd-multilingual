@@ -62,7 +62,22 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v8-ten", "v8 RL after T-en SFT", "tasks (training + its evaluation)"),
           ("v8-ten-curve", "v8 RL T-en curve", "held-out curves"),
           ("v8-control", "v8 added controls", "tasks (training + its evaluation)"),
-          ("v8-control-curve", "v8 control curve", "held-out curves"))
+          ("v8-control-curve", "v8 control curve", "held-out curves"),
+          ("v9-olmo-setup", "v9 OLMo setup", "tasks (OLMo 32B targets, handoff SFT, start evaluation)"),
+          ("v9-olmo", "v9 OLMo arms", "tasks (training + its evaluation)"),
+          ("v9-olmo-curve", "v9 OLMo curve", "held-out curves"),
+          ("v9-lowres-setup", "v9 th/sw start", "evaluations"),
+          ("v9-lowres", "v9 RL th/sw", "tasks (training + its evaluation)"),
+          ("v9-lowres-curve", "v9 th/sw curve", "held-out curves"),
+          ("v9-strong-setup", "v9 English SFT setup", "tasks (English-only T-en targets, handoff SFT, start evaluation)"),
+          ("v9-strong-gate", "v9 SFT check", "gate (CPU; fails = RL skipped)"),
+          ("v9-strong", "v9 RL after Eng SFT", "tasks (training + its evaluation)"),
+          ("v9-strong-curve", "v9 Eng-SFT curve", "held-out curves"),
+          ("v9-lr-setup", "v9 lr new-seed setup", "tasks (targets, handoff SFT, start evaluation)"),
+          ("v9-lr", "v9 lr* new seeds", "tasks (training + its evaluation)"),
+          ("v9-lr-curve", "v9 lr* curve", "held-out curves"),
+          ("v9-size", "v9 rKL T-en sizes", "tasks (training + its evaluation)"),
+          ("v9-size-curve", "v9 size curve", "held-out curves"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}
 ALIVE_SECONDS = 90     # workers rewrite their heartbeat every 15 s
@@ -190,6 +205,8 @@ def parts_of(t):
         return None, seed, "targets"
     if parts[0] == "v7":              # design v7 learning-rate selection (CPU): one line under the grid
         return None, None, "lr select"
+    if parts[0] == "v9":              # design v9 gate (CPU): one line under the grid
+        return None, None, "gate"
     if parts[0].startswith("handoff"):   # handoff, handoff+ten (design v8: SFT on T-en targets)
         return parts[1], seed, "SFT" + parts[0][len("handoff"):]
     if parts[0].startswith("start"):
@@ -730,6 +747,12 @@ def grid_lines(model, width):
     if select:
         text, style = grid_cell(select)
         lines.append("   v7 learning-rate choice on S0  " + paint(text, style))
+        for k, v in cell_counts(text).items():
+            drawn[k] += v
+    gate = [r for r in records if r["col"] == "gate"]
+    if gate:
+        text, style = grid_cell(gate)
+        lines.append("   v9 English-SFT check (gate)  " + paint(text, style))
         for k, v in cell_counts(text).items():
             drawn[k] += v
     students = sorted({r["student"] for r in records if r["student"]}, key=size_key)

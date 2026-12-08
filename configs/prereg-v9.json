@@ -1,0 +1,128 @@
+{
+ "name": "prereg-v9",
+ "date": "2026-12-08",
+ "design": "docs/DESIGN-v9-replication-family-2026-12-08.md",
+ "registered_before_any_run": true,
+ "after": "the v3-v8 queue finished (9,048/9,048 tasks, report 2026-12-08 07:57 KST, code 0b1f1ec on the cluster, 1,807 measured GPU-hours, 0 failed); every v3-v8 result is known; no v9 task has run",
+ "question": "does what v4-v8 found hold in a second model family (OLMo 3) and on new seeds, does the reverse-KL teacher-language transfer grow with student size, does RL keep English after an SFT that really reasons in English, is the RL drift larger in low-resource languages, and how do reverse-KL OPD and RLVR compare at equal training GPU-hours",
+ "blocks": {
+  "v9-olmo": "OLMo 3 7B Instruct student, OLMo 3.1 32B Instruct teacher (same tokenizer.json), seeds 87-127 and 501-531; 32B T-def targets, 7B handoff SFT and start per seed; rl, rl+u128, rkl_sample on 9 units x 8 seeds, fkl at the grid seeds, rkl_sample T-en on mgsm-de/ja/bn x 8 seeds; 276 runs",
+  "v9-lr": "v7 lr arm-cells at seeds 541-571, lr read from the v7 selection tasks; 144 runs, with their 30B-A3B targets, handoff and starts",
+  "v9-size": "rkl_sample T-en (30B-A3B): 14B at seeds 87-127, 1.7B-14B at seeds 501-531; 60 runs",
+  "v9-strong": "16-sample T-en targets, keep a correct sample with r <= 0.2; handoff+tenstrong; start+tenstrong; gate v9/gate/tenstrong (mean r(start) - r(start+tenstrong) >= 30 pp over 48 pairs); rl+tenstrong 48 runs only if the gate passed, else skipped",
+  "v9-lowres": "start and RL on mgsm-th, mgsm-sw, 0.6B-8B, seeds 501-531; 32 runs",
+  "matched": "CPU: rkl_sample (curve items) vs rl+u128 interpolated at equal training GPU-seconds",
+  "lid": "CPU: GlotLID (cis-lmu/glotlid e9592e0a, model.bin sha256 3b262976...) r next to the repo r on v8/v9 MGSM rows"
+ },
+ "dropped": {
+  "te": "not in the MGSM data of this repo",
+  "OLMo 2 1B student": "different tokenizer.json (vocab 100352)",
+  "0.6B at seeds 501-531 in sizelang": "no rkl_sample T-def x 30B-A3B control at those seeds",
+  "OLMo fkl at seeds 501-531": "cost; R1 settled in Qwen, OLMo fkl is a replication control at the grid seeds"
+ },
+ "recording": "v6 rule for every v9 run (adapters every 25 updates, curve at 0, every kept adapter and the end); MGSM runs store r at every point; runs-grid/analysis/v9-records.jsonl keeps train_batch (training-batch rewards, train_r) and heldout_eval / heldout_eval_full (held-out accuracy, r) as separate series, missing points without values, fails when a measured MGSM held-out point has no r; runs skipped by the gate are counted separately; run.sh runs tests_grid -k 'v6 or v7 or v8 or v9' before starting workers",
+ "tests": {
+  "olmo primary (Holm 3)": {
+   "O1": "TOST +-1 pp, lenient rkl_sample - rl, 72 pairs",
+   "O2": "one-sided greater, lenient rkl_sample - fkl, 36 pairs",
+   "O3": "two-sided, strict rkl_sample - rl, 72 pairs"
+  },
+  "olmo secondary (Holm 3)": {
+   "O4": "two-sided, lenient rkl_sample - rl+u128, 72",
+   "O5": "TOST +-10 pp, r(rkl T-def) - r(rkl T-en), 24",
+   "O6": "one-sided greater, lenient rl - start, 72"
+  },
+  "lrseed (Holm 2)": {
+   "L1": "two-sided, strict rkl_sample - rl at the v7-selected lr, new seeds, 72",
+   "L2": "same, lenient"
+  },
+  "sizelang": {
+   "S1": "one-sided greater t over 12 (unit x seed) OLS slopes of r(rkl T-def) - r(rkl T-en) on log2 size, 0.6B-14B, seeds 87-127"
+  },
+  "sizelang-new": {
+   "S2": "S1 at seeds 501-531, 1.7B-14B"
+  },
+  "tenstrong": {
+   "T1": "TOST +-10 pp, r(rl+tenstrong) - r(start+tenstrong), 48; not run if the gate failed"
+  },
+  "lowres": {
+   "W1": "two-sided, per (student, seed) mean dr(bn, th, sw) - mean dr(de, ja), seeds 501-531, 16"
+  },
+  "matched (Holm 2)": {
+   "M1": "non-inferiority margin 1 pp, lenient, 180",
+   "M2": "same, strict"
+  },
+  "rule": "a family has verdicts only when every registered pair of every test in it is present; sensitivity: exact sign-flip on cluster means"
+ },
+ "cost": "2,057 tasks; dry-run 1,972 planned GPU-hours; by measured unit costs (design 8) about 650 GPU-hours, OLMo assumed (no measurement yet)",
+ "versions": "no change: torch 2.7.1, transformers 5.14.1 (olmo3 supported; tiny Olmo3 models run the whole OPD/RL/eval/curve path in tests_grid)",
+ "sha256": {
+  "docs/DESIGN-v9-replication-family-2026-12-08.md": "876b699851dedbc5dc2cb9bc088bf7763441df7c0a09e10969a0bd1882d88ef9",
+  "configs/v9.json": "08e93cfc0bc72228cd457b8c017c2bd3778f5a98dcdd1cf2a4f6968d20b5f8ce",
+  "configs/v8.json": "a6113a624d9bc3f3a0f6806085a93670638b6640584500eb6d4b9030230095bc",
+  "configs/v7.json": "7d9b02d0a455c0adc9cace4775f1c9e7f4ab0e0a5a4340dcd8a681f3bd50f12e",
+  "configs/v6.json": "75fb93572f7596b8a60a05833cd34da08592432d78807b450ee821ce3e72d455",
+  "configs/v5.json": "74c6ba03763299d9d0a1dffa4fa5ce12cd230c16ec26f93d1ba1c7a6b53715ec",
+  "configs/v4.json": "ff1217df5cc940ba0c0eefa4d30597afe5f0c4b126c184ed4078b217155bc556",
+  "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
+  "configs/grid-h100.json": "e29ba50a75e67c3ae93fb78736c5b6eb67bc231b2a7f812e02a1bf692280a635",
+  "data/processed/processed.json": "d3002ead945f25a9429c67a528a6afcbfa2ccba574e6a239d2c5eeb07a61167d",
+  "data/processed/manifest.json": "dc32a786856d68e07a5aeafe24c82094b254aae910e0594b086dc0d9bb6f1cf0",
+  "mathcode/data/processed/processed.json": "3492813b35eb0b9e55ee0eb975afe0b1caa1eda5760d78e4c54606e26ec4d230",
+  "mathcode/data/processed/manifest.json": "28882d0f998080c2020c990ea12a1fa1dd0961075054e1ddc2c4cf505adbef43",
+  "src/opdgrid/v9.py": "7061c6b7d2c69b29fe19eefc587ae486c1849223846d056a15015de412eed5b9",
+  "src/opdgrid/v8.py": "37c0ab125c8b63f6498dfe5c50357d7f2a67bb090ea33ebcf5d9bf2afed36080",
+  "src/opdgrid/v7.py": "5f93f0da026e46c6d7b38ff8e7bb1ecbae553c66f3ce822fc9e1049d472de1e0",
+  "src/opdgrid/v6.py": "5ea7069f074b6598a10ecccbe7fc6f46bb6452b6f036b2dfa1c0d1aaeead2550",
+  "src/opdgrid/grid.py": "baf9bea7b4a479080ae4d162e83107d59340baa59e8f89c9f70e32bc01050756",
+  "src/opdgrid/train.py": "dc7df0bb57824a1560d2371a805459b27afd816475de640d25a7b9e5119bfe1f",
+  "src/opdgrid/runtime.py": "07df0fc585ec3ea2018d9275fd230d281bd8c5ee207ded9331ba94c914a4e52e",
+  "src/opdgrid/measure.py": "1980f913fc678fc38434a020aee670e6160938ee64afa59e45ea36c53a3f9b4a",
+  "src/opdgrid/data.py": "fdecd77442ed00ff69c369eeaa99ab4c6197bce401ce823c38adb58103982679",
+  "src/opdgrid/analysis.py": "f70a3d329137dafaef9905d42f9e774b0d7b5c8a465ea2ebdaf836b812b77ded",
+  "src/opdgrid/diagnose.py": "cac966bbd0e1ad531970655fd19c4a1d62d4b1a11f2fceddfc3d16f294bf24dd",
+  "src/opdgrid/v4.py": "d44a1b49279eac61ac2ad36416af4d96801630bd5106aaefd3d4448c8813951f",
+  "src/opdgrid/v5.py": "c74d2d40a0c980a50fdeb4dadfced0007feaf360ce888bfbc76bad0635772d12",
+  "src/opdgrid/stats.py": "3c34df3109aa19937eb08e26c98f8ad164167a4b86d9dbbdf7abcb293a5f4d0b",
+  "src/opdgrid/status.py": "2cdee3beb6aff21909fb6c4a85dcef1d7f5c4a1b6e42fd03218017cb3d68ab7f",
+  "src/opdgrid/cli.py": "b12d2e147e68d7362cee0b101ed2bc84b2c93b291ab5cbe57fe51fe73a23508d",
+  "src/opdgrid/models.py": "cecd2ec8974554d3eb5ccbbe1cfec49dc4938bbb0871f7127f8a9d10d6917094",
+  "src/opdgrid/tasks/__init__.py": "079968489102aa4d8e03336d6db7b19fe080995f9a0f1c27bce24026ba370f1e",
+  "src/opdgrid/tasks/langid.py": "2fff27134afeeb05bd111104672318339bb4738bf7b9c631b6e36e03348993e9",
+  "scripts/grid/run.sh": "4cd1dceedc526b5d3da0305d48753259cd6927da482a407b728fdd3aa6bf86e4"
+ },
+ "v8_unchanged": {
+  "changed_files": [
+   "src/opdgrid/v8.py",
+   "src/opdgrid/v7.py",
+   "src/opdgrid/v6.py",
+   "src/opdgrid/grid.py",
+   "src/opdgrid/runtime.py",
+   "src/opdgrid/analysis.py",
+   "src/opdgrid/diagnose.py",
+   "src/opdgrid/v4.py",
+   "src/opdgrid/v5.py",
+   "src/opdgrid/status.py",
+   "src/opdgrid/cli.py",
+   "scripts/grid/run.sh"
+  ],
+  "note": "files of configs/prereg-v8.json whose sha256 changed: v9 tasks, gate task and skip propagation, English-only target filter and sample count, OLMo tag, per-model chat template and stop tokens (grid.py, runtime.py; no Qwen model has settings), v9 blocks on the status screen, the v9 command, v9 blocks skipped by the v3-v8 analyses and diagnose, run.sh v9 actions. The v3-v8 queue, every v3-v8 training plan and the v3-v8 registered analyses (v3, v4, v4s, v5, v5s, v6, v6s, v7, v8) on synthetic E_u records written for every evaluation task of the queue (v9 ones included) are identical between origin/main 69d2fa6 (configs v4-v8) and this code (configs v4-v9): tests_grid/test_grid.py::registration_fingerprint(exclude=('v9',), later=('v7', 'v8')), checked by test_prereg_fingerprint_designs_3_to_8_unchanged_with_v9; the v7_unchanged digests of configs/prereg-v8.json also hold with v9 present",
+  "fingerprint": {
+   "tasks": 9048,
+   "queue": "3a3028e9daeaf46171d7e6b1e132a807da7cbe900da3702f74e4d1898d54b669",
+   "plans": "db265cccafd1ffb25da15339dcd774a236a1dbacad39fb15c7cfb54d85df59c5",
+   "n_plans": 2976,
+   "analyses": {
+    "v3": "ad8e798b03dca70ca283a1f4a8ddee885a644d7fe554c915ca55aedb27e2b2b1",
+    "v4": "4550478e2016c613a6fcf5eb54855e0af3d98cbdec9edc9bb71a8021e0a5df31",
+    "v4s": "df434dbbbaf785b748fddb07be86def25362db8126c27648e384c6f076eb1c18",
+    "v5": "fac61c0fce2329ffa7eb39568e2ec5938c35f7ef31095c5272e59b450d2b9151",
+    "v5s": "bc3470f8389682185655feceda563c1380d1a8dc20c99917edf7f99e752c74ec",
+    "v6": "b8652b57dc80c45ce24ac460e6fce7b8e2e0b66f2d342cd549b67675ccc6c783",
+    "v6s": "25a95fce066a5b64e8561087877a9eb04fa7201295a5c58abae49d091a8dad0c",
+    "v7": "3c37a4e5d74549b16d8c599af0b660c30bb5875880dc91ab2bfdfc53f42b5ea7",
+    "v8": "195d3185774c8df0495e037aee4757c70d029db3837de01dafb061c2f0689296"
+   }
+  }
+ }
+}

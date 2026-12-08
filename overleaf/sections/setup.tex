@@ -1,0 +1,60 @@
+\section{Experimental Setup}
+\label{sec:setup}
+This section gives the models, data, scorers, baseline measurements and statistical tests shared by all experiments; \S\ref{sec:scale} adds the larger models.
+
+\subsection{Models and methods}
+\label{sec:models}
+For RQ1--RQ3 the student is Qwen3-0.6B and the teacher is Qwen3-1.7B~\citep{yang2025qwen3}. Both use the chat template with thinking disabled, and the teacher is frozen.
+We train LoRA adapters of rank 4 ($\alpha=8$, 573,440 trainable parameters) on the student's query and value projections~\citep{hu2021lora}. We use AdamW, a learning rate of $10^{-4}$ and gradient clipping at 1. Each run uses one GPU (6\,GB for the English experiments, an H100 for the multilingual ones).
+
+\textbf{SFT.} The teacher generates solutions at temperature 1 with at most 384 tokens. We keep the solutions with the correct answer and rewrite the final line as \textquotedblleft\ans{} $N$\textquotedblright.
+
+\textbf{OPD.} We sample four student responses per problem, also with at most 384 tokens. At every sampled position, with student distribution $p$ and teacher distribution $q$ over the vocabulary, we minimize the forward KL $\sum_v q(v)(\log q(v)-\log p(v))$~\citep{agarwal2023gkd}. This loss pushes the student to give probability to every token that the teacher finds likely.
+
+\textbf{RLVR.} We use GRPO~\citep{shao2024deepseekmath}. The reward requires a correct answer line. Each update uses one problem with four responses, and the optimizer state is reinitialized at the SFT weights.
+After registration, because 47 to 91 percent of RLVR updates had four responses with equal reward and the registered check on RLVR variation failed, we added dynamic sampling~\citep{yu2025dapo}: such an update moves to the next of up to eight candidate problems. We reran every RLVR experiment and keep the earlier results (Appendix~\ref{app:prereg}). As a result, RLVR samples more responses per update than OPD. The language experiments compare equal numbers of updates, and the size grid (\S\ref{sec:scale}) compares equal numbers of sampled responses.
+
+\textbf{Two stages.} The second stage lasts 128 updates. It starts from a checkpoint saved after 32 SFT updates of 8 sequences each, which we call the SFT checkpoint. In the English experiments, RLVR improved from this checkpoint but not from one after 128 SFT updates (Table~\ref{tab:rows}, rows 16--17).
+
+\subsection{Data and languages}
+\label{sec:data}
+The English data come from GSM8K~\citep{cobbe2021gsm8k}, with 7,473 training and 1,319 test problems. We sample four responses per test problem at temperature 1 with up to 512 new tokens, on the full test set or on its first 400 problems.
+
+MGSM8KInstruct translates the GSM8K training problems into nine languages~\citep{chen2023mathoctopus}. We use the ten languages it shares with the evaluation sets: English (en), Spanish (es), French (fr), German (de), Russian (ru), Chinese (zh), Japanese (ja), Thai (th), Swahili (sw) and Bengali (bn). We write $L_{10}$ for this set and use the ISO 639-1 codes in tables and figures.
+A translation counts as missing if it is more than four times as long as the English question, which holds for 77 of the 66,085 translations. Of the 1,024 problems in our English pool, 906 have a usable translation in all ten languages. Adding 118 further GSM8K training problems by the same seeded rule gives a pool $P$ of 1,024 problems in all ten languages.
+
+The baseline set $S_0$ of 256 problems is drawn from $P$ once for all seeds. For each seed we draw two disjoint sets from the rest of $P$: 112 problems ($F$) for first-stage SFT and 128 ($U$) for the second stage. Each set contains the same problems in every language.
+The evaluation set $E_\ell$ for language $\ell$ combines the 250 human-translated problems of MGSM~\citep{shi2022mgsm} with the first 250 problems of MSVAMP~\citep{chen2023mathoctopus}. We draw four responses per problem at temperature 1 with up to 512 new tokens and average the scores on the two sets.
+We use the original MGSM, not the revision that corrects translation errors and ambiguous problems~\citep{peter2025mind}.
+
+\subsection{Scoring}
+\label{sec:metrics}
+We use two scorers. Answer-line scoring, which is also the RLVR reward, compares the number after the last \ans{} with the reference. Last-number scoring ignores the format and checks the last number anywhere in the response. The two differ when the teacher ends with \textquotedblleft\ans{} Final Answer: $N$\textquotedblright. With greedy decoding on GSM8K, the teacher solves 1,023 of the 1,319 test problems under last-number scoring and 372 under answer-line scoring. Accuracy is pass@1. We give differences in accuracy and in the language ratio in percentage points (points).
+
+In the multilingual experiments, both scorers first normalize numbers, including native digits, full-width forms and both readings of decimal separators (Appendix~\ref{app:norm}). Normalized last-number accuracy is the outcome of all statistical tests. Answer-line scoring decides whether a single problem counts as solved.
+
+The target-language ratio $r$ is the fraction of the reasoning written in the question language. We compute it on the text before the last \ans{}, after removing digits, formulas and markup. For zh, ja, ru, th and bn we use Unicode script membership. For es, fr, de and sw we identify the language of each sentence with fastText and weight by sentence length~\citep{joulin2017bag,joulin2016fasttextzip}.
+We also record language-consistent accuracy (correct and $r\ge 0.5$) and the line-level pass rate of \citet{marchisio2024confusion}. Appendix~\ref{app:lid} compares $r$ with human labels.
+
+\subsection{Baseline measurements and language inclusion}
+\label{sec:stage0}
+Before multilingual training, we draw four samples per problem on $S_0$ for each language $\ell$ and measure five quantities. The first is the answer-line solve rate $p_\ell$ of the student at the SFT checkpoint. The second is the teacher's last-number accuracy $q_\ell$ under each of the three teacher prompts (\S\ref{sec:m1} and \S\ref{sec:m4}). The third is the gap $g_\ell = q_\ell - p_\ell$, the teacher's accuracy advantage, with $p_\ell$ recomputed under last-number scoring. The fourth is how often student and teacher reason in the target language ($r^S_\ell$ and $r^T_\ell$). The fifth is the student's accuracy difference $a_\ell$ between instructions to reason in English and in the question language~\citep[a replication of][]{tam2025language,saji2025lingua}.
+In English and in the language with the lowest $p_\ell$, we also measure variation between repeated runs (Table~\ref{tab:budget}) and sensitivity to the scoring rules (Appendix~\ref{app:norm}).
+
+A language is excluded if $p_\ell<0.05$, if $q_\ell<0.10$, if fewer than 56 of the 112 $F$ problems have a verified teacher solution, or if the ratio of answer-line to last-number accuracy at the SFT checkpoint stays below 0.8 (Appendix~\ref{app:prereg}).
+H3a requires a spread $\max g_\ell-\min g_\ell\ge 0.15$ across the included languages. With fewer than six languages, H3 is reported without a verdict. The languages for H1 and H4--H6 are chosen from these measurements alone.
+
+\textbf{Results.}
+The scorer check passed (agreement 0.9985 on 2,000 responses). Swahili was excluded because only 14 to 22 of the 112 $F$ problems per seed had a verified teacher solution (threshold 56). The other nine languages passed every inclusion check, with answer-line to last-number ratios of 0.94--0.99 at the SFT checkpoint. Table~\ref{tab:stage0} gives the measured values. The range of $g_\ell$ was 0.09, below the 0.15 required for H3a. The range of $p_\ell$ was 0.49.
+\pending{S0-b}{$a_\ell$ and one-line prompt controls}
+
+\subsection{Hypotheses and statistical tests}
+\label{sec:rule}
+We registered six hypotheses about language (H1--H6, \S\ref{sec:conventions}--\S\ref{sec:persistence}), three about model size (H7--H9, \S\ref{sec:scale}) and four about loss and stage (H10--H13, \S\ref{sec:stage}). Each is stated where it is tested.
+
+In each paired comparison, both conditions start from the same checkpoint and use the same problems, order and sampling seed.
+Each confirmatory hypothesis is tested with a one-sided paired $t$ test at $\alpha=0.05$. We report Holm-adjusted $p$ values next to the verdict, together with the SD of the paired differences and the minimum detectable effect at that SD. Runs that end more than 6\pp{} below their starting score are kept (Appendix~\ref{app:collapse}).
+
+This rule comes from our earlier English experiments (Appendix~\ref{app:record}), where variation between RLVR runs set a minimum detectable effect of 7.62\pp{} for four paired runs and a bootstrap over problems declared about 23\% of null comparisons supported (Table~\ref{tab:budget}).
+
+The hypotheses and preconditions of each experiment were registered before it ran (Appendix~\ref{app:prereg}, Table~\ref{tab:gates}). All experiments follow the baseline measurements of \S\ref{sec:stage0}. An experiment that fails its precondition is reported descriptively, outside the confirmatory tests and the Holm adjustment. Verdicts use the registered seeds and languages. Unsupported results are given with their minimum detectable effect.

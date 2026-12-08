@@ -54,6 +54,10 @@ class Runtime:
             raise ValueError("nothing to load")
         first = models["student"] if load_student else models["teacher"]
         self.tokenizer = AutoTokenizer.from_pretrained(first, local_files_only=local, revision=rev(first))
+        if models.get("template_from"):   # design v9: one chat template for a model family (see Context.runtime)
+            source = AutoTokenizer.from_pretrained(models["template_from"], local_files_only=local,
+                                                   revision=rev(models["template_from"]))
+            self.tokenizer.chat_template = source.chat_template
         two = gpus >= 2 and self.device.type == "cuda" and torch.cuda.device_count() >= 2
         if gpus >= 2 and self.device.type == "cuda" and not two:
             raise RuntimeError("this task needs 2 GPUs; set CUDA_VISIBLE_DEVICES to two devices for its worker")
@@ -85,6 +89,10 @@ class Runtime:
         eos = {self.tokenizer.eos_token_id}
         config_eos = getattr((self.student or self.teacher).generation_config, "eos_token_id", None)
         eos |= set(config_eos if isinstance(config_eos, list) else [config_eos])
+        for token in models.get("stop_tokens") or ():   # design v9: extra end-of-turn tokens of a model family
+            ids = self.tokenizer.convert_tokens_to_ids(token)
+            if isinstance(ids, int) and ids != self.tokenizer.unk_token_id:
+                eos.add(ids)
         self.eos = sorted(e for e in eos if e is not None)
         self.pad_id = self.tokenizer.pad_token_id if self.tokenizer.pad_token_id is not None else self.eos[0]
         self.chunk = int(settings.get("vocab_chunk", 64))

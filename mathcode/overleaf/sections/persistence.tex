@@ -1,0 +1,16 @@
+\section{What Remains after the Second Stage}
+\label{sec:persistence}
+
+Appendix~\ref{app:english} lists nine English comparisons that changed only the SFT data before the same RLVR stage. In 8 of 9, the difference after SFT and the change during RL had opposite signs (exploratory).
+
+\textbf{M6.}
+One arm ($W$) uses math and code units for the handoff SFT. The other ($N$) uses math units only. The update count and order are the same. Both arms then run the same 128 RLVR updates on the gsm8k problems $U_{\text{gsm8k}}$.
+\textbf{M6a} predicts that the $(W-N)$ difference in code accuracy, averaged over mbpp and kc-leetcode, is larger after SFT than after RLVR. \textbf{M6b} tests the same contrast for the rate at which code responses follow the \fence{} block format.
+We use eight seeds and a one-sided paired $t$ test (df 7).
+Two independent evaluation seeds give the post-SFT difference and the RLVR start score, so the two quantities do not share evaluation noise.
+
+The pilot must show a mean $(W-N)$ code-accuracy difference of at least $+2$\pp{} after SFT, positive in 3 of 4 seeds, on the start-score evaluation.
+The check failed. Adding code units to the handoff SFT did not change code accuracy at the SFT end: the pilot difference was 0.0\pp{} on average, positive in 2 of 4 seeds. M6a and M6b are records. Over eight seeds, the $(W-N)$ code-accuracy difference was 0.00\pp{} after SFT and $-0.42$\pp{} after RLVR (contrast $+0.42$\pp, $p=0.12$, MDE 0.91). The format contrast was $+0.21$\pp{} ($p=0.22$).
+
+\textbf{G-x.} Training on one domain changed accuracy on the other by less than 2\pp{} in every direction (record; Appendix~\ref{app:gx}).
+A boundary case for stage order from the English record is in Appendix~\ref{app:boundary}.

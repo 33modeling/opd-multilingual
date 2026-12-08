@@ -57,8 +57,12 @@ def load_config(path=None, overrides=None):
 
 
 def tag(model):
-    """Short directory tag of a model: "Qwen/Qwen3-30B-A3B" -> "30b-a3b", "Qwen/Qwen3-0.6B" -> "0.6b"."""
-    return model.split("/")[-1].split("-", 1)[1].lower()
+    """Short directory tag of a model: "Qwen/Qwen3-30B-A3B" -> "30b-a3b", "Qwen/Qwen3-0.6B" -> "0.6b"; another model
+    family keeps its family name (design v9: "allenai/Olmo-3-7B-Instruct" -> "olmo-3-7b-instruct")."""
+    name = model.split("/")[-1]
+    if name.lower().startswith("olmo"):
+        return name.lower()
+    return name.split("-", 1)[1].lower()
 
 
 def task(id, block, kind, deps=(), hours=0., gpus=1, **params):
@@ -159,7 +163,23 @@ class Context:
                     rev = ensure(repo, revisions.get(repo), log=getattr(self, "log", print))
                     if rev:
                         revisions[repo] = rev
+            # design v9 (another model family): per-model settings; "template_from" renders every prompt of the runtime
+            # with one model's chat template (the 32B OLMo teacher and the 7B OLMo student ship different default
+            # system lines), "stop_tokens" are extra end-of-turn tokens; the Qwen models have none (unchanged)
+            ms = self.cfg.get("model_settings") or {}
+            first = student if student is not None else teacher
+            template_from = (ms.get(first) or {}).get("template_from")
+            stop = sorted({x for m in (student, teacher) if m for x in (ms.get(m) or {}).get("stop_tokens", [])})
+            if template_from and template_from != first:
+                self.report(stage=f"model {template_from}")
+                rev = ensure(template_from, revisions.get(template_from), log=getattr(self, "log", print))
+                if rev:
+                    revisions[template_from] = rev
             models = {"student": student, "teacher": teacher, "revisions": revisions}
+            if template_from and template_from != first:
+                models["template_from"] = template_from
+            if stop:
+                models["stop_tokens"] = stop
             settings = dict(self.cfg["runtime"], lora=lora) if lora else self.cfg["runtime"]
             frozen_state = None
             if frozen is not None:
@@ -284,7 +304,8 @@ def build_queue(ctx):
                             hours=eval_hours(cfg, s, u, passk["samples"], eval_items(ctx, u, passk["items"]))))
     out = out + v4_tasks(ctx) + v6_tasks(ctx)
     out = out + v7_tasks(ctx, {t["id"] for t in out})
-    return out + v8_tasks(ctx, {t["id"] for t in out})
+    out = out + v8_tasks(ctx, {t["id"] for t in out})
+    return out + v9_tasks(ctx, {t["id"] for t in out})
 
 
 # ================================================================ design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md)
@@ -934,6 +955,242 @@ def v8_tasks(ctx, have=()):
     return out
 
 
+# ================================================================ design v9 (docs/DESIGN-v9-replication-family-2026-12-08.md)
+def v9_runs(cfg):
+    """Every v9 training run as a dict (block, method, objective, condition, student, teacher, unit, seed, start,
+    variant, language, plus updates / rollout_budget / lr_select / gate). Queue order: olmo, lowres, tenstrong,
+    lrseed, sizelang.
+      v9-olmo     a second model family (OLMo 3: 7B student, 32B teacher), its own targets / SFT / start, then
+                  rl, rl+u128, rkl_sample and fkl (T-def) on every unit and rkl_sample with the T-en teacher (MGSM)
+      v9-lowres   RL at seeds 501-531 on two more low-resource MGSM languages (th, sw) from the grid handoff
+      v9-strong   RL after a handoff SFT on English-only T-en targets (v8 V3 rerun), gated by the manipulation check
+      v9-lr       the v7 seed-B arms (each at the lr picked on S0 in v7) on four new seeds
+      v9-size     rkl_sample with the T-en teacher for the 14B student (grid seeds) and at seeds 501-531"""
+    V = cfg.get("v9") or {}
+    g, tr = cfg["grid"], cfg["train"]
+    out = []
+
+    def add(block, method, s, t, u, seed, start, *, objective=None, condition=None, variant="", language=False,
+            **extra):
+        if t is not None and model_size(t) <= model_size(s):
+            raise ValueError(f"v9: teacher {t} is not larger than {s}")
+        out.append({"block": block, "method": method, "objective": objective, "condition": condition,
+                    "student": s, "teacher": t, "unit": u, "seed": seed, "start": start, "variant": variant,
+                    "language": language, **extra})
+
+    O = V.get("olmo")
+    if O:
+        s, t, S = O["student"], O["teacher"], tag(O["student"])
+        U = O["u128"]
+        for seed in O["seeds"]:
+            h = f"handoff/{S}/s{seed}"
+            for u in g["units"]:
+                mg = u.startswith("mgsm-")
+                add("v9-olmo", "rl", s, None, u, seed, h, language=mg)
+                add("v9-olmo", "rl", s, None, u, seed, h, variant=U["variant"], language=mg,
+                    updates=int(U["updates"]), rollout_budget=U.get("rollout_budget"))
+                add("v9-olmo", "opd", s, t, u, seed, h, objective="rkl_sample", condition="T-def", language=mg)
+                if seed in O["fkl_seeds"]:
+                    add("v9-olmo", "opd", s, t, u, seed, h, objective="fkl", condition="T-def", language=mg)
+                if u in O["ten_units"]:
+                    add("v9-olmo", "opd", s, t, u, seed, h, objective="rkl_sample", condition="T-en", language=True)
+    L = V.get("lowres")
+    if L:
+        for s in L["students"]:
+            for u in L["units"]:
+                for seed in L["seeds"]:
+                    add("v9-lowres", "rl", s, None, u, seed, f"handoff/{tag(s)}/s{seed}", language=True)
+    T = V.get("tenstrong")
+    if T:
+        for s in T["students"]:
+            for u in T["units"]:
+                for seed in T["seeds"]:
+                    add("v9-strong", "rl", s, None, u, seed, v9_strong_handoff(s, seed), variant=T["variant"],
+                        language=True, gate=V9_GATE)
+    F = V.get("lrseed")
+    if F:
+        lr = cfg["v7"]["lr"]
+        overlap = set(F["seeds"]) & (set(g["seeds"]) | set(lr["seeds_a"]) | set(lr["seeds_b"]))
+        if overlap:
+            raise ValueError(f"v9.lrseed.seeds {sorted(overlap)} are not new seeds")
+        for arm, s, t in lr["arm_cells"]:
+            method = "rl" if arm == "rl" else "opd"
+            for u in g["units"]:
+                for seed in F["seeds"]:
+                    add("v9-lr", method, s, t if method == "opd" else None, u, seed, f"handoff/{tag(s)}/s{seed}",
+                        objective=None if method == "rl" else arm, condition=None if method == "rl" else "T-def",
+                        variant=lr["variant_selected"], lr_select=v7_select_id(arm, s, t))
+    Z = V.get("sizelang")
+    if Z:
+        for s in Z["students"]:
+            for seed in Z["seeds"]:
+                for u in Z["units"]:
+                    add("v9-size", "opd", s, Z["teacher"], u, seed, f"handoff/{tag(s)}/s{seed}",
+                        objective="rkl_sample", condition="T-en", language=True)
+        for s in Z["new_seed_students"]:
+            for seed in Z["new_seeds"]:
+                for u in Z["units"]:
+                    add("v9-size", "opd", s, Z["teacher"], u, seed, f"handoff/{tag(s)}/s{seed}",
+                        objective="rkl_sample", condition="T-en", language=True)
+    return out
+
+
+V9_GATE = "v9/gate/tenstrong"
+
+
+def v9_strong_handoff(student, seed):
+    return f"handoff+tenstrong/{tag(student)}/s{seed}"
+
+
+def v9_run_id(a):
+    if a["method"] == "rl":
+        return f"rl{a['variant']}/{tag(a['student'])}/{a['unit']}/s{a['seed']}"
+    return (f"opd/{tag(a['student'])}/{tag(a['teacher'])}/{a['condition']}+{a['objective']}{a['variant']}"
+            f"/{a['unit']}/s{a['seed']}")
+
+
+def v9_setup_tasks(ctx, have):
+    """Targets, handoff SFT, start evaluations and the gate that the v9 runs need and no earlier design provides:
+    OLMo targets (32B teacher) and handoff of every OLMo seed; the grid handoff of the new lr seeds; the English-only
+    T-en targets, their handoff, starts and the manipulation gate (tenstrong); start evaluations on the new
+    low-resource units."""
+    cfg = ctx.cfg
+    V, g, E, Tt, e = cfg["v9"], cfg["grid"], cfg["eval"], cfg["teacher_targets"], cfg["estimates_hours"]
+    made, out = set(have), []
+
+    def items_of(u):
+        return cfg["splits"]["mgsm" if u.startswith("mgsm-") else "mathcode"]["F"]
+
+    def target(block, teacher, u, seed, suffix="", **extra):
+        id = f"targets/{tag(teacher)}/{u}/s{seed}{suffix}"
+        if id not in made:
+            samples = int(extra.get("samples") or Tt["samples"])
+            out.append(task(id, block, "teacher_targets",
+                            hours=e["teacher_per_1000_responses"] * items_of(u) * samples / 1000 * size_factor(cfg, teacher),
+                            teacher=teacher, unit=u, seed=seed, **extra))
+            made.add(id)
+        return id
+
+    def handoff(block, s, seed, id=None, sources=None):
+        id = id or f"handoff/{tag(s)}/s{seed}"
+        if id not in made:
+            ht = g["handoff_teacher"]
+            sources = sources or {}
+            deps = [sources.get(u) or target(block, ht, u, seed) for u in g["units"]]
+            extra = {"target_tasks": dict(sources)} if sources else {}
+            out.append(task(id, block, "train", deps=deps,
+                            hours=e["sft_32x8"] * size_factor(cfg, s) * cfg["train"]["handoff"]["updates"] / 32,
+                            plan="handoff", student=s, seed=seed, units=g["units"], **extra))
+            made.add(id)
+        return id
+
+    def start(block, s, seed, u, h, prefix="start", language=False):
+        id = f"{prefix}/{tag(s)}/s{seed}/{u}"
+        if id not in made:
+            extra = {"language": True} if language else {}
+            out.append(task(id, block, "eval", deps=[h],
+                            hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))),
+                            student=s, adapter=h, unit=u, samples=E["samples"], **extra))
+            made.add(id)
+        return id
+
+    O = V.get("olmo")
+    if O:
+        for seed in O["seeds"]:
+            sources = {u: target("v9-olmo-setup", O["teacher"], u, seed) for u in g["units"]}
+            h = handoff("v9-olmo-setup", O["student"], seed, sources=sources)
+            for u in g["units"]:
+                start("v9-olmo-setup", O["student"], seed, u, h, language=u.startswith("mgsm-"))
+    L = V.get("lowres")
+    if L:
+        for s in L["students"]:
+            for seed in L["seeds"]:
+                h = f"handoff/{tag(s)}/s{seed}"
+                if h not in made:
+                    raise ValueError(f"v9.lowres: {h} is not in the queue (the grid handoff of seeds 501-531 comes "
+                                     "from designs v6/v7)")
+                for u in L["units"]:
+                    start("v9-lowres-setup", s, seed, u, h, language=True)
+    T = V.get("tenstrong")
+    if T:
+        pairs = []
+        for s in T["students"]:
+            for seed in T["seeds"]:
+                ht = g["handoff_teacher"]
+                sources = {u: target("v9-strong-setup", ht, u, seed, "/T-en-strong", condition="T-en",
+                                     samples=int(T["target_samples"]), target_r_max=float(T["target_r_max"]))
+                           for u in T["units"]}
+                h = handoff("v9-strong-setup", s, seed, v9_strong_handoff(s, seed), sources)
+                for u in T["units"]:
+                    b = start("v9-strong-setup", s, seed, u, h, prefix="start+tenstrong", language=True)
+                    a = f"start/{tag(s)}/s{seed}/{u}"
+                    if a not in made:
+                        raise ValueError(f"v9.tenstrong: the T-def start {a} is not in the queue")
+                    pairs.append([a, b])
+        out.append(task(V9_GATE, "v9-strong-gate", "gate", deps=sorted({x for p in pairs for x in p}), hours=0.001,
+                        pairs=pairs, threshold_pp=float(T["manipulation_min_pp"]),
+                        rule="mean over students x units x seeds of r(start) - r(start+tenstrong) >= threshold; "
+                             "else every rl+tenstrong run, its evaluation and curve record skipped"))
+        made.add(V9_GATE)
+    F = V.get("lrseed")
+    if F:
+        lr = cfg["v7"]["lr"]
+        for s in sorted({c[1] for c in lr["arm_cells"]}, key=model_size):
+            for seed in F["seeds"]:
+                h = handoff("v9-lr-setup", s, seed)
+                for u in g["units"]:
+                    start("v9-lr-setup", s, seed, u, h)
+    return out
+
+
+def v9_tasks(ctx, have=()):
+    """Design v9 tasks in queue order (after v8): setup (targets, handoff, starts, gate), then every run with its
+    final evaluation and held-out curve (adapters every 25 updates; MGSM runs record r)."""
+    cfg = ctx.cfg
+    V = cfg.get("v9")
+    if not V:
+        return []
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    R = V["record"]
+    have = set(have)
+    out = v9_setup_tasks(ctx, have)
+    ids = have | {t["id"] for t in out}
+    factor = float((V.get("olmo") or {}).get("u128", {}).get("plan_responses_factor", 1.))
+    for a in v9_runs(cfg):
+        s, t, u, seed = a["student"], a["teacher"], a["unit"], a["seed"]
+        id = v9_run_id(a)
+        if id in ids:
+            raise ValueError(f"v9: {id} is already in the queue")
+        ids.add(id)
+        opd = a["method"] == "opd"
+        if a["start"] not in ids:
+            raise ValueError(f"v9: start {a['start']} of {id} is not in the queue")
+        updates = a.get("updates") or tr[a["method"]]["updates"]
+        if opd:
+            hours = (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, t)) * updates / 128
+        else:
+            spent = factor if a.get("updates") and "rollout_budget" in a and a["rollout_budget"] is None else 1.
+            hours = e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128 * spent
+        extra = {k: a[k] for k in ("objective", "updates", "lr_select", "gate") if a.get(k) is not None}
+        if "rollout_budget" in a:
+            extra["rollout_budget"] = a["rollout_budget"]
+        deps = [a["start"]] + [a[k] for k in ("lr_select", "gate") if a.get(k)]
+        block = a["block"]
+        lang = {"language": True} if a["language"] else {}
+        out.append(task(id, block, "train", deps=deps, hours=hours, gpus=gpus_for(cfg, s, t if opd else None),
+                        plan=a["method"], student=s, teacher=t if opd else None,
+                        condition=a["condition"] if opd else None, unit=u, seed=seed, start=a["start"],
+                        snapshot_every=int(R["snapshot_every"]), **extra))
+        out.append(task(f"{id}/eval", block, "eval", deps=[id], student=s, adapter=id, unit=u, samples=E["samples"],
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))), **lang))
+        points = 2 + updates // int(R["snapshot_every"])
+        out.append(task(f"{id}/curve", block + "-curve", "eval", deps=[id], student=s, adapter=id, unit=u,
+                        curve=True, samples=int(R["curve_samples"]), limit=int(R["curve_items"]),
+                        hours=points * eval_hours(cfg, s, u, int(R["curve_samples"]),
+                                                  eval_items(ctx, u, int(R["curve_items"]))), **lang))
+    return out
+
+
 def dry_run(ctx):
     tasks = build_queue(ctx)
     lines, blocks, total, left = [], {}, 0., 0.
@@ -1191,14 +1448,68 @@ def execute(ctx, t):
     write_json(out / "task.json", t)
     ctx.progress = None if t["kind"] == "train" else out / "progress.json"
     ctx.report(stage="loading")
-    run = run_curve if t["kind"] == "eval" and t["params"].get("curve") else \
-        {"teacher_targets": run_teacher_targets, "train": run_train, "eval": run_eval, "select": run_select}[t["kind"]]
-    result = run(ctx, t, out)
+    reason = skipped_by(ctx, t)
+    if reason:   # design v9 gate: a registered precondition failed, so this task records "skipped" and does no work
+        result = {"skipped": reason}
+    else:
+        run = run_curve if t["kind"] == "eval" and t["params"].get("curve") else \
+            {"teacher_targets": run_teacher_targets, "train": run_train, "eval": run_eval, "select": run_select,
+             "gate": run_gate}[t["kind"]]
+        result = run(ctx, t, out)
     lease = getattr(ctx, "lease", None)
     if lease is not None and lease.lost:
         raise RuntimeError(f"{t['id']}: lease taken over by another worker during the run; results not written")
     write_json(out / "COMPLETE.json", {**result, "task": t["id"], "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
     return result
+
+
+def skipped_by(ctx, t):
+    """Why a task is skipped (design v9 gates), or None: its gate task recorded passed = False, or a dependency was
+    skipped (the evaluation and curve of a skipped run). Tasks of designs v3-v8 have no gate and no skipped
+    dependency, so this is always None for them."""
+    gate = t["params"].get("gate")
+    if gate:
+        g = ctx.complete(gate)
+        if g is not None and g.get("passed") is False:
+            return f"{gate}: {g.get('reason', 'precondition failed')}"
+    for d in t["deps"]:
+        c = ctx.complete(d)
+        if c is not None and c.get("skipped"):
+            return c["skipped"]
+    return None
+
+
+def eval_r(ctx, id):
+    """Target-language ratio r (fraction) of a finished evaluation: stored by language evaluations, else from its
+    rows file; None when neither exists."""
+    c = ctx.complete(id)
+    if c is None:
+        return None
+    lang = c.get("language")
+    if lang is None:
+        rows = ctx.runs / PAIR / id / "eval.rows.jsonl.gz"
+        lang = rows_language(rows) if rows.exists() else {}
+    return lang.get("r")
+
+
+def run_gate(ctx, t, out):
+    """Design v9 registered precondition (CPU): mean over the pairs of 100 * [r(a) - r(b)] >= threshold (pp).
+    pairs: [[a, b], ...] evaluation ids (tenstrong: T-def start, stronger T-en start of the same student, unit and
+    seed). Passed False makes the gated runs record "skipped" (skipped_by)."""
+    p = t["params"]
+    diffs = []
+    for a, b in p["pairs"]:
+        ra, rb = eval_r(ctx, a), eval_r(ctx, b)
+        if ra is None or rb is None:
+            raise RuntimeError(f"gate {t['id']}: no r for {a if ra is None else b}")
+        diffs.append(100 * (ra - rb))
+    mean = sum(diffs) / len(diffs)
+    passed = mean >= float(p["threshold_pp"])
+    reason = (f"manipulation check passed: mean r difference {mean:.2f} pp >= {p['threshold_pp']:g} pp" if passed else
+              f"manipulation failed: mean r difference {mean:.2f} pp < {p['threshold_pp']:g} pp over {len(diffs)} pairs")
+    write_json(out / "gate.json", {"diffs_pp": diffs, "mean_pp": mean, "passed": passed})
+    return {"passed": passed, "mean_pp": mean, "pairs": len(diffs), "threshold_pp": float(p["threshold_pp"]),
+            "reason": reason, "rule": p.get("rule")}
 
 
 def reference_text(problem):
@@ -1225,7 +1536,8 @@ def run_teacher_targets(ctx, t, out):
                              identifier=ctx.identifier, extras=[{"sample": 0, "response_ids": i} for i in ids])
         write_rows(out / "teacher.rows.jsonl.gz", rows)
     else:
-        rows = sample_teacher(runtime, problems, condition=p.get("condition") or "T-def", samples=T["samples"],
+        rows = sample_teacher(runtime, problems, condition=p.get("condition") or "T-def",
+                              samples=int(p.get("samples") or T["samples"]),
                               max_new=max_new(cfg, "targets", p["unit"]), label=T["label"], out_dir=out,
                               name="teacher", executor=ctx.executor, identifier=ctx.identifier,
                               batch_seqs=cfg["runtime"]["teacher_sample_batch"])
@@ -1233,17 +1545,24 @@ def run_teacher_targets(ctx, t, out):
     for r in rows:
         by_item.setdefault(r["id"], []).append(r)
     targets, statuses = {}, {}
+    r_max = p.get("target_r_max")   # design v9 tenstrong: only samples reasoning in English (target-language r <= r_max)
     for problem in problems:
         samples = sorted(by_item.get(problem["id"], []), key=lambda r: r["sample"])
+        if r_max is not None:
+            samples = [r for r in samples if r.get("r") is not None and float(r["r"]) <= float(r_max)]
+        numbers = [r["sample"] for r in samples]
         samples = [{"response_ids": r["response_ids"], "truncated": bool(r["truncated"]), "text": r["text"]}
                    for r in samples]
         target = verified_target(runtime.tokenizer, samples, problem, runtime.eos, executor=ctx.executor)
+        if target and r_max is not None:   # sample_index counts the English samples only; keep the drawn number
+            target["teacher_sample"] = numbers[target["sample_index"]]
         targets[problem["id"]] = target
         if target:
             statuses[target["status"]] = statuses.get(target["status"], 0) + 1
     write_json(out / "targets.json", targets)
     return {"verified": sum(v is not None for v in targets.values()), "items": len(problems), "statuses": statuses,
-            "source": T["source"], "summary": summarize(rows), "targets_sha256": sha256_file(out / "targets.json")}
+            "source": T["source"], "summary": summarize(rows), "targets_sha256": sha256_file(out / "targets.json"),
+            **({"target_r_max": r_max, "samples": int(p.get("samples") or T["samples"])} if r_max is not None else {})}
 
 
 def rl_candidates(cfg, order, k):

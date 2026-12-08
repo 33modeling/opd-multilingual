@@ -67,7 +67,7 @@ def collect(ctx):
     for t in tasks:
         p = t["params"]
         if t["kind"] != "eval" or p.get("curve") or p.get("snapshot") or t["id"].endswith("/passk") \
-                or t["block"].startswith("v8"):   # design v8 tasks: opdgrid.v8 only
+                or t["block"].startswith(("v8", "v9")):   # design v8/v9 tasks: their modules only
             continue
         if t["id"].startswith("start/"):
             key = ("start", p["student"], None, p["unit"], int(t["id"].split("/")[2][1:]))
