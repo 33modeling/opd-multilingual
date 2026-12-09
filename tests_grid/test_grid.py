@@ -140,7 +140,7 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
         assert lines[-1] == "┃ no node is working · start: bash scripts/grid/run.sh", lines[-1]
         assert lines[-3].startswith(" total ")
     assert "no worker has started yet" not in short and len(short.splitlines()) <= 30
-    assert short.splitlines()[1].startswith("EXPERIMENTS ") and short.splitlines()[0].startswith("opd grid status | code ")
+    assert short.splitlines()[1] == "counts: one = one experiment run" and short.splitlines()[0].startswith("opd-multilingual status · code ")
     assert "screen counts disagree" not in screen
     run_queue(ctx, log=lambda m: None, leases=leases, max_tasks=12)
     # node-b: a 2-GPU worker running a task with progress; node-c: a lease silent for an hour; one STOPPED task
@@ -172,7 +172,7 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
     done = sum(v == "done" for v in states.values())
     box = screen.splitlines()[-2]
     assert len(short.splitlines()) <= 30
-    assert "STOPPED 1 tasks" in short and "CUDA out of memory" in short and "PREPARATION" in short
+    assert "STOPPED · RuntimeError: CUDA out of memory" in short and "preparation (shared tasks" in short
     assert "update 3 of 4" not in short and " health" not in short
     assert box == (f"┃ LEFT {len(tasks) - done:,} of {len(tasks):,}   RUNNING 1   DONE {done:,}   FAILED 2   "
                    f"WAITING {len(tasks) - done - 3:,}"), box
@@ -1774,17 +1774,17 @@ def test_compact_status_live_nodes_and_open_blocks(tmp_path):
                {"host": "dead9", "state": "gone", "age": 4000, "gpus": 4}]
     model = {"now": now, "runs": tmp_path, "records": records, "workers": workers, "measured": [],
              "eta": {"low": 3600., "high": 7200.}}
+    model["overall"] = 1
     text = st.compact(model, root=tmp_path, width=120)
     print(text)
-    text.encode("ascii")
     lines = text.splitlines()
-    assert lines[1] == "EXPERIMENTS 10 training runs (each with its evaluations)"
-    assert lines[2] == "DONE 5 | RUNNING 2 | WAITING 2 | FAILED 1 | LEFT 5/10"
-    assert "PREPARATION (teacher targets, handoff SFT, start evaluation): 0/1 pieces done" in lines
-    assert "dead9" not in text
-    assert any(l.startswith("n01") and "RUN" in l and "v9 OLMo arms x2" in l for l in lines)
-    assert any(l.startswith("n02") and "IDLE" in l for l in lines)
-    row = next(l for l in lines if l.startswith("v9 OLMo arms"))
-    assert row.split()[3:7] == ["0/4", "2", "2", "0"] and row.endswith("open ones are at"[:0] + "training 3, evaluation 1")
-    assert "finished: v3 5 (total 5 experiments)" in lines
-    assert any("rl/olmo-3-32b/mgsm-en/s0 @n02: CUDA out of memory" in l for l in lines)
+    assert lines[0].startswith("opd-multilingual status · code ")
+    assert lines[1] == "counts: one = one experiment run"
+    assert lines[2] == "preparation (shared tasks, not experiments): 0 of 1 done"
+    assert lines[-2] == "┃ LEFT 5 of 10   RUNNING 2   DONE 5   FAILED 1   WAITING 2"
+    assert lines[-1].endswith("· 1 node, 4 GPUs working")
+    assert "   n01   3 tasks running: 2 v9 OLMo arms (evaluation, training), 1 preparation (v9 OLMo setup)" in lines
+    assert "   rl/olmo-3-32b/mgsm-en/s0 · n02 · STOPPED · CUDA out of memory" in lines
+    head = next(i for i, l in enumerate(lines) if l.startswith(" experiments "))
+    assert lines[head + 2].split()[:7] == ["v9", "OLMo", "arms", "0/4", "2", "4", "0"]
+    assert lines[head + 4].split()[:5] == ["total", "5/10", "2", "5", "1"]

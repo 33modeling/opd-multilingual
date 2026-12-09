@@ -1119,86 +1119,66 @@ def experiments(recs):
         steps = {"training" if r["id"] == tid else "curve" if r["id"].endswith("/curve") else "evaluation"
                  for r in open_}
         step = next((s for s in ("training", "evaluation", "curve") if s in steps), "")
-        rows.append({"id": tid, "block": trains[tid]["block"], "state": state, "step": step})
+        rows.append({"id": tid, "block": trains[tid]["block"], "state": state, "step": step, "tasks": rs})
     return rows, prep
 
 
+UNIT = "one experiment run"
+
+
 def compact(model, *, root=None, width=None):
-    """Default screen in experiments (one training run with its evaluations), not tasks: counts, live nodes only,
-    open experiment groups with the step they are at, finished versions on one line, shared preparation, STOPPED
-    tasks. Dead nodes and health checks are left out (status --full has them, and the task-level table)."""
-    import shutil
-    from collections import Counter
-    width = width or max(80, min(shutil.get_terminal_size((120, 40)).columns, 170))
+    """Default screen: the common layout of all three repos (status_box.screen, same as switch and diffusion),
+    counted in experiments (one training run with its evaluations). Title, unit, preparation (while open), needs
+    attention, nodes and what each one runs, experiments per block, LEFT/RUNNING/DONE/FAILED/WAITING box last."""
+    from . import status_box as sb
     now = model["now"]
     recs = model["records"]
-    live = [w for w in model["workers"] if w["state"] in ("running", "busy", "starting", "idle")]
-    hosts = {}
-    for w in live:
-        h = hosts.setdefault(w["host"], {"gpus": 0, "states": set()})
-        h["gpus"] += w["gpus"]
-        h["states"].add(w["state"])
-    running = [r for r in recs if r["state"] == "running"]
-    for r in running:
-        hosts.setdefault(r["host"], {"gpus": r["gpus"], "states": {"running"}})
     exps, prep = experiments(recs)
-    n = Counter(x["state"] for x in exps)
-    left = len(exps) - n["done"]
-    out = [f"opd grid status | code {code_version(root or Path(__file__).resolve().parents[2])} | {kst(now)} KST",
-           f"EXPERIMENTS {len(exps)} training runs (each with its evaluations)",
-           f"DONE {n['done']} | RUNNING {n['running']} | WAITING {n['waiting']} | FAILED {n['failed']} | "
-           f"LEFT {left}/{len(exps)}"]
-    e = model.get("eta")
-    if recs and all(r["state"] == "done" for r in recs):
-        out.append("ALL DONE")
-    else:
-        when = range_text(e["low"], e["high"], now)[1].replace("\u2013", "-") if e else "unknown (no live node working)"
-        out.append(f"ETA {when}")
-    pdone = sum(r["state"] == "done" for r in prep)
-    if prep and pdone < len(prep):
-        out.append(f"PREPARATION (teacher targets, handoff SFT, start evaluation): {pdone}/{len(prep)} pieces done")
-    out.append("")
-    if hosts:
-        out.append(f"{'node':<22}{'gpus':<6}{'state':<7}running")
-        for host in sorted(hosts, key=natural):
-            mine = Counter(BLOCK_LABEL.get(r["block"], r["block"]) for r in running if r["host"] == host)
-            state = "RUN" if mine else ("IDLE" if "idle" in hosts[host]["states"] else "START")
-            what = ", ".join(f"{k} x{v}" for k, v in sorted(mine.items())) or "-"
-            out.append(clip(f"{host:<22}{hosts[host]['gpus']:<6}{state:<7}{what}", width))
-    else:
-        out.append(f"no live node (start: {START_COMMAND})")
-    out.append("")
     groups = {}
     for x in exps:
         groups.setdefault(x["block"], []).append(x)
     order = [b for b, _, _ in BLOCKS if b in groups] + sorted(b for b in groups if b not in BLOCK_LABEL)
-    open_groups = [b for b in order if any(x["state"] != "done" for x in groups[b])]
-    if open_groups:
-        out.append(f"{'experiments':<26}{'done/total':>11}{'run':>5}{'wait':>6}{'fail':>6}  open ones are at")
-        for b in open_groups:
-            c = Counter(x["state"] for x in groups[b])
-            at = Counter(x["step"] for x in groups[b] if x["state"] != "done")
-            out.append(clip(f"{BLOCK_LABEL.get(b, b)[:25]:<26}{str(c['done']) + '/' + str(len(groups[b])):>11}"
-                            f"{c['running']:>5}{c['waiting']:>6}{c['failed']:>6}  "
-                            + ", ".join(f"{k} {v}" for k, v in at.most_common()), width))
-    fin = Counter()
-    opened = {_version(b) for b in open_groups}
+    e = model.get("eta") or {}
+    rows = []
     for b in order:
-        if _version(b) not in opened:
-            fin[_version(b)] += len(groups[b])
-    if fin:
-        vs = sorted(fin, key=lambda v: int(v[1:]))
-        out.append(f"finished: " + ", ".join(f"{v} {fin[v]}" for v in vs) + f" (total {sum(fin.values())} experiments)")
-    stopped = [r for r in recs if r["state"] == "person"]
-    if stopped:
-        out += ["", f"STOPPED {len(stopped)} tasks (fix, then {RETRY_COMMAND})"]
-        for r in stopped[:10]:
-            out.append(clip(f"  {r['id']} @{r.get('host') or '?'}: {last_error(r)}", width))
-        if len(stopped) > 10:
-            out.append(f"  ... {len(stopped) - 10} more (status --full)")
+        xs = groups[b]
+        open_ids = [r["id"] for x in xs for r in x["tasks"] if r["state"] != "done"]
+        lo = max((e.get("low_ends", {}).get(i, 0.) for i in open_ids), default=0.)
+        hi = max((e.get("high_ends", {}).get(i, 0.) for i in open_ids), default=0.)
+        rows.append(dict(name=BLOCK_LABEL.get(b, b), total=len(xs), done=sum(x["state"] == "done" for x in xs),
+                         running=sum(x["state"] == "running" for x in xs),
+                         failed=sum(x["state"] == "failed" for x in xs),
+                         lo=lo if lo > 0 else None, hi=max(lo, hi) if lo > 0 else None))
+    box = sb.counts(len(exps), sum(x["state"] == "done" for x in exps), sum(x["state"] == "running" for x in exps),
+                    sum(x["state"] == "failed" for x in exps))
+    fin = finish_of(model)
+    lo, hi = fin if isinstance(fin, tuple) and box["left"] else (None, None)
+    owner = {r["id"]: x for x in exps for r in x["tasks"]}
+    running = [r for r in recs if r["state"] == "running"]
+    holding = []
+    for r in running:
+        x = owner.get(r["id"])
+        if x:
+            step = "training" if r["id"] == x["id"] else "curve" if r["id"].endswith("/curve") else "evaluation"
+            holding.append((r.get("host"), BLOCK_LABEL.get(x["block"], x["block"]), step))
+        else:
+            holding.append((r.get("host"), "preparation", BLOCK_LABEL.get(r["block"], r["block"])))
+    working, idle, silent = node_summary(model)
+    working = set(working) | {r.get("host") for r in running}
+    live = [w for w in model["workers"] if w["state"] in ("running", "busy", "starting", "idle")]
+    attention = [(tid, node, *(why.split(": ", 1) if ": " in why else ("problem", why)))
+                 for tid, node, why in attention_items(model)]
+    pdone = sum(r["state"] == "done" for r in prep)
+    notes = [f"preparation (shared tasks, not experiments): {pdone:,} of {len(prep):,} done"] if pdone < len(prep) else []
     if (Path(model["runs"]) / "STOP").exists():
-        out += ["", "STOP REQUESTED: workers stop after their current task"]
-    return "\n".join(out) + "\n"
+        notes.append("STOP REQUESTED: workers stop after their current task")
+    last = max((m["t"] for m in model.get("measured") or [] if m.get("t")), default=None)
+    lines = sb.screen("opd-multilingual", code_version(root or Path(__file__).resolve().parents[2]), now, rows, box,
+                      lo=lo, hi=hi, gpus=sum(w["gpus"] for w in live if w["host"] in working) or None,
+                      start=START_COMMAND + " on every node", report=REPORT_COMMAND, last_done=last, color=COLOR,
+                      unit=UNIT, notes=notes, attention=attention, working=working, idle=idle, silent=silent,
+                      holding=holding, unknown_why="no measured run yet" if not isinstance(fin, str) else fin)
+    return "\n".join(lines) + "\n"
 
 
 def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=None, ctx=None, full=False):
