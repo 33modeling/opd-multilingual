@@ -9,6 +9,8 @@
 #   bash scripts/h100/run.sh retry-failed   clear failure records (a task is skipped after 2 failures)
 #   bash scripts/h100/run.sh report     analyze + rl-check + status in one file (logs/report-<host>.txt); sent with
 #                                       `tailscale file cp` when OPD_REPORT_TO names a tailnet device
+#   bash scripts/h100/run.sh export     every value the paper still shows as pending in one file
+#                                       (logs/export-<host>.json; sent like report when OPD_REPORT_TO is set)
 #   bash scripts/h100/run.sh stop       every worker on every node stops after its current task
 # Storage: code here (user-volume), everything else under $OPD_WORK (default /group-volume/<cluster user>/opd-multilingual-acl2027).
 # Each GPU runs $WORKERS_PER_GPU worker processes (default 2; the models are 0.6B-1.7B). Workers take tasks under
@@ -341,6 +343,18 @@ case "$ACTION" in
         log "could not send with tailscale; the file is at $OUT"
       fi
     fi ;;
+  export)
+    data_guard "$(python_path)"
+    OUT="$WORK/logs/export-$HOST.json"
+    "$(python_path)" -m mlopd --config "$CONFIG" export --out "$OUT" --workers-per-gpu "${WORKERS_PER_GPU:-2}"
+    log "export written: $OUT ($(wc -c < "$OUT") bytes)"
+    if [ -n "${OPD_REPORT_TO:-}" ]; then
+      if tailscale file cp "$OUT" "$OPD_REPORT_TO:" 2>/dev/null || sudo -n tailscale file cp "$OUT" "$OPD_REPORT_TO:"; then
+        log "export sent to $OPD_REPORT_TO"
+      else
+        log "could not send with tailscale; the file is at $OUT"
+      fi
+    fi ;;
   smoke|workers|all)
     rm -f runs/STOP
     setup
@@ -361,5 +375,5 @@ case "$ACTION" in
       log "queue not finished on this node's view (failed tasks or gates); see status above"
     fi
     ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+  *) sed -n '2,15p' "$0"; exit 2 ;;
 esac

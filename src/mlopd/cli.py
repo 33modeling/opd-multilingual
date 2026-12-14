@@ -7,6 +7,7 @@
   analyze               write runs/analysis/verdicts.json from finished runs (original verdicts, block C
                         confirmation verdicts with Holm over the C family, block X record)
   prompts               print every prompt text (for the paper appendix)
+  export                one JSON file with every value the paper still shows as pending (mlopd/export.py)
 """
 from __future__ import annotations
 
@@ -39,6 +40,9 @@ def main(argv=None):
     analyze = sub.add_parser("analyze")
     analyze.add_argument("--out", default=None)
     sub.add_parser("prompts")
+    exp = sub.add_parser("export")
+    exp.add_argument("--out", required=True)
+    exp.add_argument("--workers-per-gpu", type=int, default=None)
     args = parser.parse_args(argv)
 
     from .experiment import Context, load_config
@@ -118,6 +122,16 @@ def main(argv=None):
                   f"start {100 * v['start_acc']:.1f}  strict start/OPD/RL {100 * v['strict']['start']:.1f}/"
                   f"{100 * v['strict']['opd']:.1f}/{100 * v['strict']['rl']:.1f}  collapses OPD {v['collapses']['opd']} "
                   f"RL {v['collapses']['rl']}")
+        return
+    if args.command == "export":
+        from pathlib import Path
+        from .export import export
+        result = export(ctx, workers_per_gpu=args.workers_per_gpu, log=lambda m: print(m, flush=True))
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result, indent=1, ensure_ascii=False, default=str))
+        failed = [k for k, v in result.items() if isinstance(v, dict) and "error" in v]
+        print(f"{out} ({out.stat().st_size} bytes); sections failed: {', '.join(failed) or 'none'}")
         return
 
 
