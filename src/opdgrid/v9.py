@@ -426,13 +426,32 @@ class GlotIdentifier:
         return ISO3.get(code, code)
 
 
-def glotlid_path(cfg):
-    """Download (once) and verify the pinned GlotLID file; returns the path or raises with a plain reason."""
+GLOT_CHILD = r"""
+import json, sys
+from huggingface_hub import hf_hub_download
+repo, revision = sys.argv[1], sys.argv[2]
+hf_hub_download(repo, FILE, revision=revision)
+print(json.dumps({"revision": revision}))
+"""
+
+
+def glotlid_path(cfg, *, log=None):
+    """Download (once) and verify the pinned GlotLID file; returns the path or raises with a plain reason.
+    The download goes through the model downloader (opdgrid.models.download: a child process, 60 s Hub timeouts,
+    up to 8 tries alternating $HF_ENDPOINT and huggingface.co, a lock shared by the nodes); a single direct call
+    with the default 10 s timeout failed on the cluster in the 2026-12-14 report (LocalEntryNotFoundError)."""
+    import sys
     G = cfg["v9"]["lid"]
     if not G.get("repo") or G["repo"] == "none":
         raise FileNotFoundError("v9.lid.repo is not set")
     from huggingface_hub import hf_hub_download
-    path = Path(hf_hub_download(G["repo"], G["file"], revision=G["revision"]))
+    try:
+        path = Path(hf_hub_download(G["repo"], G["file"], revision=G["revision"], local_files_only=True))
+    except Exception:   # noqa: BLE001 - not in the cache yet
+        from .models import download
+        download(G["repo"], G["revision"], child_code=GLOT_CHILD.replace("FILE", repr(G["file"])),
+                 log=log or (lambda m: print("glotlid:", m, file=sys.stderr, flush=True)))
+        path = Path(hf_hub_download(G["repo"], G["file"], revision=G["revision"], local_files_only=True))
     if sha256_file(path) != G["sha256"]:
         raise ValueError(f"{path}: sha256 differs from the pinned {G['sha256'][:12]}")
     return path
@@ -457,10 +476,17 @@ def lid(ctx, identifier=None):
     from .util import language_of
     if identifier is None:
         try:
-            identifier = GlotIdentifier(glotlid_path(ctx.cfg))
+            path = glotlid_path(ctx.cfg)
         except Exception as error:   # noqa: BLE001 (any download / file problem: reported, analysis continues)
             return {"status": "missing", "reason": f"{type(error).__name__}: {error}",
-                    "action": "the node needs network access to the Hub mirror for cis-lmu/glotlid (one 780 MB file)"}
+                    "action": "the node needs network access to $HF_ENDPOINT or huggingface.co for cis-lmu/glotlid (one "
+                              "780 MB file); the next report tries again"}
+        try:
+            identifier = GlotIdentifier(path)
+        except Exception as error:   # noqa: BLE001 (fastText missing or the file does not load)
+            return {"status": "missing", "reason": f"{type(error).__name__}: {error}",
+                    "action": f"the file is there ({path}) but fastText could not load it; the run python needs "
+                              "fasttext-wheel (run.sh setup installs it)"}
     cache_dir = ctx.runs / "analysis" / "v9-lid"
     cache_dir.mkdir(parents=True, exist_ok=True)
     per_eval, by_lang = {}, {}

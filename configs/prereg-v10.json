@@ -1,0 +1,77 @@
+{
+ "name": "prereg-v10",
+ "date": "2026-12-14",
+ "design": "docs/DESIGN-v10-equal-gpu-time-2026-12-14.md (paper repository opd-multilingual-acl2027)",
+ "registered_before_any_run": true,
+ "after": "the v3-v9 queue finished (11,105/11,105 tasks, report 2026-12-14 06:33Z, code f87094d on the cluster, 0 failed); every v3-v9 result is known, including v9 H19 (curve estimate at equal GPU-seconds: lenient +1.16 non-inferior, strict -0.49 not shown); no v10 task has run",
+ "question": "at equal training GPU-seconds, is sampled-token reverse-KL OPD non-inferior to RLVR within 1 pp when RLVR is stopped at that GPU time and both are scored on the full evaluation set (not read from a 64-item curve)",
+ "blocks": {
+  "v10-gpu": "rl+gpu/S/u/s<seed>: 5 students (0.6B-14B) x 9 units x seeds 87-127 = 180 runs; plan of rl+u128 except the number of updates; updates = first k where the rl+u128 cumulative GPU-seconds reach the training GPU-seconds of opd/S/30b-a3b/T-def+rkl_sample/u/s<seed>, else extended at its mean rate, at most 512 (fixed in plan.json match_gpu); full E_u evaluation and held-out curve"
+ },
+ "recording": "v6 rule for every v10 run (adapters every 25 updates, curve at 0, every kept adapter and the end); runs-grid/analysis/v10-records.jsonl keeps train_batch (training-batch rewards) and heldout_eval / heldout_eval_full (held-out accuracy) as separate series, missing points without values; run.sh runs tests_grid -k 'v6 or v7 or v8 or v9 or v10' before starting workers",
+ "tests": {
+  "gpu primary (Holm 2)": {
+   "G1": "non-inferiority, margin 1 pp, lenient rkl_sample - rl+gpu, 180 pairs",
+   "G2": "same, strict"
+  },
+  "gpu secondary (Holm 2)": {
+   "G3": "two-sided, lenient rkl_sample - rl+gpu, 180",
+   "G4": "same, strict"
+  },
+  "measured": "per student differences, updates (median, range, extended, capped), spent / target GPU-seconds, rl+gpu - rl+u128, v9 H19 curve estimate vs full evaluation on the same pairs"
+ },
+ "power": "SD from v9 H19 pairs: lenient about 4.7, strict about 7.0; 180 pairs, alpha 0.025, power 0.8: MDE about 0.98 pp (lenient) and 1.46 pp (strict) above the -1 pp margin",
+ "cost": "540 tasks (180 trainings, 180 evaluations, 180 curves); training about 87 GPU-hours (v9 mean reverse-KL training GPU-hours per student x 36), with evaluations about 120-150 GPU-hours (estimate)",
+ "versions": "no change: torch 2.7.1, transformers 5.14.1",
+ "also_changed": "v9 lid: the GlotLID file goes through opdgrid.models.download (child process, 60 s Hub timeouts, up to 8 tries over $HF_ENDPOINT and huggingface.co) instead of one direct hf_hub_download call, which failed in the 2026-12-14 report (LocalEntryNotFoundError); the lid analysis itself is unchanged",
+ "sha256": {
+  "docs/DESIGN-v10-equal-gpu-time-2026-12-14.md": "a0e3d1a34819419e5ac7d30761b384c381e1e14db983b37e9a2eb602eb6784c2",
+  "configs/v10.json": "df109f0e7c62a08da6a7b29f0c6490f1419c8f23a91e859c7232c9c37557cec4",
+  "configs/grid-h100.json": "e29ba50a75e67c3ae93fb78736c5b6eb67bc231b2a7f812e02a1bf692280a635",
+  "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
+  "configs/v4.json": "ff1217df5cc940ba0c0eefa4d30597afe5f0c4b126c184ed4078b217155bc556",
+  "configs/v5.json": "74c6ba03763299d9d0a1dffa4fa5ce12cd230c16ec26f93d1ba1c7a6b53715ec",
+  "configs/v6.json": "75fb93572f7596b8a60a05833cd34da08592432d78807b450ee821ce3e72d455",
+  "configs/v7.json": "7d9b02d0a455c0adc9cace4775f1c9e7f4ab0e0a5a4340dcd8a681f3bd50f12e",
+  "configs/v8.json": "a6113a624d9bc3f3a0f6806085a93670638b6640584500eb6d4b9030230095bc",
+  "configs/v9.json": "08e93cfc0bc72228cd457b8c017c2bd3778f5a98dcdd1cf2a4f6968d20b5f8ce",
+  "src/opdgrid/v10.py": "b8429bd347a93bfcd9f564ac852a6b7cb779ff8fd97ac9cae00c113840c9d2b3",
+  "src/opdgrid/grid.py": "e9c055052a0c69820b7df2505bd4d7eab52073c436435bb96f0c7b414f65a506",
+  "scripts/grid/run.sh": "8fbb429f5ccb1d7471e517706ce92865f6914d1a84f38e5d9cb351a6a603eed1"
+ },
+ "v9_unchanged": {
+  "changed_files": [
+   "scripts/grid/run.sh",
+   "src/opdgrid/analysis.py",
+   "src/opdgrid/cli.py",
+   "src/opdgrid/diagnose.py",
+   "src/opdgrid/grid.py",
+   "src/opdgrid/status.py",
+   "src/opdgrid/v4.py",
+   "src/opdgrid/v5.py",
+   "src/opdgrid/v6.py",
+   "src/opdgrid/v7.py",
+   "src/opdgrid/v8.py",
+   "src/opdgrid/v9.py"
+  ],
+  "note": "files changed since f87094d: v10 runs, tasks and plan matching (grid.py), v10 analysis and records (v10.py, cli.py), v10 blocks on the status screen, v10 blocks left out of the v3-v9 analyses and records (analysis.py, v4-v8.py, diagnose.py), the GlotLID download path (v9.py), run.sh (v10 config, analysis, records and report sections). Fingerprint of the v3-v9 queue, plans and registered analyses (v3-v9, both scorings) computed with the code of f87094d and configs v4-v9; tests_grid test_prereg_fingerprint_designs_3_to_9_unchanged_with_v10 gets the same digests with the v10 code and configs v4-v10 (v10 tasks and their synthetic records present).",
+  "fingerprint": {
+   "tasks": 11105,
+   "queue": "12c831ccf0527414ee634d860749f8cae94b92e798ec5de11b21143619c70f20",
+   "plans": "122e1fea826063ba00e95a06ac8fbdc9a3989b7929d401a28715a1997d8ae3fb",
+   "n_plans": 3536,
+   "analyses": {
+    "v3": "ad8e798b03dca70ca283a1f4a8ddee885a644d7fe554c915ca55aedb27e2b2b1",
+    "v4": "4550478e2016c613a6fcf5eb54855e0af3d98cbdec9edc9bb71a8021e0a5df31",
+    "v4s": "df434dbbbaf785b748fddb07be86def25362db8126c27648e384c6f076eb1c18",
+    "v5": "fac61c0fce2329ffa7eb39568e2ec5938c35f7ef31095c5272e59b450d2b9151",
+    "v5s": "bc3470f8389682185655feceda563c1380d1a8dc20c99917edf7f99e752c74ec",
+    "v6": "b8652b57dc80c45ce24ac460e6fce7b8e2e0b66f2d342cd549b67675ccc6c783",
+    "v6s": "25a95fce066a5b64e8561087877a9eb04fa7201295a5c58abae49d091a8dad0c",
+    "v7": "3c37a4e5d74549b16d8c599af0b660c30bb5875880dc91ab2bfdfc53f42b5ea7",
+    "v8": "195d3185774c8df0495e037aee4757c70d029db3837de01dafb061c2f0689296",
+    "v9": "c343dfdb69e6b5646f953084bd75a75515098391ed080053347f2424bcdaf5a7"
+   }
+  }
+ }
+}

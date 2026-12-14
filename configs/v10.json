@@ -1,0 +1,21 @@
+{
+ "name": "opdgrid-v10",
+ "note": "design v10 (docs/DESIGN-v10-equal-gpu-time-2026-12-14.md), merged over configs/grid.json and configs/v4-v9.json by scripts/grid/run.sh. gpu: RLVR trained for as many updates as fit in the training GPU-seconds of the sampled-token reverse-KL run of the same student, task and seed (30B-A3B teacher, grid seeds), then evaluated on the full E_u like every other run. The number of updates is read from the measured per-update seconds of the finished rl+u128 run (same start, items, order, rollout seeds and dynamic sampling); beyond its 128 updates it is extended at that run's mean seconds per update, up to max_updates. v9 H19 read this comparison from a 64-item held-out curve; v10 measures it on the full evaluation set under both scorers. v3-v9 task ids, plans and analyses are unchanged.",
+ "v10": {
+  "design": "docs/DESIGN-v10-equal-gpu-time-2026-12-14.md",
+  "alpha": 0.05,
+  "record": {"snapshot_every": 25, "max_gap_updates": 25, "curve_items": 64, "curve_samples": 4,
+             "note": "v6 rule: adapters every 25 updates, held-out curve (first 64 E_u items x 4 samples) at update 0, every kept adapter and the end; training-batch rewards and held-out values are separate series in runs-grid/analysis/v10-records.jsonl"},
+  "gpu": {
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "students": ["Qwen/Qwen3-0.6B", "Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B", "Qwen/Qwen3-14B"],
+   "seeds": [87, 97, 117, 127],
+   "variant": "+gpu",
+   "source_variant": "+u128",
+   "max_updates": 512,
+   "margin_pp": 1.0,
+   "plan_responses_factor": 3.2,
+   "note": "rl+gpu/S/u/s<seed>: same plan as rl+u128/S/u/s<seed> except the number of updates; target = sum over updates of the reverse-KL run's seconds x its GPUs; updates = the first k where the rl+u128 cumulative GPU-seconds reach the target (k <= 128), else 128 + ceil((target - its 128-update total) / its mean GPU-seconds per update), at most max_updates (then capped = true in the plan)"
+  }
+ }
+}

@@ -6,7 +6,7 @@
   queue status          per block: done / ready / waiting / failed, running tasks
   queue retry-failed    clear failure records
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
-  v4 | v5 | v6 | v7 | v8 | v9   registered analyses of designs v4-v9 (v6-v9 --records: intermediate records
+  v4 | v5 | v6 | v7 | v8 | v9 | v10   registered analyses of designs v4-v10 (v6-v10 --records: intermediate records
                         export + check; v8 --existing: exploratory r of runs that already exist)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   prompts               print every prompt text
@@ -81,6 +81,11 @@ def main(argv=None):
     v9.add_argument("--out", default=None)
     v9.add_argument("--records", action="store_true",
                     help="only export runs-grid/analysis/v9-records.jsonl and verify it (exit 1 on a problem)")
+    v10 = sub.add_parser("v10", help="design v10: registered analysis (reverse-KL OPD vs RLVR at equal training "
+                                     "GPU-seconds, full evaluation set), records")
+    v10.add_argument("--out", default=None)
+    v10.add_argument("--records", action="store_true",
+                     help="only export runs-grid/analysis/v10-records.jsonl and verify it (exit 1 on a problem)")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -279,6 +284,25 @@ def main(argv=None):
         print(f"v9 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
               f"{check['missing']} not finished (status missing), {check.get('skipped', 0)} skipped by the gate; "
               f"file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
+
+    if args.command == "v10":
+        if not cfg.get("v10"):
+            raise SystemExit("this config has no v10 block (add configs/v10.json)")
+        from .v10 import records, report, write_v10
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v10(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v10 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
+              f"{check['missing']} not finished (status missing); file {check['file']}")
         for problem in check["problems"][:50]:
             print("PROBLEM", problem)
         if not check["ok"]:

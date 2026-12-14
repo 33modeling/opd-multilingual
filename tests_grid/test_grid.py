@@ -1139,6 +1139,9 @@ def _later(ctx, names):
     if "v8" in names:   # design v9: the v8 registered analysis is hashed too (configs/prereg-v9.json "v8_unchanged")
         from opdgrid import v8
         yield "v8", lambda: v8.analyze(ctx)
+    if "v9" in names:   # design v10: the v9 registered analysis is hashed too (configs/prereg-v10.json "v9_unchanged")
+        from opdgrid import v9
+        yield "v9", lambda: v9.analyze(ctx, with_lid=False)
 
 
 def test_prereg_fingerprint_designs_3_to_6_unchanged(tmp_path):
@@ -1788,3 +1791,239 @@ def test_compact_status_live_nodes_and_open_blocks(tmp_path):
     head = next(i for i, l in enumerate(lines) if l.startswith(" experiments "))
     assert lines[head + 2].split()[:7] == ["v9", "OLMo", "arms", "0/4", "2", "4", "0"]
     assert lines[head + 4].split()[:5] == ["total", "5/10", "2", "5", "1"]
+
+
+# ================================================================ design v10 (docs/DESIGN-v10-equal-gpu-time-2026-12-14.md)
+V10_CONFIGS = V9_CONFIGS + ",configs/v10.json"
+
+
+def test_prereg_fingerprint_designs_3_to_9_unchanged_with_v10(tmp_path):
+    """The code changed for design v10 still builds the same v3-v9 queue and plans and gives the same v3-v9 analyses
+    as the code before v10 (origin/main f87094d, configs v4-v9), with the v10 tasks and their records present."""
+    import json
+    reg = json.load(open("configs/prereg-v10.json"))["v9_unchanged"]["fingerprint"]
+    got = registration_fingerprint(V10_CONFIGS, tmp_path / "a", exclude=("v10",), later=("v7", "v8", "v9"))
+    assert got == reg
+
+
+def test_v10_registered_queue_counts_ids_and_isolation(tmp_path):
+    """The registered configs: 180 rl+gpu runs after the v9 tasks, each with its full evaluation and held-out curve;
+    v3-v9 tasks unchanged; each run waits for its start, its reverse-KL run and its rl+u128 run (all in the queue)."""
+    import json
+    from collections import Counter
+    from opdgrid.grid import Context, build_queue, load_config
+    over = {"paths": {"runs": str(tmp_path / "r")}}
+    old = build_queue(Context(load_config(V9_CONFIGS, over), root=tmp_path))
+    tasks = build_queue(Context(load_config(V10_CONFIGS, over), root=tmp_path))
+    assert json.dumps(tasks[:len(old)], sort_keys=True) == json.dumps(old, sort_keys=True)
+    v10 = tasks[len(old):]
+    assert Counter(t["block"] for t in v10) == {"v10-gpu": 360, "v10-gpu-curve": 180}
+    by = {t["id"]: t for t in tasks}
+    assert len(by) == len(tasks)
+    trains = [t for t in v10 if t["kind"] == "train"]
+    assert len(trains) == 180 and {t["params"]["student"] for t in trains} == {
+        "Qwen/Qwen3-0.6B", "Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B", "Qwen/Qwen3-14B"}
+    for t in trains:
+        m = t["params"]["match_gpu"]
+        assert all(d in by for d in t["deps"]) and set(t["deps"]) == {t["params"]["start"], m["opd"], m["rl"]}
+        assert m["opd"].split("/")[2] == "30b-a3b" and "T-def+rkl_sample" in m["opd"]
+        assert m["opd_gpus"] == by[m["opd"]]["gpus"] and m["rl_gpus"] == by[m["rl"]]["gpus"] == t["gpus"]
+        assert t["params"]["rollout_budget"] is None and "updates" not in t["params"]
+        src = by[m["rl"]]["params"]
+        assert {k: v for k, v in src.items() if k != "updates"} == \
+            {k: v for k, v in t["params"].items() if k != "match_gpu"}
+
+
+def test_v10_match_updates_within_extended_and_capped(tmp_path):
+    """v10_match: the first update where the rl+u128 cumulative GPU-seconds reach the reverse-KL run's; past the
+    last update at the mean rate; at most max_updates."""
+    import pytest
+    from opdgrid.grid import PAIR, Context, load_config, v10_match
+    from opdgrid.util import write_json
+    ctx = Context(load_config(V10_CONFIGS, {"paths": {"runs": str(tmp_path / "r")}}), root=tmp_path)
+
+    def run(id, seconds):
+        d = ctx.runs / PAIR / id
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "updates.jsonl").write_text("".join(f'{{"seconds": {s}}}\n' for s in seconds))
+        write_json(d / "COMPLETE.json", {"updates": len(seconds)})
+    run("o", [10.] * 4)        # 40 s x 2 GPUs = 80 GPU-s
+    run("r", [5., 15., 20., 30.])
+    m = {"opd": "o", "rl": "r", "opd_gpus": 2, "rl_gpus": 2, "max_updates": 9}
+    got = v10_match(ctx, m)
+    assert got["target_gpu_seconds"] == 80 and got["updates"] == 3 and not got["extended"] and not got["capped"]
+    run("o2", [50.] * 2)       # 200 GPU-s; rl total 140, mean 35 per update -> 4 + ceil(60 / 35) = 6
+    got = v10_match(ctx, dict(m, opd="o2"))
+    assert got["updates"] == 6 and got["extended"] and not got["capped"]
+    got = v10_match(ctx, dict(m, opd="o2", max_updates=5))
+    assert got["updates"] == 5 and got["capped"]
+    with pytest.raises(RuntimeError):
+        v10_match(ctx, dict(m, opd="missing"))
+
+
+def _v10_overrides(env, runs):
+    m = env["models"]
+    cfg = _v6_overrides(env, runs)
+    cfg["v10"] = {"design": "docs/DESIGN-v10-equal-gpu-time-2026-12-14.md", "alpha": 0.05,
+                  "record": {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2},
+                  "gpu": {"teacher": m["Qwen3-30B-A3B"], "students": [m["Qwen3-0.6B"], m["Qwen3-1.7B"]],
+                          "seeds": [1, 2], "variant": "+gpu", "source_variant": "+u128", "max_updates": 7,
+                          "margin_pp": 1.0, "plan_responses_factor": 3.2}}
+    return cfg
+
+
+def test_v10_queue_end_to_end_plans_records_analysis_status(grid_env, tmp_path, capsys):
+    """Tiny models: the queue with v10 runs to the end; an rl+gpu plan equals its rl+u128 plan except for the number
+    of updates (its steps continue the same order) and records how the number was set; records carry training-batch
+    and held-out series for every run; the analysis, report, CLI and status screen work; v3-v6 analyses do not read
+    v10 tasks."""
+    import json
+    import pytest
+    from opdgrid.analysis import collect as v3_collect
+    from opdgrid.cli import main
+    from opdgrid.grid import Context, build_queue, format_status, load_config, next_task, run_queue, status
+    from opdgrid.util import read_json, read_jsonl
+    from opdgrid.v10 import analyze, records, report
+    over = _v10_overrides(grid_env, tmp_path / "runs")
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    tasks = build_queue(ctx)
+    without = load_config(overrides={k: v for k, v in over.items() if k != "v10"})
+    assert [t["id"] for t in build_queue(Context(without, root=tmp_path))] == [t["id"] for t in tasks
+                                                                              if not t["block"].startswith("v10")]
+    n = 2 * len(ctx.cfg["grid"]["units"]) * 2
+    assert n >= 8 and sum(t["block"] == "v10-gpu" and t["kind"] == "train" for t in tasks) == n
+    assert run_queue(ctx, log=lambda m: None, gpus=2) == len(tasks)
+    assert next_task(ctx, build_queue(ctx), gpus=2) is None
+    g = lambda id: read_json(ctx.runs / "grid" / id / "plan.json")  # noqa: E731
+    seen = set()
+    for t in tasks:
+        if t["block"] != "v10-gpu" or t["kind"] != "train":
+            continue
+        a, b = g(t["id"]), g(t["params"]["match_gpu"]["rl"])
+        mg = a["match_gpu"]
+        assert 1 <= mg["updates"] <= 7 and len(a["steps"]) == mg["updates"] == ctx.complete(t["id"])["updates"]
+        assert {k: v for k, v in a.items() if k not in ("steps", "match_gpu")} == \
+            {k: v for k, v in b.items() if k != "steps"}
+        k = min(len(a["steps"]), len(b["steps"]))
+        assert a["steps"][:k] == b["steps"][:k]
+        ups = read_jsonl(ctx.runs / "grid" / mg["rl"] / "updates.jsonl")
+        opd = read_jsonl(ctx.runs / "grid" / mg["opd"] / "updates.jsonl")
+        target = sum(r["seconds"] for r in opd) * mg["opd_gpus"]
+        assert abs(mg["target_gpu_seconds"] - target) < 1e-2
+        if not mg["extended"]:
+            assert sum(r["seconds"] for r in ups[:mg["updates"]]) * mg["rl_gpus"] >= target - 1e-2
+        seen.add(mg["extended"])
+    path, rows, check = records(ctx)
+    assert check["ok"], check["problems"]
+    assert check["finished"] == check["runs"] == check["curves"] == n
+    assert {r["series"] for r in rows} == {"train_batch", "heldout_eval", "heldout_eval_full"}
+    res = analyze(ctx)
+    t = res["tests"]
+    assert all(t[k]["pairs"] == t[k]["pairs_expected"] == n for k in ("G1", "G2", "G3", "G4"))
+    assert res["families"]["gpu primary"]["complete"] and t["G1"]["p_holm"] is not None
+    per = res["measured"]["gpu"]["per_student"]
+    assert set(per) == {"0.6b", "1.7b"} and all(e["n"] == n // 2 and e["median_spent_over_target"] for e in per.values())
+    text = report(dict(res, records=check))
+    assert "G1" in text and "equal training GPU-seconds" in text and f"v10 records: {n} runs" in text
+    # v3-v6 analyses read no v10 evaluation: with distinctive v10 values (tiny models score alike) they equal the
+    # analyses of the queue without v10 on the same run files
+    for t in tasks:
+        if t["block"] == "v10-gpu" and t["kind"] == "eval":
+            f = ctx.runs / "grid" / t["id"] / "COMPLETE.json"
+            c = read_json(f)
+            c.update(acc=0.987, strict_acc=0.876)
+            c.setdefault("combined", {}).update(acc=0.987, strict_acc=0.876)
+            f.write_text(json.dumps(c))
+    from opdgrid import analysis, v4, v6
+    norm = lambda x: json.loads(json.dumps(x, default=str))  # noqa: E731
+    for metric in ("acc", "strict_acc"):
+        new, base = Context(load_config(overrides=over), root=tmp_path), Context(without, root=tmp_path)
+        assert v3_collect(new, metric) == v3_collect(base, metric)
+        assert norm(v4.analyze(new, metric)) == norm(v4.analyze(base, metric))
+        assert norm(v6.analyze(new, metric)) == norm(v6.analyze(base, metric))
+    new, base = Context(load_config(overrides=over), root=tmp_path), Context(without, root=tmp_path)
+    assert norm(analysis.analyze(new)) == norm(analysis.analyze(base))
+    assert analyze(new)["measured"]["gpu"]["rows"][0]["acc"]["rl_gpu"] == pytest.approx(98.7)
+    conf = tmp_path / "v10.json"
+    conf.write_text(json.dumps(over))
+    main(["--config", str(conf), "--root", str(tmp_path), "v10", "--records"])
+    main(["--config", str(conf), "--root", str(tmp_path), "v10"])
+    out = capsys.readouterr().out
+    assert "v10 records:" in out and "PROBLEM" not in out and "design v10" in out
+    assert read_json(ctx.runs / "analysis" / "v10.json")["records"]["ok"]
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
+    assert "v10 RL equal GPU-h" in screen and "screen counts disagree" not in screen, screen
+
+
+def test_v10_registered_tests_on_synthetic_records(tmp_path):
+    """Synthetic final evaluations for the registered configs: 180 pairs per test, Holm within each family, no
+    verdict while a pair is missing, and a built-in effect recovered (reverse KL = RLVR at equal GPU time under
+    last-number scoring, 3 pp below it under answer-line scoring)."""
+    import random
+    import pytest
+    from opdgrid.grid import PAIR, Context, build_queue, load_config
+    from opdgrid.stats import holm
+    from opdgrid.util import write_json
+    from opdgrid.v10 import analyze
+    cfg = load_config(V10_CONFIGS, {"paths": {"runs": str(tmp_path / "r")}})
+    ctx = Context(cfg, root=tmp_path)
+    res = analyze(ctx)
+    assert all(r["pairs"] == 0 and r["verdict"].startswith("partial") for r in res["tests"].values())
+    rng = random.Random(0)
+    evals = [t for t in build_queue(ctx) if t["kind"] == "eval" and not t["params"].get("curve")
+             and not t["params"].get("split") and (t["id"].startswith(("rl+gpu/", "rl+u128/"))
+                                                   or "/30b-a3b/T-def+rkl_sample/" in t["id"])]
+    for t in evals:
+        acc = 60 + rng.gauss(0, 1)
+        strict = acc - (5 if "rkl_sample" in t["id"] else 2)
+        out = ctx.runs / PAIR / t["id"]
+        out.mkdir(parents=True, exist_ok=True)
+        write_json(out / "COMPLETE.json", {"acc": acc / 100, "strict_acc": strict / 100, "task": t["id"]})
+    missing = ctx.runs / PAIR / "rl+gpu/14b/mbpp/s127/eval" / "COMPLETE.json"
+    kept = missing.read_text()
+    missing.unlink()
+    res = analyze(Context(cfg, root=tmp_path))
+    assert res["tests"]["G1"]["pairs"] == 179 and res["tests"]["G1"]["verdict"].startswith("partial")
+    missing.write_text(kept)
+    res = analyze(Context(cfg, root=tmp_path))
+    t = res["tests"]
+    assert all(t[k]["pairs"] == t[k]["pairs_expected"] == 180 for k in ("G1", "G2", "G3", "G4"))
+    for fam in (("G1", "G2"), ("G3", "G4")):
+        adj = holm({k: t[k]["p"] for k in fam})
+        assert all(t[k]["p_holm"] == pytest.approx(adj[k]) for k in fam)
+    assert t["G1"]["verdict"] == "non-inferior" and t["G2"]["verdict"] == "non-inferiority not shown"
+    assert t["G2"]["mean"] == pytest.approx(-3, abs=0.5) and t["G4"]["verdict"] == "differs, negative"
+    assert t["G1"]["signflip"]["clusters"] == 20
+
+
+def test_v9_glotlid_goes_through_the_model_downloader(tmp_path, monkeypatch):
+    """GlotLID: read from the cache when it is there; otherwise downloaded by opdgrid.models.download (retries,
+    both endpoints), then verified against the pinned sha256."""
+    import hashlib
+    import pytest
+    import huggingface_hub
+    from opdgrid import models, v9
+    blob = tmp_path / "model.bin"
+    blob.write_bytes(b"glot")
+    cfg = {"v9": {"lid": {"repo": "cis-lmu/glotlid", "revision": "abc", "file": "model.bin",
+                          "sha256": hashlib.sha256(b"glot").hexdigest()}}}
+    state = {"cached": False, "downloads": []}
+
+    def fake_hub(repo, file, revision=None, local_files_only=False):
+        assert local_files_only and (repo, file, revision) == ("cis-lmu/glotlid", "model.bin", "abc")
+        if not state["cached"]:
+            raise huggingface_hub.errors.LocalEntryNotFoundError("not cached")
+        return str(blob)
+
+    def fake_download(repo, revision, *, child_code, log):
+        assert "hf_hub_download(repo, 'model.bin', revision=revision)" in child_code
+        state["downloads"].append((repo, revision))
+        state["cached"] = True
+        return revision
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", fake_hub)
+    monkeypatch.setattr(models, "download", fake_download)
+    assert v9.glotlid_path(cfg) == blob and state["downloads"] == [("cis-lmu/glotlid", "abc")]
+    assert v9.glotlid_path(cfg) == blob and len(state["downloads"]) == 1
+    cfg["v9"]["lid"]["sha256"] = "0" * 64
+    with pytest.raises(ValueError):
+        v9.glotlid_path(cfg)

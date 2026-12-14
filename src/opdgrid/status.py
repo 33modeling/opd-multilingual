@@ -77,7 +77,9 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v9-lr", "v9 lr* new seeds", "tasks (training + its evaluation)"),
           ("v9-lr-curve", "v9 lr* curve", "held-out curves"),
           ("v9-size", "v9 rKL T-en sizes", "tasks (training + its evaluation)"),
-          ("v9-size-curve", "v9 size curve", "held-out curves"))
+          ("v9-size-curve", "v9 size curve", "held-out curves"),
+          ("v10-gpu", "v10 RL equal GPU-h", "tasks (training + its evaluation)"),
+          ("v10-gpu-curve", "v10 equal GPU-h curve", "held-out curves"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}
 ALIVE_SECONDS = 90     # workers rewrite their heartbeat every 15 s

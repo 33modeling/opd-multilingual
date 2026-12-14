@@ -32,7 +32,7 @@ import shutil
 import time
 
 from .data import Dataset
-from .util import length_group, model_size, read_json, sha256_file, shuffled, stable_seed, write_json
+from .util import length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
 
 PAIR = "grid"
 
@@ -305,7 +305,8 @@ def build_queue(ctx):
     out = out + v4_tasks(ctx) + v6_tasks(ctx)
     out = out + v7_tasks(ctx, {t["id"] for t in out})
     out = out + v8_tasks(ctx, {t["id"] for t in out})
-    return out + v9_tasks(ctx, {t["id"] for t in out})
+    out = out + v9_tasks(ctx, {t["id"] for t in out})
+    return out + v10_tasks(ctx, {t["id"] for t in out})
 
 
 # ================================================================ design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md)
@@ -1191,6 +1192,102 @@ def v9_tasks(ctx, have=()):
     return out
 
 
+# ================================================================ design v10 (docs/DESIGN-v10-equal-gpu-time-2026-12-14.md)
+def v10_runs(cfg):
+    """Every v10 training run as a dict. Block v10-gpu: rl+gpu/S/u/s<seed>, RLVR with the plan of rl+u128/S/u/s<seed>
+    (same start, items, order, rollout seeds, dynamic sampling, no response cap) and as many updates as fit in the
+    training GPU-seconds of opd/S/30B-A3B/T-def+rkl_sample/u/s<seed> (fixed when its plan is built, v10_match)."""
+    G = (cfg.get("v10") or {}).get("gpu")
+    if not G:
+        return []
+    src = (cfg.get("v6") or {}).get("updates") or {}
+    if src.get("variant") != G["source_variant"]:
+        raise ValueError(f"v10.gpu.source_variant {G['source_variant']!r} is not the v6 updates arm")
+    if set(G["seeds"]) - set(src.get("seeds") or ()) or set(G["students"]) - set(src.get("students") or ()):
+        raise ValueError("v10.gpu: every student and seed needs its v6 rl+u128 run")
+    T = G["teacher"]
+    out = []
+    for s in G["students"]:
+        if model_size(T) <= model_size(s):
+            raise ValueError(f"v10: teacher {T} is not larger than {s}")
+        for u in cfg["grid"]["units"]:
+            for seed in G["seeds"]:
+                out.append({"block": "v10-gpu", "method": "rl", "objective": None, "condition": None, "student": s,
+                            "teacher": None, "unit": u, "seed": seed, "variant": G["variant"],
+                            "start": f"handoff/{tag(s)}/s{seed}", "rollout_budget": None,
+                            "opd": f"opd/{tag(s)}/{tag(T)}/T-def+rkl_sample/{u}/s{seed}",
+                            "rl_source": f"rl{G['source_variant']}/{tag(s)}/{u}/s{seed}"})
+    return out
+
+
+def v10_run_id(a):
+    return v4_arm_id(a["method"], a["student"], a["teacher"], a["unit"], a["seed"], variant=a["variant"])
+
+
+def v10_match(ctx, m):
+    """Updates of a v10 rl+gpu run: target = training GPU-seconds of the reverse-KL run (sum of its per-update
+    seconds x its GPUs); the first k where the rl+u128 cumulative GPU-seconds reach it, else extended past that
+    run's last update at its mean GPU-seconds per update, at most max_updates."""
+    def gpu_seconds(id, gpus):
+        if ctx.complete(id) is None:
+            raise RuntimeError(f"{id} is not complete")
+        return [float(r.get("seconds", 0.)) * gpus for r in read_jsonl(ctx.runs / PAIR / id / "updates.jsonl")]
+    opd, rl = gpu_seconds(m["opd"], m["opd_gpus"]), gpu_seconds(m["rl"], m["rl_gpus"])
+    if not opd or not rl or sum(rl) <= 0:
+        raise RuntimeError(f"{m['opd']} / {m['rl']}: no measured update seconds")
+    target, total, k = sum(opd), 0., None
+    for i, x in enumerate(rl, 1):
+        total += x
+        if total >= target:
+            k = i
+            break
+    extended = k is None
+    if extended:
+        k = len(rl) + math.ceil((target - total) / (total / len(rl)))
+    capped = k > int(m["max_updates"])
+    k = min(k, int(m["max_updates"]))
+    return {"opd": m["opd"], "rl": m["rl"], "opd_gpus": m["opd_gpus"], "rl_gpus": m["rl_gpus"],
+            "target_gpu_seconds": round(target, 3), "rl_source_updates": len(rl),
+            "rl_source_gpu_seconds": round(sum(rl), 3), "updates": int(k), "extended": extended, "capped": capped}
+
+
+def v10_tasks(ctx, have=()):
+    """Design v10 tasks in queue order (after v9): every rl+gpu run with its final evaluation (full E_u) and its
+    held-out curve (adapters every 25 updates). A run waits for its reverse-KL run and its rl+u128 run."""
+    cfg = ctx.cfg
+    V = cfg.get("v10")
+    if not V:
+        return []
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    R, G = V["record"], V["gpu"]
+    ids, out = set(have), []
+    for a in v10_runs(cfg):
+        s, u, seed = a["student"], a["unit"], a["seed"]
+        id = v10_run_id(a)
+        if id in ids:
+            raise ValueError(f"v10: {id} is already in the queue")
+        for need in (a["start"], a["opd"], a["rl_source"]):
+            if need not in ids:
+                raise ValueError(f"v10: {need} (needed by {id}) is not in the queue")
+        ids.add(id)
+        match = {"opd": a["opd"], "rl": a["rl_source"], "opd_gpus": gpus_for(cfg, s, G["teacher"]),
+                 "rl_gpus": gpus_for(cfg, s), "max_updates": int(G["max_updates"])}
+        hours = e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128 * float(G["plan_responses_factor"])
+        block = a["block"]
+        out.append(task(id, block, "train", deps=[a["start"], a["opd"], a["rl_source"]], hours=hours,
+                        gpus=gpus_for(cfg, s), plan="rl", student=s, teacher=None, condition=None, unit=u, seed=seed,
+                        start=a["start"], snapshot_every=int(R["snapshot_every"]), rollout_budget=None,
+                        match_gpu=match))
+        out.append(task(f"{id}/eval", block, "eval", deps=[id], student=s, adapter=id, unit=u, samples=E["samples"],
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set")))))
+        points = 2 + 128 // int(R["snapshot_every"])
+        out.append(task(f"{id}/curve", block + "-curve", "eval", deps=[id], student=s, adapter=id, unit=u,
+                        curve=True, samples=int(R["curve_samples"]), limit=int(R["curve_items"]),
+                        hours=points * eval_hours(cfg, s, u, int(R["curve_samples"]),
+                                                  eval_items(ctx, u, int(R["curve_items"])))))
+    return out
+
+
 def dry_run(ctx):
     tasks = build_queue(ctx)
     lines, blocks, total, left = [], {}, 0., 0.
@@ -1630,7 +1727,11 @@ def build_plan(ctx, t):
     # design v6: "rollout_budget" in the task (None = no response cap, RL stops after its updates) and "updates"
     # replace the v3 values; v3-v5 tasks carry neither key, so their plans are unchanged
     plan["rollout_budget"] = p["rollout_budget"] if "rollout_budget" in p else tr["rollout_budget"]
-    updates = int(p.get("updates") or m["updates"])
+    if p.get("match_gpu"):               # design v10: updates that fit in the reverse-KL run's GPU-seconds
+        plan["match_gpu"] = v10_match(ctx, p["match_gpu"])
+        updates = plan["match_gpu"]["updates"]
+    else:
+        updates = int(p.get("updates") or m["updates"])
     order = ctx.stage2_order(seed, p["unit"])
     plan["steps"] = [{"method": method, "item": order[k % len(order)], "unit": p["unit"], "cycle": k // len(order),
                       "condition": p.get("condition") or "T-def"} for k in range(updates)]
