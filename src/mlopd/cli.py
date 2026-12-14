@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import sys
 
 
@@ -41,7 +42,8 @@ def main(argv=None):
     analyze.add_argument("--out", default=None)
     sub.add_parser("prompts")
     exp = sub.add_parser("export")
-    exp.add_argument("--out", required=True)
+    exp.add_argument("--out", default="-", help="file, or - for stdout (the grid report embeds it)")
+    exp.add_argument("--runs", default=None, help="runs folder of the multilingual study (overrides paths.runs)")
     exp.add_argument("--workers-per-gpu", type=int, default=None)
     args = parser.parse_args(argv)
 
@@ -52,13 +54,14 @@ def main(argv=None):
         print(json.dumps(all_prompt_texts(), indent=1, ensure_ascii=False))
         return
     if args.command == "data":
-        from pathlib import Path
         from .data import build
         root = Path(args.root)
         _, manifest = build(root / (args.cache or cfg["paths"]["cache"]), root / args.out,
                             pool_size=cfg["splits"]["pool_size"])
         print(json.dumps({k: manifest[k] for k in ("parallel", "pool", "eval_counts", "processed_sha256")}, indent=1))
         return
+    if args.command == "export" and args.runs:
+        cfg["paths"]["runs"] = str(Path(args.runs).resolve())
     ctx = Context(cfg, root=args.root)
     if args.command == "queue":
         from .experiment import dry_run, run_queue
@@ -102,7 +105,6 @@ def main(argv=None):
                 print(format_status(status(ctx, leases), color=color, full=args.full))
         return
     if args.command == "gates":
-        from pathlib import Path
         for path in sorted(Path(ctx.runs).glob("*/gates/*/COMPLETE.json")):
             print(path)
             print(json.dumps(json.loads(path.read_text()), indent=1, ensure_ascii=False)[:4000])
@@ -124,16 +126,17 @@ def main(argv=None):
                   f"RL {v['collapses']['rl']}")
         return
     if args.command == "export":
-        from pathlib import Path
         from .export import export
-        result = export(ctx, workers_per_gpu=args.workers_per_gpu, log=lambda m: print(m, flush=True))
-        out = Path(args.out)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(result, indent=1, ensure_ascii=False, default=str))
+        result = export(ctx, workers_per_gpu=args.workers_per_gpu, log=lambda m: print(m, file=sys.stderr, flush=True))
+        text = json.dumps(result, ensure_ascii=False, default=str)
         failed = [k for k, v in result.items() if isinstance(v, dict) and "error" in v]
-        print(f"{out} ({out.stat().st_size} bytes); sections failed: {', '.join(failed) or 'none'}")
+        if args.out == "-":
+            print(text)
+        else:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(text)
+        print(f"export: {len(text)} bytes; sections failed: {', '.join(failed) or 'none'}", file=sys.stderr)
         return
-
 
 if __name__ == "__main__":
     main(sys.argv[1:])

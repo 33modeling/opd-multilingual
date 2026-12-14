@@ -8,7 +8,8 @@
 #   bash scripts/grid/run.sh workers    the real queue only
 #   bash scripts/grid/run.sh analyze    runs-grid/analysis/grid.json (cells, Q1-Q3, Holm)
 #   bash scripts/grid/run.sh diagnose   exploratory: why OPD falls below the start and RL (also in report)
-#   bash scripts/grid/run.sh report     analyze + status + dry-run totals in a new file every time
+#   bash scripts/grid/run.sh report     analyze + status + dry-run totals in a new file every time, and the values
+#                                       of the multilingual study the paper still shows as pending ($OPD_MLOPD_RUNS)
 #                                       (logs/grid-report-<host>-<UTC time>.txt, logs/grid-report-latest.txt points to it);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
@@ -358,6 +359,11 @@ case "$ACTION" in
       echo; echo "== v7 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v7 --records 2>&1 | tail -20 || true
       echo; echo "== v8 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v8 --records 2>&1 | tail -20 || true
       echo; echo "== v9 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v9 --records 2>&1 | tail -20 || true
+      echo; echo "== pending paper values (multilingual study, mlopd export of $OPD_MLOPD_RUNS)"
+      if [ -d "$OPD_MLOPD_RUNS" ]; then
+        "$(python_path)" -m mlopd --config configs/h100.json export --runs "$OPD_MLOPD_RUNS" \
+          --workers-per-gpu 2 2>&1 || echo "(export failed, rc $?)"
+      else echo "(no runs folder at $OPD_MLOPD_RUNS)"; fi
       for J in runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
         echo "-- $J"; if [ -f "$J" ]; then head -c 300000 "$J"; else echo "(none)"; fi; done
     } > "$OUT.part" || { echo "report could not be written to $OUT.part" >&2; exit 1; }
@@ -387,5 +393,5 @@ case "$ACTION" in
     if [ -z "$left" ]; then log "queue finished; analysis"
     else log "$left task(s) not finished (STOPPED ones and what waits on them are listed in status above); analysis of what is done"; fi
     analyze || true ;;
-  *) sed -n '2,23p' "$0"; exit 2 ;;
+  *) sed -n '2,24p' "$0"; exit 2 ;;
 esac
