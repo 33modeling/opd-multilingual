@@ -1,0 +1,215 @@
+# AGENTS.md: operator guide for this checkout
+
+You operate the experiment queue of this repository on H100 nodes. Run every command from the repository root.
+When something you see is not described here, stop and report it to the human instead of guessing.
+
+## 1. What is being run
+
+**Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
+development (designs v3 to v11 are all part of this one queue) and the one whose `status` you watch.
+
+Abbreviations, once:
+- **SFT**: supervised fine-tuning on teacher-written target answers. The "handoff SFT" gives every student one common
+  start checkpoint per seed.
+- **OPD**: on-policy distillation. The student samples its own responses and a larger teacher model scores them.
+  - **fkl**: forward KL(teacher || student) over the full vocabulary (the original OPD arm, design v3).
+  - **rkl_sample**: sampled-token reverse KL (designs v4 and later); **rkl_full**: full-vocabulary reverse KL (v4).
+- **RL**, also written **RLVR** (RL with verifiable rewards): GRPO, 4 samples per problem, reward = strict correctness.
+- **T-def**: the teacher reads the student's prompt. **T-en** (MGSM only): the student's prompt plus a teacher-only
+  system message.
+- **LoRA**: the small trained adapter (rank 4 by default; `+r32` arms use rank 32).
+- **Unit**: one task set. Nine units: `mgsm-en`, `mgsm-de`, `mgsm-ja`, `mgsm-bn` (MGSM in four languages), `gsm8k`,
+  `algebra`, `number_theory` (math), `mbpp`, `kc-algorithm` (code).
+- **Splits** of a unit: F (items for teacher targets), U (training items), E (evaluation items), S0 (development split).
+
+Research question (design v3, `configs/prereg-grid.json`): after the same handoff SFT, how does OPD compare with RL
+at an equal budget of 512 student responses, and how does the difference depend on student size and teacher size.
+Students are Qwen3 0.6B, 1.7B, 4B, 8B, 14B; teachers are Qwen3 1.7B, 4B, 8B, 14B, 30B-A3B (a cell = one student with
+a larger teacher, 15 OPD cells; the handoff teacher is 30B-A3B). Seeds 87, 97, 117, 127. Registered tests Q1 to Q3
+with a Holm correction at alpha 0.05.
+
+Later designs add arms to the same queue; finished earlier runs are their controls (`configs/v4.json` to `v11.json`,
+each registered in `configs/prereg-v<N>.json`): v4 reverse KL, LoRA r32, learning-rate check; v5 reverse KL in all
+15 cells; v6 RL with 128 updates, new seeds; v7 rollout length, reward term, chosen learning rate; v8 which stage
+sets the reasoning language; v9 OLMo 3 as a second model family; v10 RLVR at the GPU time of the reverse-KL run;
+v11 (newest) thinking mode with long responses, the 0.6B student on new seeds 501-531, Qwen2.5 small students.
+
+What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
+(`grid.json`, `v4.json` ... `v11.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
+points; secondary: strict pass@1 and pass@16. A status screen is not a result. Smoke outputs are not results.
+
+Other experiment families in this checkout (earlier studies, kept unchanged to reproduce earlier results):
+- Multilingual study, package `src/mlopd`: `bash scripts/h100/run.sh [status [--full] | workers | analyze | rl-check |
+  retry-failed | report | stop]`. Outputs under `/group-volume/<user>/opd-multilingual-acl2027`, link `runs/`.
+- Math and code study, package `mathcode/src/mcopd`: `cd mathcode && bash scripts/h100/run.sh ...` (same actions).
+  Outputs under `/group-volume/<user>/opd-math-code-acl2027`.
+Do not start or change these unless the human asks. The rest of this file is about the grid queue.
+
+## 2. Commands
+
+| Purpose | Command |
+|---|---|
+| Status (short screen) | `bash scripts/grid/run.sh status` |
+| Status with every detail | `bash scripts/grid/run.sh status --full` (also `--all-nodes`: gone and finished workers) |
+| Run on this node | `bash scripts/grid/run.sh` |
+| Report file | `bash scripts/grid/run.sh report` |
+| Clear failure records | `bash scripts/grid/run.sh retry-failed` |
+| Ask all workers to stop | `bash scripts/grid/run.sh stop` |
+
+- `status` only reads the queue. Do not use `--watch`: it repaints until Ctrl-C and never returns.
+- `bash scripts/grid/run.sh` (no argument) runs in the foreground until this node's queue work ends: setup (once,
+  shared), a CPU check of the recording code, a model check, then one worker per GPU or GPU pair on **every GPU of
+  this node** (`GPUS=0,1` limits the GPUs, `PAIRS` = number of 2-GPU workers, default 1), then the analyses. It also
+  deletes a pending STOP request. Ctrl-C (or TERM to the script) stops this node's workers and releases their tasks.
+- `report` runs the analyses, `status --full` and the record checks and writes a new file
+  `$OPD_WORK/logs/grid-report-<host>-<UTC time>.txt`; `grid-report-latest.txt` points to it. It rewrites the
+  files in `runs-grid/analysis/`.
+- `retry-failed` deletes **all** failure records, so every STOPPED task becomes startable again.
+- `stop` creates `runs-grid/STOP`: every worker on every node stops after its current task.
+- Other actions (`smoke`, `workers`, `analyze`, `diagnose`, `records`, `existing`): only when the human asks.
+
+## 3. Reading the status screen
+
+The short screen always has this order; the two `┃` lines are last. Example (numbers and names made up):
+
+```
+opd-multilingual status · code a7103c3 · 2026-12-15 21:40 KST
+counts: one = one experiment run
+preparation (shared tasks, not experiments): 150 of 224 done, 6 running
+
+ needs attention (3 tasks)
+   opd/0.6b/4b/T-def+rkl_sample/gsm8k/s501 · n03 · STOPPED · RuntimeError: <last error line>
+   2 tasks restarting · its node went silent · n05
+
+ nodes 2 working · 1 idle (n04) · 1 silent >30 min (n05)
+   n01  3 tasks running: 2 v11 thinking arms (training), 1 preparation (v11 Qwen2.5 setup)
+   n02  2 tasks running: v11 0.6B new seeds (evaluation, training)
+
+ experiments           done/total   running    left  failed   finish (KST)
+ finished (12 stages)   3200/3200         0       0       0   done
+ v11 thinking arms         20/108         2      88       0   12-16 03:10–09:40
+ v11 0.6B new seeds        50/204         2     154       1   12-16 01:00–04:00
+ total                  3270/3512         4     242       1   12-16 03:10–09:40
+
+┃ LEFT 242 of 3,512   RUNNING 4 + 6 preparation tasks   DONE 3,270   FAILED 1   WAITING 237
+┃ finish 12-16 03:10–09:40 KST (in 6–12 h) · 2 nodes, 16 GPUs working
+```
+
+Line by line:
+- **Title**: code version of this checkout and the time in KST.
+- **counts: one = one experiment run**: every number in the table and the box counts *experiments*. One experiment =
+  one training run together with its evaluations (final evaluation, pass@16, held-out curve).
+- **preparation ...**: shared tasks that are not experiments (teacher targets, handoff SFT, start evaluations,
+  selections). Shown only while some are unfinished. Experiments wait until their preparation is done.
+- **STOP REQUESTED: workers stop after their current task**: appears here when `runs-grid/STOP` exists.
+- **needs attention (N tasks)**: one line per task, `<task id> · <node> · <kind> · <error>`, or one line for
+  several tasks with the same error. Kinds:
+  - `STOPPED`: the task failed 2 times and no worker will take it again until `retry-failed`.
+  - `restarting`: the task failed once, or its node went silent; the next free worker takes it by itself.
+  - `problem · hung? no progress record for over 30 min`: a running task wrote no progress for 30 minutes.
+  - a line starting with `✗`: the screen's own numbers do not add up.
+  - `+N more (M tasks) · status --full`: the list was cut.
+- **nodes**: `working` = nodes with a task on a GPU; `idle` = live worker but no task; `silent >30 min` = no live
+  worker and the last heartbeat was 30 minutes to 6 hours ago. Below it, one line per working node with what it runs.
+- **Table**: one row per block of experiments, a `finished (N stages)` row for blocks that are complete, and a
+  `total` row equal to the box. `finish (KST)` is a time range, `done`, or `unknown`.
+- **Box, first line**. `LEFT` = total − DONE. `LEFT = RUNNING + FAILED + WAITING` always.
+  - `RUNNING`: experiments with one of their own tasks on a GPU or restarting. `+ N preparation tasks` = shared
+    preparation tasks running now (not included in the experiment count).
+  - `DONE`: experiments whose tasks are all finished.
+  - `FAILED`: experiments with at least one STOPPED task. They do not continue without action.
+  - `WAITING`: everything else that is left (could start, or waits for an earlier step). Normal; needs no action.
+- **Box, second line**: `finish <range> KST (in ...) · N nodes, G GPUs working` (running); `finish unknown (no
+  measured run yet)` (running, nothing finished to estimate from); `no node is working · start: ...`;
+  `no task found (queue empty or not readable here)`; or `ALL DONE n of N · ... · results: ...`. See section 6.
+
+`status --full` adds detail sections above the bottom part: time left, per-block lines, every unfinished task
+(`STOPPED — needs you`, `running now`, `will restart by itself`, `can start now`, `waiting for an earlier step`), the
+grid, every node with each GPU's worker and its last log line, and `health` (other code version on a node, disk
+free, peak GPU memory, stuck tasks, failure history). **In `--full` the table and box count tasks, not experiments,
+and FAILED there also includes restarting tasks**, so the numbers differ from the short screen. Say which you quote.
+
+## 4. Where things are
+
+`$OPD_WORK` is `/group-volume/<user>/opd-grid` unless `.cluster_env.local.sh` in the checkout sets it. `runs-grid`
+and `smoke-runs-grid` in the checkout are links into it.
+
+| Path | Content |
+|---|---|
+| `runs-grid/grid/<task id>/` | one task: `task.json`, `progress.json`, `COMPLETE.json` (exists = finished); training runs also `plan.json`, `updates.jsonl`, `latest.pt` + `latest.json` (resume point), `adapter.pt`, `adapter@u<N>.pt` |
+| `runs-grid/.failures/<key>.json` | failure count, worker and traceback of a task (`<key>` = `grid__` + task id with `/` written as `~`) |
+| `runs-grid/.leases/<key>/owner.json` | which worker holds a task now |
+| `runs-grid/.workers/*.json` | heartbeat of each worker |
+| `runs-grid/queue-logs/*.jsonl` | one line per finished task (hours, GPUs, peak memory) |
+| `runs-grid/STOP` | stop request |
+| `runs-grid/analysis/*.json`, `*-records.jsonl` | analysis outputs (results) |
+| `$OPD_WORK/logs/queue-<host>-gpu<ids>.log` | worker log of one GPU or GPU pair (lines `start`, `done`, `FAIL`, `WAIT`) |
+| `$OPD_WORK/logs/` other | `cpu-tests-<host>.log`, `v6-ready-<host>.log`, `prefetch-<host>.log`, `grid-report-*.txt` |
+| `$OPD_WORK/hf`, `.venv-cu126`, `pylib`, `assets`, `model-revisions.json`, `.setup.done`, `.python` | model cache and environment |
+
+Safe to read: everything above, plus `configs/`, `README.md`, `src/opdgrid/README.md`. Use `tail` or `head` on
+large files; never open `*.pt` or `*.rows.jsonl.gz` files.
+
+## 5. Rules
+
+You may, without asking:
+- run `status`, `status --full`, `report`;
+- read the files listed in section 4;
+- start `bash scripts/grid/run.sh` on **this node** when all of these hold: the box says `no node is working`, or
+  this node is absent from the nodes list while tasks are left; `nvidia-smi` shows no process on the GPUs you will
+  use; no `STOP REQUESTED` line is shown (a person asked for the stop); the last start on this node did not end with
+  a setup or check error. The script stays in the foreground for hours or days and holds the shell it was started
+  in: start it only in a terminal the human gave you for that (for example a tmux window), never in the shell you
+  need for your next command;
+- run `retry-failed` once for a STOPPED task whose cause is an outside condition that you checked is over (name the
+  check in your report). The script's own instruction is "fix the cause, then run retry-failed"; without a removed
+  cause, do not run it.
+
+You must never:
+- delete, move, rename, create or edit anything under `$OPD_WORK` by hand (run folders, `COMPLETE.json`,
+  `latest.pt`, leases, failure records, worker files, analysis files, logs, model cache). Never mark a task done by
+  hand. The only changes allowed are the ones the commands of section 2 make themselves;
+- edit `configs/` (the `prereg-*.json` files hold hashes of the configs and analysis code), `src/`, `tests_grid/`,
+  `data/`, `mathcode/`, or `scripts/`; never change seeds, margins, thresholds, learning settings or analysis code;
+- commit, push, pull, install packages or download models by hand (the run script does its own setup);
+- start workers on GPUs that already run something, or start a second `run.sh` on a node that has live workers;
+- run `stop`, send signals to workers you did not start, or run `smoke` / `analyze` / `records` on your own;
+- write a number you did not read from the status output or a file in this session. No averages, estimates or
+  "about" figures of your own. Accuracy numbers come only from the report file or `runs-grid/analysis/`;
+- judge a research outcome. You report queue state; the registered analysis decides results.
+
+Stop and report, changing nothing, when: a task is STOPPED and you cannot show the cause is gone, or is STOPPED again
+after one `retry-failed`; a worker log says `stopping this worker: N failures in a row`; `run.sh` ends with `CPU
+tests failed`, `DIAGNOSIS: ... recording check failed twice` or `a model could not be fetched`; or the case is not
+in section 6.
+
+## 6. When status shows X, do Y
+
+| Status shows | Meaning | Do |
+|---|---|---|
+| `finish ... · N nodes, G GPUs working`, FAILED 0, no attention block (WAITING may be large) | running normally | nothing; report counts when asked |
+| attention: `restarting · ...` | failed once or node went silent; the next free worker resumes it from its last checkpoint | nothing; note it; check again later |
+| attention: `STOPPED · <error>` (FAILED ≥ 1) | failed 2 times; skipped by all workers; tasks that depend on it never start | read `runs-grid/.failures/<key>.json` and the worker log; apply the `retry-failed` rule of section 5, otherwise report |
+| attention: `hung? no progress record for over 30 min` | task is probably stuck | read the last lines of that node's worker log and report; do not kill the worker |
+| nodes: `silent >30 min (names)` | that node's workers are gone; its tasks are taken over by other workers after 15 minutes without a lease heartbeat | if it is this node, apply the start rule of section 5; otherwise report the node names |
+| nodes: `idle (names)` while tasks are left | live workers found nothing they can take | `status --full` shows the reason per worker; report it |
+| `STOP REQUESTED` | a stop was asked for; workers end after their current task | nothing; do not start `run.sh` (it would delete the request) |
+| box: `no node is working · start: ...` | no worker anywhere, tasks left | apply the start rule of section 5 on this node; report other nodes to the human |
+| `2-GPU tasks left but no 2-GPU worker`, or `--full`: `need 2 GPUs but no live worker has 2` | remaining tasks need a GPU pair | report; nodes must be started with `PAIRS=1` (the default) |
+| `--full` health: `runs code X, this checkout is Y` | a node runs another code version | report (the fix involves `git pull`, not yours to do) |
+| `--full` health: disk free with `tasks refuse to start below 30 GB`; worker log `WAIT only ... GB free` | low disk; workers wait and retry every 60 s, not counted as failures | report at once; delete nothing |
+| worker log `WAIT <task>: ...` about a model | a model is still downloading or the download failed for now; the worker does other tasks first | nothing; report if it lasts |
+| `✗ summary does not add up` / `✗ screen counts disagree` | status bug; the queue itself is unchanged | report the exact line |
+| `no task found (queue empty or not readable here)` | queue not readable from this checkout or account | report |
+| `ALL DONE n of N` | every experiment finished | run `report`, then report the file path |
+
+## 7. Reporting to the human
+
+Write short, in this order. Copy numbers and error text exactly as printed; give the file each one came from.
+1. The title line (time, code version), then the two box lines as printed, and the preparation line if shown.
+2. Nodes working / idle / silent, with names.
+3. For every STOPPED, restarting or hung task: task id, node, kind, the last error line as printed, and the paths
+   `runs-grid/.failures/<key>.json` and `$OPD_WORK/logs/queue-<host>-gpu<ids>.log`.
+4. What you did since the last report: each command, node, time, and what the next status showed; or "nothing".
+5. What needs a human decision, one line each, with the evidence.
+6. Anything you could not read or did not understand. Say "not checked" instead of guessing.
