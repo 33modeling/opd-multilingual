@@ -1784,7 +1784,7 @@ def test_compact_status_live_nodes_and_open_blocks(tmp_path):
     assert lines[0].startswith("opd-multilingual status · code ")
     assert lines[1] == "counts: one = one experiment run"
     assert lines[2] == "preparation (shared tasks, not experiments): 0 of 1 done, 1 running"
-    assert lines[-2] == "┃ LEFT 5 of 10   RUNNING 2   DONE 5   FAILED 1   WAITING 2"
+    assert lines[-2] == "┃ LEFT 5 of 10   RUNNING 2 + 1 preparation tasks   DONE 5   FAILED 1   WAITING 2"
     assert lines[-1].endswith("· 1 node, 4 GPUs working")
     assert "   n01   3 tasks running: 2 v9 OLMo arms (evaluation, training), 1 preparation (v9 OLMo setup)" in lines
     assert "   rl/olmo-3-32b/mgsm-en/s0 · n02 · STOPPED · CUDA out of memory" in lines
@@ -1793,10 +1793,9 @@ def test_compact_status_live_nodes_and_open_blocks(tmp_path):
     assert lines[head + 4].split()[:5] == ["total", "5/10", "2", "5", "1"]
 
 
-def test_compact_status_counts_experiments_waiting_on_running_preparation(tmp_path):
-    """12-15: every node ran teacher targets and the screen said RUNNING 0. An experiment whose unfinished tasks wait
-    (through unfinished tasks) on a running preparation task counts as RUNNING; one waiting on nothing running does
-    not; the box still adds up."""
+def test_compact_status_shows_running_preparation_next_to_running(tmp_path):
+    """12-15: nodes ran only shared preparation. RUNNING counts experiments with their own task on a GPU; the
+    preparation tasks running stand next to it, never folded into the experiment count."""
     import time
     from opdgrid import status as st
 
@@ -1815,7 +1814,7 @@ def test_compact_status_counts_experiments_waiting_on_running_preparation(tmp_pa
              "workers": [{"host": "n01", "state": "running", "age": 5, "gpus": 4}]}
     lines = st.compact(model, root=tmp_path, width=120).splitlines()
     assert lines[2] == "preparation (shared tasks, not experiments): 0 of 3 done, 1 running"
-    assert lines[-2] == "┃ LEFT 3 of 4   RUNNING 2   DONE 1   FAILED 0   WAITING 1", lines[-2]
+    assert lines[-2] == "┃ LEFT 3 of 4   RUNNING 0 + 1 preparation tasks   DONE 1   FAILED 0   WAITING 3", lines[-2]
 
 
 # ================================================================ design v10 (docs/DESIGN-v10-equal-gpu-time-2026-12-14.md)

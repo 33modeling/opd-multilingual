@@ -1112,20 +1112,15 @@ def experiments(recs):
                 break
             tid = tid.rsplit("/", 1)[0]
         (own[owner] if owner else prep).append(r)
-    from .status_box import working_on
-    busy = working_on({r["id"]: tid for tid, rs in own.items() for r in rs}, recs)
     rows = []
     for tid, rs in own.items():
         states = {r["state"] for r in rs}
         open_ = [r for r in rs if r["state"] != "done"]
-        # running: one of its own tasks runs, or shared preparation it waits on runs (status_box.working_on)
         state = ("done" if not open_ else "failed" if "person" in states else
-                 "running" if states & {"running", "retrying"} or tid in busy else "waiting")
+                 "running" if states & {"running", "retrying"} else "waiting")
         steps = {"training" if r["id"] == tid else "curve" if r["id"].endswith("/curve") else "evaluation"
                  for r in open_}
         step = next((s for s in ("training", "evaluation", "curve") if s in steps), "")
-        if state == "running" and not states & {"running", "retrying"}:
-            step = "preparation"
         rows.append({"id": tid, "block": trains[tid]["block"], "state": state, "step": step, "tasks": rs})
     return rows, prep
 
@@ -1177,6 +1172,7 @@ def compact(model, *, root=None, width=None):
                  for tid, node, why in attention_items(model)]
     pdone = sum(r["state"] == "done" for r in prep)
     prun = sum(r["state"] == "running" for r in prep)
+    box["prep"] = prun
     notes = [f"preparation (shared tasks, not experiments): {pdone:,} of {len(prep):,} done, {prun:,} running"] if pdone < len(prep) else []
     if (Path(model["runs"]) / "STOP").exists():
         notes.append("STOP REQUESTED: workers stop after their current task")
