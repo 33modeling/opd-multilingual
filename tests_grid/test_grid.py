@@ -1783,7 +1783,7 @@ def test_compact_status_live_nodes_and_open_blocks(tmp_path):
     lines = text.splitlines()
     assert lines[0].startswith("opd-multilingual status · code ")
     assert lines[1] == "counts: one = one experiment run"
-    assert lines[2] == "preparation (shared tasks, not experiments): 0 of 1 done"
+    assert lines[2] == "preparation (shared tasks, not experiments): 0 of 1 done, 1 running"
     assert lines[-2] == "┃ LEFT 5 of 10   RUNNING 2   DONE 5   FAILED 1   WAITING 2"
     assert lines[-1].endswith("· 1 node, 4 GPUs working")
     assert "   n01   3 tasks running: 2 v9 OLMo arms (evaluation, training), 1 preparation (v9 OLMo setup)" in lines
@@ -1791,6 +1791,31 @@ def test_compact_status_live_nodes_and_open_blocks(tmp_path):
     head = next(i for i, l in enumerate(lines) if l.startswith(" experiments "))
     assert lines[head + 2].split()[:7] == ["v9", "OLMo", "arms", "0/4", "2", "4", "0"]
     assert lines[head + 4].split()[:5] == ["total", "5/10", "2", "5", "1"]
+
+
+def test_compact_status_counts_experiments_waiting_on_running_preparation(tmp_path):
+    """12-15: every node ran teacher targets and the screen said RUNNING 0. An experiment whose unfinished tasks wait
+    (through unfinished tasks) on a running preparation task counts as RUNNING; one waiting on nothing running does
+    not; the box still adds up."""
+    import time
+    from opdgrid import status as st
+
+    def rec(tid, block, kind, state, deps=(), host=None):
+        return {"id": tid, "block": block, "kind": kind, "state": state, "host": host, "why": None, "gpus": 1,
+                "deps": list(deps)}
+    records = [rec("targets/a", "v9-olmo-setup", "teacher_targets", "running", host="n01"),
+               rec("handoff/a", "handoff", "train", "waiting", ["targets/a"]),
+               rec("targets/b", "v9-olmo-setup", "teacher_targets", "waiting")]
+    for i in range(3):
+        dep = ["handoff/a"] if i < 2 else ["targets/b"]
+        records += [rec(f"rl/x/s{i}", "v9-olmo", "train", "waiting", dep),
+                    rec(f"rl/x/s{i}/eval", "v9-olmo", "eval", "waiting", [f"rl/x/s{i}"])]
+    records += [rec("rl/x/s9", "v9-olmo", "train", "done", ["targets/a"])]
+    model = {"now": time.time(), "runs": tmp_path, "records": records, "measured": [], "eta": {},
+             "workers": [{"host": "n01", "state": "running", "age": 5, "gpus": 4}]}
+    lines = st.compact(model, root=tmp_path, width=120).splitlines()
+    assert lines[2] == "preparation (shared tasks, not experiments): 0 of 3 done, 1 running"
+    assert lines[-2] == "┃ LEFT 3 of 4   RUNNING 2   DONE 1   FAILED 0   WAITING 1", lines[-2]
 
 
 # ================================================================ design v10 (docs/DESIGN-v10-equal-gpu-time-2026-12-14.md)
