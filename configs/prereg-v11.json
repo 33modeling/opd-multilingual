@@ -1,0 +1,110 @@
+{
+ "name": "prereg-v11",
+ "date": "2026-12-15",
+ "design": "docs/DESIGN-v11-reinforcement-2026-12-15.md (paper repository opd-multilingual-acl2027)",
+ "registered_before_any_run": true,
+ "after": "the v3-v10 designs are registered and their task ids, plans and analyses are fixed (code 0a9f384); no v11 task has run",
+ "question": "three places where the v3-v10 results are thin: (think) does sampled-token reverse-KL OPD beat RLVR when thinking is on and responses are long; (small) does the reverse-KL advantage of the 0.6B student over RLVR, exploratory at the grid seeds, hold on new seeds across all five teachers; (family) does it hold for small students of another model generation (Qwen2.5 0.5B, 1.5B with the Qwen2.5 7B teacher)",
+ "blocks": {
+  "v11-think-setup": "targets/30b-a3b/u/s<seed>/think (30B-A3B samples with thinking on, cap 3072 tokens, F items; a target = thinking block + verified answer part), handoff+think/S/s<seed> (SFT on the think targets of gsm8k, algebra, number_theory; 32 updates x 8), start+think/S/s<seed>/u; students 0.6B, 4B, 8B; seeds 87-127: 12 + 12 + 36 = 60 tasks",
+  "v11-think": "rl+think/S/u/s<seed>, opd/S/30b-a3b/T-def+rkl_sample+think/u/s<seed>, opd/S/30b-a3b/T-def+fkl+think/u/s<seed>: 3 students x 3 units x 4 seeds x 3 arms = 108 runs from handoff+think; every prompt with enable_thinking=True; rollout cap 2048 tokens, evaluation and curve cap 3072; the answer part (after the last </think>) is scored, a response without </think> is wrong under both scorers; otherwise the grid plan (items, order, seeds, lr 1e-4, rank-4 LoRA, 512 responses, dynamic sampling, 128 OPD updates); full E_u evaluation and held-out curve",
+  "v11-small": "opd/0.6b/T/T-def+rkl_sample/u/s<seed> for T in 1.7B, 4B, 8B, 14B, 30B-A3B (180 runs) and rl/0.6b/u/s<seed> (36 runs, of which 12 are the v8-control runs on mgsm-de, mgsm-ja, mgsm-bn and 24 are new), 9 units, seeds 501-531, from the existing handoff/0.6b/s<seed>; full E_u evaluation and held-out curve for the 204 new runs",
+  "v11-family-setup": "targets/7b-instruct/u/s<seed> (Qwen2.5-7B-Instruct, 9 units), handoff/S/s<seed> and start/S/s<seed>/u for S in Qwen2.5-0.5B-Instruct, Qwen2.5-1.5B-Instruct; seeds 87-127: 36 + 8 + 72 = 116 tasks; model commits pinned in configs/v11.json model_revisions",
+  "v11-family": "rl/S/u/s<seed>, opd/S/7b-instruct/T-def+rkl_sample/u/s<seed>, opd/S/7b-instruct/T-def+fkl/u/s<seed>: 2 students x 9 units x 4 seeds x 3 arms = 216 runs, grid plan; full E_u evaluation and held-out curve"
+ },
+ "recording": "v6 rule for every v11 run (adapters every 25 updates, curve at 0, every kept adapter and the end); runs-grid/analysis/v11-records.jsonl keeps train_batch (training-batch rewards) and heldout_eval / heldout_eval_full (held-out accuracy) as separate series, missing points without values; thinking tasks also store thinking / think_closed per response row and think_closed per update, curve point and evaluation; run.sh runs tests_grid -k 'v6 or v7 or v8 or v9 or v10 or v11' before starting workers",
+ "tests": {
+  "common": "differences in pp of the final full-E_u evaluation; lenient = last-number scoring (acc), strict = answer-line scoring (strict_acc); Holm within each family, alpha 0.05; a family has verdicts only when every registered pair of its tests is present (missing pairs are counted, never filled); exact sign-flip test on (student, seed) cluster means reported next to each test; measured pair SD and the smallest detectable difference reported next to each verdict",
+  "think primary (Holm 2)": {
+   "K1": "one-sided paired t (> 0), lenient acc(rkl_sample+think) - acc(rl+think), 36 pairs (student, unit, seed)",
+   "K2": "same, strict"
+  },
+  "think secondary (Holm 4)": {
+   "K3": "two-sided, lenient acc(fkl+think) - acc(rl+think), 36",
+   "K4": "same, strict",
+   "K5": "two-sided, lenient [(rkl_sample - rl) with thinking] - [(rkl_sample - rl) without thinking: opd/S/30b-a3b/T-def+rkl_sample/u/s<seed> and rl/S/u/s<seed> of the same student, unit and seed], 36",
+   "K6": "same, strict"
+  },
+  "small primary (Holm 2)": {
+   "Z1": "one-sided (> 0), lenient: per (unit, seed) the mean over the five teachers of acc(rkl_sample) minus acc(rl), 0.6B student, seeds 501-531, 36 means",
+   "Z2": "same, strict"
+  },
+  "family primary (Holm 2)": {
+   "Q1": "one-sided (> 0), lenient acc(rkl_sample) - acc(rl), Qwen2.5 0.5B student, 36 pairs",
+   "Q2": "same, strict"
+  },
+  "family secondary (Holm 4)": {
+   "Q3": "two-sided, lenient acc(rkl_sample) - acc(rl), Qwen2.5 1.5B student, 36",
+   "Q4": "same, strict",
+   "Q5": "one-sided (< 0), lenient acc(fkl) - acc(rl), both students, 72",
+   "Q6": "same, strict"
+  },
+  "measured": "per-student and per-teacher differences; think: start accuracy with and without thinking, share of responses whose thinking was cut off (think_closed = 0), truncation share and mean tokens of the evaluation responses; rkl_sample - fkl per block; small: the same differences at the grid seeds from the finished v3-v5 runs, side by side; which plain RL runs of the small block came from earlier designs"
+ },
+ "power": "with the pair SD of v9 H19 (lenient about 4.7, strict about 7.0), power 0.8 (opdgrid.stats.mde): 36 pairs, one-sided, alpha 0.025 (Holm 2): 2.26 pp lenient, 3.36 pp strict; 36 pairs, two-sided, alpha 0.0125 (first step of Holm 4): 2.74 and 4.08 pp; 72 pairs, one-sided, alpha 0.0125: 1.74 and 2.59 pp. The pair SD of the thinking runs is not known before they run; the analysis reports the measured SD and the detectable difference next to each verdict",
+ "cost": "1,760 tasks (528 new trainings with 528 evaluations and 528 curves, 48 teacher-target tasks, 20 handoff SFT, 108 start evaluations); planning estimate from the dry run (not a measurement): about 1,600 GPU-hours, of which think 1,208 (setup 104, runs and evaluations 849, curves 255), small 161 (117 + 43), family 231 (setup 27, runs and evaluations 145, curves 59). Think estimates are the usual ones scaled by the token caps (rollout 2048 / 512; targets, start, evaluation and curve 3072 / the unit's 768 or 1024)",
+ "versions": "no change: torch 2.7.1, transformers 5.14.1",
+ "also_changed": "new optional task params, present only on v11 think tasks: thinking (prompts with enable_thinking=True; the answer part after the last </think> is scored in evaluation rows, training rollouts and target verification) and max_new (replaces the unit's cap in targets, start, evaluation and curve tasks). Context.runtime sets runtime.thinking at every call, so a cached runtime never carries the flag into the next task. v3-v10 tasks carry neither key; their task.json, plans and analyses are unchanged (v10_unchanged)",
+ "sha256": {
+  "docs/DESIGN-v11-reinforcement-2026-12-15.md": "e4a3490ce239d3a2bdfb06b09d85ea30ff254acaa75dc1d054b3a0b80440939b",
+  "configs/v11.json": "5c9cf009c1acfddaad9bdd826a70c8dc5957adf311799cc56af7bdd41b398907",
+  "configs/grid-h100.json": "e29ba50a75e67c3ae93fb78736c5b6eb67bc231b2a7f812e02a1bf692280a635",
+  "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
+  "configs/v4.json": "ff1217df5cc940ba0c0eefa4d30597afe5f0c4b126c184ed4078b217155bc556",
+  "configs/v5.json": "74c6ba03763299d9d0a1dffa4fa5ce12cd230c16ec26f93d1ba1c7a6b53715ec",
+  "configs/v6.json": "75fb93572f7596b8a60a05833cd34da08592432d78807b450ee821ce3e72d455",
+  "configs/v7.json": "7d9b02d0a455c0adc9cace4775f1c9e7f4ab0e0a5a4340dcd8a681f3bd50f12e",
+  "configs/v8.json": "a6113a624d9bc3f3a0f6806085a93670638b6640584500eb6d4b9030230095bc",
+  "configs/v9.json": "08e93cfc0bc72228cd457b8c017c2bd3778f5a98dcdd1cf2a4f6968d20b5f8ce",
+  "configs/v10.json": "df109f0e7c62a08da6a7b29f0c6490f1419c8f23a91e859c7232c9c37557cec4",
+  "src/opdgrid/v11.py": "0712ed983e42570d63e32616e9019fe3978c603ae50e278f36f3cda3341ab286",
+  "src/opdgrid/grid.py": "c790f742c643a2b84b4a45b01616b81a6e8d9ef42bd2d9f67e907b4e0e262dad",
+  "src/opdgrid/runtime.py": "3df68528f4df2aafc42562bd7fbb16ee71dd2da77a327766d157cbe642a4c084",
+  "src/opdgrid/train.py": "82284afa5e1303dd573d9b8a9aec9f6054f35d902b572c0a558ca068485ff986",
+  "src/opdgrid/measure.py": "aa2d46703e38da4cd8baf590bdaa0587ce55983261697028ce4ff3bfea88bc76",
+  "src/opdgrid/records.py": "01c754801bee580591aac5a4c201db46fd890e673a859b8f3fa462ba85962fc2",
+  "src/opdgrid/tasks/__init__.py": "5e42f034a35e0ada0d631951ffae9a8af6207f3de0f7e7167e7f8c096074af70",
+  "scripts/grid/run.sh": "ca2754a9294f8f0fe064c93073ef7045597981a9c9c20d79cdfc91c38c5744e6"
+ },
+ "sha256_note": "the design document hash is the file in the paper repository when this registration was written; src/opdgrid and scripts hashes are of the registered code",
+ "v10_unchanged": {
+  "changed_files": [
+   "scripts/grid/run.sh",
+   "src/opdgrid/analysis.py",
+   "src/opdgrid/cli.py",
+   "src/opdgrid/diagnose.py",
+   "src/opdgrid/grid.py",
+   "src/opdgrid/measure.py",
+   "src/opdgrid/records.py",
+   "src/opdgrid/runtime.py",
+   "src/opdgrid/status.py",
+   "src/opdgrid/tasks/__init__.py",
+   "src/opdgrid/train.py",
+   "src/opdgrid/v4.py",
+   "src/opdgrid/v5.py",
+   "src/opdgrid/v6.py",
+   "src/opdgrid/v7.py",
+   "src/opdgrid/v8.py"
+  ],
+  "note": "files changed since 0a9f384: v11 runs, setup and tasks, the thinking flag and the max_new task param (grid.py), thinking-mode rendering (runtime.py), answer-part scoring and target verification (tasks/__init__.py, records.py, measure.py, train.py), v11 analysis and records (v11.py, cli.py), v11 blocks on the status screen, v11 blocks left out of the v3-v9 analyses (analysis.py, v4-v8.py, diagnose.py), run.sh (v11 config, analysis, records and report sections). Fingerprint of the v3-v10 queue, plans and registered analyses (v3-v10, both scorings) computed with the code of 0a9f384 and configs v4-v10; the v10 rl+gpu plans are built with updates = max_updates there and in the test (their number of updates is read from measured seconds when a run starts). tests_grid test_prereg_fingerprint_designs_3_to_10_unchanged_with_v11 gets the same digests with the v11 code and configs v4-v11 (v11 tasks and their synthetic records present).",
+  "fingerprint": {
+   "tasks": 11645,
+   "queue": "dfc7734ec99cbc7c1b74d7d4f55bb6a462f959ebf0f728173bb4913e721f3c1d",
+   "plans": "399f3788e20b89b58f6e06abb135cbc20f1c310e61dd192649ac14fbf5a5d71b",
+   "n_plans": 3716,
+   "analyses": {
+    "v3": "ad8e798b03dca70ca283a1f4a8ddee885a644d7fe554c915ca55aedb27e2b2b1",
+    "v4": "4550478e2016c613a6fcf5eb54855e0af3d98cbdec9edc9bb71a8021e0a5df31",
+    "v4s": "df434dbbbaf785b748fddb07be86def25362db8126c27648e384c6f076eb1c18",
+    "v5": "fac61c0fce2329ffa7eb39568e2ec5938c35f7ef31095c5272e59b450d2b9151",
+    "v5s": "bc3470f8389682185655feceda563c1380d1a8dc20c99917edf7f99e752c74ec",
+    "v6": "b8652b57dc80c45ce24ac460e6fce7b8e2e0b66f2d342cd549b67675ccc6c783",
+    "v6s": "25a95fce066a5b64e8561087877a9eb04fa7201295a5c58abae49d091a8dad0c",
+    "v7": "3c37a4e5d74549b16d8c599af0b660c30bb5875880dc91ab2bfdfc53f42b5ea7",
+    "v8": "195d3185774c8df0495e037aee4757c70d029db3837de01dafb061c2f0689296",
+    "v9": "c343dfdb69e6b5646f953084bd75a75515098391ed080053347f2424bcdaf5a7",
+    "v10": "d570dbf02361d6fbf38b737a6f2f5db0954ff85bf8ae6bb9023b9d9456942ca3"
+   }
+  }
+ }
+}

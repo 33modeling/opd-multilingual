@@ -1,0 +1,41 @@
+{
+ "name": "opdgrid-v11",
+ "note": "design v11 (docs/DESIGN-v11-reinforcement-2026-12-15.md), merged over configs/grid.json and configs/v4-v10.json by scripts/grid/run.sh: three blocks for the three places where the finished v3-v10 results are thin. think: thinking mode on and long responses (every v3-v10 run had thinking off and at most 512 rollout tokens). small: the 0.6B student against all five teachers on new seeds (its reverse-KL advantage over RLVR was exploratory at the grid seeds). family: Qwen2.5 small students (0.5B, 1.5B) with the Qwen2.5 7B teacher (the only second family so far is one OLMo 3 pair with a 7B student). v3-v10 task ids, plans and analyses are unchanged.",
+ "model_revisions": {
+  "Qwen/Qwen2.5-0.5B-Instruct": "7ae557604adf67be50417f59c2c2f167def9a775",
+  "Qwen/Qwen2.5-1.5B-Instruct": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "Qwen/Qwen2.5-7B-Instruct": "a09a35458c702b33eeacc393d103063234e8bc28"
+ },
+ "model_revisions_note": "Qwen2.5 (family block): commits of the three repositories on the Hub on 2026-12-15. They share tokenizer.json and the chat template, are not gated and need no model_settings entry; they download on demand like the OLMo models (opdgrid.models.ensure), pinned to these commits.",
+ "v11": {
+  "design": "docs/DESIGN-v11-reinforcement-2026-12-15.md",
+  "alpha": 0.05,
+  "record": {"snapshot_every": 25, "max_gap_updates": 25, "curve_items": 64, "curve_samples": 4,
+             "note": "v6 rule: adapters every 25 updates, held-out curve (first 64 E_u items x 4 samples) at update 0, every kept adapter and the end; training-batch rewards and held-out values are separate series in runs-grid/analysis/v11-records.jsonl"},
+  "think": {
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "students": ["Qwen/Qwen3-0.6B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B"],
+   "units": ["gsm8k", "algebra", "number_theory"],
+   "seeds": [87, 97, 117, 127],
+   "variant": "+think",
+   "rollout_max_new": 2048,
+   "max_new": 3072,
+   "arms": ["rkl_sample", "fkl", "rl"],
+   "note": "every prompt of these tasks is rendered with enable_thinking=True (teacher targets, handoff SFT, start evaluation, training, evaluation, curve). Scoring: the answer is the text after the last </think>; a response without </think> (thinking cut off by the cap) is wrong under both scorers; stored rows keep the full text and think_closed. targets/30b-a3b/u/s<seed>/think: the teacher's thinking-mode samples on the F items, a target = thinking block + verified answer part; handoff+think/S/s<seed>: SFT on the think targets of the three units (32 updates x 8); start+think/S/s<seed>/u; runs rl+think/S/u/s<seed>, opd/S/30b-a3b/T-def+rkl_sample+think/u/s<seed>, opd/S/30b-a3b/T-def+fkl+think/u/s<seed> (same items, order, seeds, lr, LoRA, 512-response budget, dynamic sampling and updates as the grid arms; rollout cap 2048 tokens, targets / start / evaluation / curve cap 3072). The OPD loss covers every sampled token, thinking and answer."
+  },
+  "small": {
+   "student": "Qwen/Qwen3-0.6B",
+   "teachers": ["Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B", "Qwen/Qwen3-14B", "Qwen/Qwen3-30B-A3B"],
+   "seeds": [501, 511, 521, 531],
+   "arms": ["rkl_sample", "rl"],
+   "note": "opd/0.6b/T/T-def+rkl_sample/u/s<seed> for the five grid teachers and rl/0.6b/u/s<seed>, 9 units, from the existing handoff/0.6b/s<seed> (design v7). A plain rl run an earlier design already put in the queue (v8-control: mgsm-de, mgsm-ja, mgsm-bn) is read where it is, not added again; runs-grid/analysis/v11.json lists them"
+  },
+  "family": {
+   "students": ["Qwen/Qwen2.5-0.5B-Instruct", "Qwen/Qwen2.5-1.5B-Instruct"],
+   "teacher": "Qwen/Qwen2.5-7B-Instruct",
+   "seeds": [87, 97, 117, 127],
+   "arms": ["rkl_sample", "fkl", "rl"],
+   "note": "same units, splits, lengths, LoRA, lr 1e-4, rollout budget, evaluation and recording as the Qwen3 grid; the Qwen2.5 7B teacher writes the handoff targets of every unit (targets/7b-instruct/u/s<seed>), each student gets one handoff SFT per seed and its start evaluations (as the v9 OLMo block). The Qwen2.5 chat template has no thinking mode. Tests: Q1 / Q2 read the smallest student (0.5B), Q3 / Q4 the other one (1.5B), Q5 / Q6 both"
+  }
+ }
+}

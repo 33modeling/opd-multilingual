@@ -76,6 +76,52 @@ def _mc_view(problem):
     return problem
 
 
+# ---------------------------------------------------------------- thinking mode (design v11)
+THINK_CLOSE = "</think>"   # Qwen3: a non-special added token, so it stays in the decoded text
+
+
+def answer_part(text):
+    """Thinking mode: the answer is the text after the last "</think>". A response without "</think>" (the
+    thinking was cut off by the token limit) has no answer part: "" (wrong under both scorers)."""
+    cut = text.rfind(THINK_CLOSE)
+    return "" if cut < 0 else text[cut + len(THINK_CLOSE):]
+
+
+def think_closed(text):
+    return int(THINK_CLOSE in text)
+
+
+def split_thinking(tokenizer, response_ids):
+    """(thinking ids, answer ids) of a thinking-mode response, or None when it has no "</think>" or the split
+    does not fall on a token boundary. The thinking ids end with "</think>" and the whitespace-only tokens after it
+    (Qwen3 writes "</think>\n\n"), so the answer ids decode to the answer part without its leading whitespace."""
+    def decode(ids):
+        return tokenizer.decode(ids, skip_special_tokens=True)
+    ids = list(response_ids)
+    text = decode(ids)
+    cut = text.rfind(THINK_CLOSE)
+    if cut < 0:
+        return None
+    cut += len(THINK_CLOSE)
+    low, high = 0, len(ids)          # smallest k whose prefix text reaches the end of "</think>"
+    while low < high:
+        mid = (low + high) // 2
+        if len(decode(ids[:mid])) >= cut:
+            high = mid
+        else:
+            low = mid + 1
+    k = low
+    while k < len(ids):
+        piece = decode(ids[k:k + 1])
+        if not piece or piece.strip():   # "" = a special token (the final EOS), kept with the answer
+            break
+        k += 1
+    head, tail = decode(ids[:k]), decode(ids[k:])
+    if head + tail != text or not head.rstrip().endswith(THINK_CLOSE) or THINK_CLOSE in tail:
+        return None
+    return ids[:k], ids[k:]
+
+
 # ---------------------------------------------------------------- scoring
 def score_responses(texts, problems, *, executor=None, truncated=None, identifier=None):
     truncated = truncated or [False] * len(texts)
@@ -105,8 +151,20 @@ def score_mgsm(text, problem, *, truncated=False, identifier=None):
 
 
 # ---------------------------------------------------------------- SFT targets and KL segments
-def verified_target(tokenizer, samples, problem, eos_ids, *, executor=None):
-    """First EOS-ended, lenient-correct sample, rewritten to the strict form and checked again (both studies' rule)."""
+def verified_target(tokenizer, samples, problem, eos_ids, *, executor=None, thinking=False):
+    """First EOS-ended, lenient-correct sample, rewritten to the strict form and checked again (both studies' rule).
+    thinking (design v11): the rule is applied to the answer part of each sample (after the last "</think>"); the
+    target keeps the sample's thinking block in front of the rewritten answer ("think_tokens" = its length), since
+    the SFT trains on the whole response. A sample without "</think>" is never a target."""
+    if thinking:
+        parts = [None if s["truncated"] else split_thinking(tokenizer, s["response_ids"]) for s in samples]
+        inner = [{"response_ids": p[1], "truncated": False, "text": tokenizer.decode(p[1], skip_special_tokens=True)}
+                 if p else {"response_ids": [], "truncated": True, "text": ""} for p in parts]
+        target = verified_target(tokenizer, inner, problem, eos_ids, executor=executor)
+        if target is None:
+            return None
+        think = parts[target["sample_index"]][0]
+        return {**target, "response_ids": think + list(target["response_ids"]), "think_tokens": len(think)}
     if domain_of(unit_of(problem)) == "mgsm":
         from .mgsm_targets import verified_target as f
         return f(tokenizer, samples, problem["gold"], eos_ids)

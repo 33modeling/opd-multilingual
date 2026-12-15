@@ -17,6 +17,9 @@ Designs v4-v7 add arms to the same queue (v4_tasks, v6_tasks, v7_tasks); design 
 params curve): the fixed first items of E_u at update 0, at every kept adapter (every 25 updates) and at the end.
 Design v7 adds .../dev tasks (kind eval, params split "dev": the fixed S0 split) and v7/select/... tasks (kind
 select, CPU: the learning rate picked on S0, read by the +lrsel runs when their plan is built).
+Design v11 adds two optional task params, present only on its thinking-mode tasks: thinking (every prompt of the
+task with enable_thinking=True; the answer part after the last "</think>" is what is scored) and max_new (token cap
+of a targets / evaluation / curve task instead of the unit's cap).
 
 GPUs: a task needs 2 GPUs when 2 bytes x (student + teacher parameters) exceeds runtime.one_gpu_limit_gb (training
 only); its worker must see two devices (student on the first, teacher on the second). A worker takes tasks that fit
@@ -73,6 +76,12 @@ def task(id, block, kind, deps=(), hours=0., gpus=1, **params):
 def max_new(cfg, which, unit):
     value = cfg["lengths"][which]
     return int(value[length_group(unit)] if isinstance(value, dict) else value)
+
+
+def task_max_new(cfg, which, p):
+    """Token cap of a targets / evaluation / curve task: design v11 thinking tasks carry "max_new", which replaces
+    the unit's cap; tasks of v3-v10 carry no such key."""
+    return int(p["max_new"]) if p.get("max_new") else max_new(cfg, which, p["unit"])
 
 
 class Context:
@@ -147,9 +156,11 @@ class Context:
         cache[id] = read_json(path)
         return cache[id]
 
-    def runtime(self, *, student=None, teacher=None, gpus=1, lora=None, frozen=None):
+    def runtime(self, *, student=None, teacher=None, gpus=1, lora=None, frozen=None, thinking=False):
         """lora: adapter settings replacing runtime.lora (design v4 capacity arms); frozen: id of a finished train
-        task whose adapter (runtime.lora shape) stays frozen under the new adapter."""
+        task whose adapter (runtime.lora shape) stays frozen under the new adapter. thinking (design v11): prompts
+        rendered with enable_thinking=True; not part of the cache key, so it is set on the runtime at every call
+        (a task that does not ask for it gets a runtime with thinking off, whatever the task before it used)."""
         key = (student, teacher, gpus, json.dumps(lora, sort_keys=True), frozen)
         if key not in self._runtime:
             from .runtime import Runtime
@@ -196,6 +207,7 @@ class Context:
                                          load_student=student is not None, load_teacher=teacher is not None, gpus=gpus,
                                          frozen=frozen_state)
         self._runtime[key].on_batch = lambda done, total: self.report(stage="sampling", done=done, total=total)
+        self._runtime[key].thinking = bool(thinking)
         return self._runtime[key]
 
     @staticmethod
@@ -306,7 +318,8 @@ def build_queue(ctx):
     out = out + v7_tasks(ctx, {t["id"] for t in out})
     out = out + v8_tasks(ctx, {t["id"] for t in out})
     out = out + v9_tasks(ctx, {t["id"] for t in out})
-    return out + v10_tasks(ctx, {t["id"] for t in out})
+    out = out + v10_tasks(ctx, {t["id"] for t in out})
+    return out + v11_tasks(ctx, {t["id"] for t in out})
 
 
 # ================================================================ design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md)
@@ -1288,6 +1301,225 @@ def v10_tasks(ctx, have=()):
     return out
 
 
+# ================================================================ design v11 (docs/DESIGN-v11-reinforcement-2026-12-15.md)
+V11_ARMS = ("rkl_sample", "fkl", "rl")
+
+
+def v11_think_handoff(student, seed):
+    """Handoff SFT on thinking-mode teacher targets of the think units."""
+    return f"handoff+think/{tag(student)}/s{seed}"
+
+
+def v11_think_target(cfg, unit, seed):
+    return f"targets/{tag(cfg['v11']['think']['teacher'])}/{unit}/s{seed}/think"
+
+
+def v11_runs(cfg):
+    """Every training run a v11 test reads, as a dict (block, method, objective, condition, student, teacher, unit,
+    seed, start, variant, language, plus thinking / rollout_max_new / max_new for the think block and reuse for the
+    plain RL runs of the small block, which an earlier design may already have put in the queue). Queue order:
+    think, small, family.
+      v11-think   thinking on, long responses: rl+think/S/u/s<seed>, opd/S/T/T-def+rkl_sample+think/u/s<seed>,
+                  opd/S/T/T-def+fkl+think/u/s<seed> from the handoff+think checkpoint (grid seeds)
+      v11-small   the 0.6B student on new seeds: opd/0.6b/T/T-def+rkl_sample/u/s<seed> for every grid teacher and
+                  rl/0.6b/u/s<seed>, from the grid handoff of those seeds
+      v11-family  Qwen2.5 small students with the Qwen2.5 7B teacher: rl, rkl_sample and fkl (T-def), own targets,
+                  handoff SFT and start evaluations (as the v9 OLMo block)"""
+    V = cfg.get("v11") or {}
+    g = cfg["grid"]
+    out = []
+
+    def add(block, arm, s, t, u, seed, start, *, variant="", language=False, **extra):
+        if arm not in V11_ARMS:
+            raise ValueError(f"v11 {block}: arm {arm!r}")
+        opd = arm != "rl"
+        if opd and model_size(t) <= model_size(s):
+            raise ValueError(f"v11: teacher {t} is not larger than {s}")
+        out.append({"block": block, "method": "opd" if opd else "rl", "objective": arm if opd else None,
+                    "condition": "T-def" if opd else None, "student": s, "teacher": t if opd else None, "unit": u,
+                    "seed": seed, "start": start, "variant": variant, "language": language, **extra})
+
+    K = V.get("think")
+    if K:
+        missing = set(K["units"]) - set(g["units"])
+        if missing:
+            raise ValueError(f"v11.think.units {sorted(missing)} are not grid units")
+        if not K.get("variant"):
+            raise ValueError("v11.think.variant is empty (the thinking runs need their own ids)")
+        for s in K["students"]:
+            for u in K["units"]:
+                for seed in K["seeds"]:
+                    for arm in K["arms"]:
+                        add("v11-think", arm, s, K["teacher"], u, seed, v11_think_handoff(s, seed),
+                            variant=K["variant"], thinking=True, rollout_max_new=int(K["rollout_max_new"]),
+                            max_new=int(K["max_new"]))
+    Z = V.get("small")
+    if Z:
+        s = Z["student"]
+        for u in g["units"]:
+            for seed in Z["seeds"]:
+                for arm in Z["arms"]:
+                    if arm == "rl":
+                        add("v11-small", arm, s, None, u, seed, f"handoff/{tag(s)}/s{seed}", reuse=True)
+                    else:
+                        for t in Z["teachers"]:
+                            add("v11-small", arm, s, t, u, seed, f"handoff/{tag(s)}/s{seed}")
+    Q = V.get("family")
+    if Q:
+        for s in Q["students"]:
+            for u in g["units"]:
+                for seed in Q["seeds"]:
+                    for arm in Q["arms"]:
+                        add("v11-family", arm, s, Q["teacher"], u, seed, f"handoff/{tag(s)}/s{seed}",
+                            language=u.startswith("mgsm-"))
+    return out
+
+
+def v11_run_id(a):
+    return v4_arm_id(a["method"], a["student"], a["teacher"], a["unit"], a["seed"], objective=a["objective"],
+                     variant=a["variant"])
+
+
+def v11_think_controls(cfg):
+    """The finished non-thinking runs the think tests K5 / K6 read: {(student, unit, seed): (rkl_sample id, rl id)}."""
+    K = (cfg.get("v11") or {}).get("think")
+    if not K or not {"rkl_sample", "rl"} <= set(K["arms"]):
+        return {}
+    return {(s, u, seed): (v4_arm_id("opd", s, K["teacher"], u, seed, objective="rkl_sample"),
+                           v4_arm_id("rl", s, None, u, seed))
+            for s in K["students"] for u in K["units"] for seed in K["seeds"]}
+
+
+def v11_setup_tasks(ctx, have):
+    """Targets, handoff SFT and start evaluations the v11 runs need and no earlier design provides: thinking-mode
+    teacher targets of the think units, their handoff SFT and start evaluations (think); start evaluations of the
+    0.6B student that are not in the queue yet (small; its handoff must be); the family teacher's targets of every
+    unit, the handoff SFT of each family student and its start evaluations (family)."""
+    cfg = ctx.cfg
+    V, g, E, Tt, e = cfg["v11"], cfg["grid"], cfg["eval"], cfg["teacher_targets"], cfg["estimates_hours"]
+    made, out = set(have), []
+
+    def items_of(u):
+        return cfg["splits"]["mgsm" if u.startswith("mgsm-") else "mathcode"]["F"]
+
+    def add(id, block, kind, **kw):
+        if id in made:
+            raise ValueError(f"v11: {id} is already in the queue")
+        out.append(task(id, block, kind, **kw))
+        made.add(id)
+        return id
+
+    K = V.get("think")
+    if K:
+        T, cap = K["teacher"], int(K["max_new"])
+        think = {"thinking": True, "max_new": cap}
+        for id in sorted({x for pair in v11_think_controls(cfg).values() for x in pair}):
+            if id not in made:
+                raise ValueError(f"v11.think: the non-thinking control {id} is not in the queue (tests K5 / K6 read "
+                                 "the v3-v5 runs of the same student, unit and seed)")
+        for seed in K["seeds"]:
+            sources = {}
+            for u in K["units"]:
+                factor = cap / max_new(cfg, "targets", u)      # tokens
+                sources[u] = add(v11_think_target(cfg, u, seed), "v11-think-setup", "teacher_targets",
+                                 hours=e["teacher_per_1000_responses"] * items_of(u) * Tt["samples"] / 1000
+                                 * size_factor(cfg, T) * factor, teacher=T, unit=u, seed=seed, **think)
+            factor = sum(cap / max_new(cfg, "targets", u) for u in K["units"]) / len(K["units"])
+            for s in K["students"]:
+                h = add(v11_think_handoff(s, seed), "v11-think-setup", "train", deps=list(sources.values()),
+                        hours=e["sft_32x8"] * size_factor(cfg, s) * cfg["train"]["handoff"]["updates"] / 32 * factor,
+                        plan="handoff", student=s, seed=seed, units=list(K["units"]), target_tasks=dict(sources),
+                        thinking=True)
+                for u in K["units"]:
+                    add(f"start+think/{tag(s)}/s{seed}/{u}", "v11-think-setup", "eval", deps=[h],
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set")))
+                        * cap / max_new(cfg, "eval", u), student=s, adapter=h, unit=u, samples=E["samples"], **think)
+    Z = V.get("small")
+    if Z:
+        s = Z["student"]
+        for seed in Z["seeds"]:
+            h = f"handoff/{tag(s)}/s{seed}"
+            if h not in made:
+                raise ValueError(f"v11.small: {h} is not in the queue (the grid handoff of the 0.6B student at seeds "
+                                 "501-531 comes from design v7)")
+            for u in g["units"]:
+                id = f"start/{tag(s)}/s{seed}/{u}"
+                if id not in made:
+                    add(id, "v11-small-setup", "eval", deps=[h],
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))),
+                        student=s, adapter=h, unit=u, samples=E["samples"])
+    Q = V.get("family")
+    if Q:
+        T = Q["teacher"]
+        for seed in Q["seeds"]:
+            sources = {u: add(f"targets/{tag(T)}/{u}/s{seed}", "v11-family-setup", "teacher_targets",
+                              hours=e["teacher_per_1000_responses"] * items_of(u) * Tt["samples"] / 1000
+                              * size_factor(cfg, T), teacher=T, unit=u, seed=seed) for u in g["units"]}
+            for s in Q["students"]:
+                h = add(f"handoff/{tag(s)}/s{seed}", "v11-family-setup", "train", deps=list(sources.values()),
+                        hours=e["sft_32x8"] * size_factor(cfg, s) * cfg["train"]["handoff"]["updates"] / 32,
+                        plan="handoff", student=s, seed=seed, units=g["units"], target_tasks=dict(sources))
+                for u in g["units"]:
+                    extra = {"language": True} if u.startswith("mgsm-") else {}
+                    add(f"start/{tag(s)}/s{seed}/{u}", "v11-family-setup", "eval", deps=[h],
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))),
+                        student=s, adapter=h, unit=u, samples=E["samples"], **extra)
+    return out
+
+
+def v11_tasks(ctx, have=()):
+    """Design v11 tasks in queue order (after v10): setup (think targets, handoff+think, start+think; family
+    targets, handoff, starts), then every run with its final evaluation (full E_u) and held-out curve (adapters
+    every 25 updates). A plain RL run of the small block that an earlier design already put in the queue is not
+    added again (it is read where it is). Think tasks carry thinking = True; their targets, start, evaluation and
+    curve tasks carry max_new, their training runs rollout_max_new."""
+    cfg = ctx.cfg
+    V = cfg.get("v11")
+    if not V:
+        return []
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    R = V["record"]
+    have = set(have)
+    out = v11_setup_tasks(ctx, have)
+    ids = have | {t["id"] for t in out}
+    for a in v11_runs(cfg):
+        s, t, u, seed = a["student"], a["teacher"], a["unit"], a["seed"]
+        id = v11_run_id(a)
+        if id in ids:
+            if a.get("reuse") and id in have:
+                continue
+            raise ValueError(f"v11: {id} is already in the queue")
+        if a["start"] not in ids:
+            raise ValueError(f"v11: start {a['start']} of {id} is not in the queue")
+        ids.add(id)
+        opd = a["method"] == "opd"
+        factor = a.get("rollout_max_new", cfg["lengths"]["rollout"]) / cfg["lengths"]["rollout"]   # tokens
+        if opd:
+            hours = (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, t)) \
+                * tr["opd"]["updates"] / 128 * factor
+        else:
+            hours = e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128 * factor
+        extra = {k: a[k] for k in ("objective", "rollout_max_new", "thinking") if a.get(k) is not None}
+        ev = {k: a[k] for k in ("thinking", "max_new") if a.get(k) is not None}
+        if a["language"]:
+            ev["language"] = True
+        longer = a["max_new"] / max_new(cfg, "eval", u) if a.get("max_new") else 1.   # tokens
+        block = a["block"]
+        out.append(task(id, block, "train", deps=[a["start"]], hours=hours, gpus=gpus_for(cfg, s, t if opd else None),
+                        plan=a["method"], student=s, teacher=t if opd else None,
+                        condition=a["condition"] if opd else None, unit=u, seed=seed, start=a["start"],
+                        snapshot_every=int(R["snapshot_every"]), **extra))
+        out.append(task(f"{id}/eval", block, "eval", deps=[id], student=s, adapter=id, unit=u, samples=E["samples"],
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))) * longer,
+                        **ev))
+        points = 2 + tr[a["method"]]["updates"] // int(R["snapshot_every"])
+        out.append(task(f"{id}/curve", block + "-curve", "eval", deps=[id], student=s, adapter=id, unit=u,
+                        curve=True, samples=int(R["curve_samples"]), limit=int(R["curve_items"]),
+                        hours=points * eval_hours(cfg, s, u, int(R["curve_samples"]),
+                                                  eval_items(ctx, u, int(R["curve_items"]))) * longer, **ev))
+    return out
+
+
 def dry_run(ctx):
     tasks = build_queue(ctx)
     lines, blocks, total, left = [], {}, 0., 0.
@@ -1625,17 +1857,22 @@ def run_teacher_targets(ctx, t, out):
     p, cfg = t["params"], ctx.cfg
     T = cfg["teacher_targets"]
     problems = ctx.dataset.problems(ctx.splits(p["seed"], p["unit"])["F"], p["unit"])
-    runtime = ctx.runtime(teacher=p["teacher"])
+    thinking = bool(p.get("thinking"))   # design v11: teacher prompt with thinking on, answer part verified
+    think = {"thinking": True} if thinking else {}
+    runtime = ctx.runtime(teacher=p["teacher"], thinking=thinking)
     if T["source"] == "reference":  # smoke and tests only
         texts = [reference_text(x) for x in problems]
+        if thinking:   # the reference written as a thinking-mode response
+            texts = [f"<think>\nreference\n</think>\n\n{x}" for x in texts]
         ids = [runtime.tokenizer.encode(x, add_special_tokens=False) + [runtime.eos[0]] for x in texts]
         rows = response_rows(texts, problems, response_ids=ids, truncated=[False] * len(texts), executor=ctx.executor,
-                             identifier=ctx.identifier, extras=[{"sample": 0, "response_ids": i} for i in ids])
+                             identifier=ctx.identifier, extras=[{"sample": 0, "response_ids": i} for i in ids],
+                             **think)
         write_rows(out / "teacher.rows.jsonl.gz", rows)
     else:
         rows = sample_teacher(runtime, problems, condition=p.get("condition") or "T-def",
                               samples=int(p.get("samples") or T["samples"]),
-                              max_new=max_new(cfg, "targets", p["unit"]), label=T["label"], out_dir=out,
+                              max_new=task_max_new(cfg, "targets", p), label=T["label"], out_dir=out,
                               name="teacher", executor=ctx.executor, identifier=ctx.identifier,
                               batch_seqs=cfg["runtime"]["teacher_sample_batch"])
     by_item = {}
@@ -1650,7 +1887,7 @@ def run_teacher_targets(ctx, t, out):
         numbers = [r["sample"] for r in samples]
         samples = [{"response_ids": r["response_ids"], "truncated": bool(r["truncated"]), "text": r["text"]}
                    for r in samples]
-        target = verified_target(runtime.tokenizer, samples, problem, runtime.eos, executor=ctx.executor)
+        target = verified_target(runtime.tokenizer, samples, problem, runtime.eos, executor=ctx.executor, **think)
         if target and r_max is not None:   # sample_index counts the English samples only; keep the drawn number
             target["teacher_sample"] = numbers[target["sample_index"]]
         targets[problem["id"]] = target
@@ -1659,6 +1896,7 @@ def run_teacher_targets(ctx, t, out):
     write_json(out / "targets.json", targets)
     return {"verified": sum(v is not None for v in targets.values()), "items": len(problems), "statuses": statuses,
             "source": T["source"], "summary": summarize(rows), "targets_sha256": sha256_file(out / "targets.json"),
+            **({"thinking": True, "max_new_tokens": task_max_new(cfg, "targets", p)} if thinking else {}),
             **({"target_r_max": r_max, "samples": int(p.get("samples") or T["samples"])} if r_max is not None else {})}
 
 
@@ -1676,6 +1914,8 @@ def build_plan(ctx, t):
             "checkpoint_every": tr["checkpoint_every"], "adapter_seed": stable_seed(seed, "adapter"),
             "segment_first": tr["opd"]["segment_first"], "student": p["student"], "teacher": p.get("teacher"),
             "sample_batch": cfg["runtime"]["sample_batch"]}
+    if p.get("thinking"):                # design v11: every prompt of the run with thinking on (train.Unit)
+        plan["thinking"] = True
     if p["plan"] == "handoff":
         h = tr["handoff"]
         teacher = tag(cfg["grid"]["handoff_teacher"])
@@ -1748,7 +1988,8 @@ def run_train(ctx, t, out):
         raise RuntimeError(f"{t['id']}: no steps (no verified targets?)")
     p = t["params"]
     runtime = ctx.runtime(student=p["student"], teacher=p.get("teacher") if p["plan"] == "opd" else None,
-                          gpus=t["gpus"], lora=p.get("lora"), frozen=p.get("frozen"))
+                          gpus=t["gpus"], lora=p.get("lora"), frozen=p.get("frozen"),
+                          thinking=p.get("thinking", False))
     return Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier).run()
 
 
@@ -1772,7 +2013,7 @@ def run_curve(ctx, t, out):
     from .train import load_adapter
     from .util import read_json as _read
     p, cfg = t["params"], ctx.cfg
-    runtime = ctx.runtime(student=p["student"])
+    runtime = ctx.runtime(student=p["student"], thinking=p.get("thinking", False))
     complete = ctx.complete(p["adapter"])
     if complete is None:
         raise RuntimeError(f"{p['adapter']} is not complete")
@@ -1786,7 +2027,7 @@ def run_curve(ctx, t, out):
         if not (out / f"{name}.json").exists():
             load_adapter(adapter, runtime, sha256=sha)
             evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=p["samples"],
-                     max_new=max_new(cfg, "eval", p["unit"]), out_dir=out, name=name, executor=ctx.executor,
+                     max_new=task_max_new(cfg, "eval", p), out_dir=out, name=name, executor=ctx.executor,
                      identifier=ctx.identifier, batch_seqs=cfg["runtime"]["sample_batch"], ks=(1,),
                      meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"], "update": k,
                            "policy_hash": policy})
@@ -1797,6 +2038,8 @@ def run_curve(ctx, t, out):
                           "rows_sha256": sha256_file(out / f"{name}.rows.jsonl.gz")}
         if p.get("language"):   # design v8: target-language ratio r of the point (MGSM units)
             result[str(k)]["language"] = rows_language(out / f"{name}.rows.jsonl.gz")
+        if p.get("thinking"):   # design v11: share of responses whose thinking ended within the cap
+            result[str(k)]["think_closed"] = c.get("think_closed")
     return {"curve": True, "points": result, "items": len(problems), "samples": p["samples"],
             "updates": complete["updates"], "series": "heldout_eval"}
 
@@ -1805,7 +2048,8 @@ def run_eval(ctx, t, out):
     from .measure import evaluate
     from .train import load_adapter
     p, cfg = t["params"], ctx.cfg
-    runtime = ctx.runtime(student=p["student"], lora=p.get("lora"), frozen=p.get("frozen"))
+    runtime = ctx.runtime(student=p["student"], lora=p.get("lora"), frozen=p.get("frozen"),
+                          thinking=p.get("thinking", False))
     complete = ctx.complete(p["adapter"])
     if complete is None:
         raise RuntimeError(f"{p['adapter']} is not complete")
@@ -1821,7 +2065,7 @@ def run_eval(ctx, t, out):
         problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
     samples = p["samples"]
     summary = evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=samples,
-                       max_new=max_new(cfg, "eval", p["unit"]), out_dir=out, name="eval", executor=ctx.executor,
+                       max_new=task_max_new(cfg, "eval", p), out_dir=out, name="eval", executor=ctx.executor,
                        identifier=ctx.identifier, batch_seqs=cfg["runtime"]["sample_batch"],
                        ks=tuple(k for k in (1, 4, 16) if k <= samples),
                        meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"],
@@ -1834,6 +2078,8 @@ def run_eval(ctx, t, out):
         result.update(split="dev", item_ids=[x["id"] for x in problems])
     if p.get("language"):   # design v8: target-language ratio r (MGSM units)
         result["language"] = rows_language(out / "eval.rows.jsonl.gz")
+    if p.get("thinking"):   # design v11: thinking on; share of responses whose thinking ended within the cap
+        result.update(thinking=True, think_closed=c.get("think_closed"), max_new_tokens=task_max_new(cfg, "eval", p))
     return result
 
 

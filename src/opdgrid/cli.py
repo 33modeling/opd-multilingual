@@ -6,7 +6,7 @@
   queue status          per block: done / ready / waiting / failed, running tasks
   queue retry-failed    clear failure records
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
-  v4 | v5 | v6 | v7 | v8 | v9 | v10   registered analyses of designs v4-v10 (v6-v10 --records: intermediate records
+  v4 | v5 | v6 | v7 | v8 | v9 | v10 | v11   registered analyses of designs v4-v11 (v6-v11 --records: intermediate records
                         export + check; v8 --existing: exploratory r of runs that already exist)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   prompts               print every prompt text
@@ -86,6 +86,11 @@ def main(argv=None):
     v10.add_argument("--out", default=None)
     v10.add_argument("--records", action="store_true",
                      help="only export runs-grid/analysis/v10-records.jsonl and verify it (exit 1 on a problem)")
+    v11 = sub.add_parser("v11", help="design v11: registered analysis (thinking mode with long responses, the 0.6B "
+                                     "student on new seeds, Qwen2.5 small students), records")
+    v11.add_argument("--out", default=None)
+    v11.add_argument("--records", action="store_true",
+                     help="only export runs-grid/analysis/v11-records.jsonl and verify it (exit 1 on a problem)")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -302,6 +307,25 @@ def main(argv=None):
             print(path)
             check = result["records"]
         print(f"v10 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
+              f"{check['missing']} not finished (status missing); file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
+
+    if args.command == "v11":
+        if not cfg.get("v11"):
+            raise SystemExit("this config has no v11 block (add configs/v11.json)")
+        from .v11 import records, report, write_v11
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v11(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v11 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
               f"{check['missing']} not finished (status missing); file {check['file']}")
         for problem in check["problems"][:50]:
             print("PROBLEM", problem)

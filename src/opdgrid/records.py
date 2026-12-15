@@ -11,20 +11,26 @@ from math import comb
 import os
 from pathlib import Path
 
-from .tasks import score_responses
+from .tasks import answer_part, score_responses, think_closed
 from .util import domain_of, mean
 
 KEYS = ("strict", "lenient", "c", "format", "truncated")
 
 
-def response_rows(texts, problems, *, response_ids, truncated, executor=None, identifier=None, extras=None):
-    """One row per response; code responses are executed in parallel."""
-    scores = score_responses(texts, problems, executor=executor, truncated=truncated, identifier=identifier)
+def response_rows(texts, problems, *, response_ids, truncated, executor=None, identifier=None, extras=None,
+                  thinking=False):
+    """One row per response; code responses are executed in parallel.
+    thinking (design v11): the answer part (after the last "</think>") is scored; the row keeps the full text and
+    carries "thinking": 1 and "think_closed" (0 = the thinking was cut off: no answer part, wrong)."""
+    scored = [answer_part(x) for x in texts] if thinking else texts
+    scores = score_responses(scored, problems, executor=executor, truncated=truncated, identifier=identifier)
     rows = []
     for k, (text, problem, sc) in enumerate(zip(texts, problems, scores)):
         row = {"id": problem["id"], "unit": problem["unit"], "set": problem.get("set"),
                "domain": domain_of(problem["unit"]), "text": text, "tokens": len(response_ids[k]),
                "truncated": int(truncated[k]), **sc}
+        if thinking:
+            row.update(thinking=1, think_closed=think_closed(text))
         if extras:
             row.update(extras[k])
         rows.append(row)
@@ -56,7 +62,7 @@ def summarize(rows, ks=(1,)):
         values = [pass_at_k(len(v), sum(v), k) for v in by_item.values()]
         if all(v is not None for v in values):
             out[f"lenient_pass@{k}"] = mean(values)
-    for key in ("language_match", "latin_letter_share", "language_consistent"):
+    for key in ("language_match", "latin_letter_share", "language_consistent", "think_closed"):   # think_closed: v11
         values = [r[key] for r in rows if r.get(key) is not None]
         if values:
             out[key] = sum(values) / len(values)

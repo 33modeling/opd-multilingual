@@ -1095,10 +1095,13 @@ def registration_fingerprint(configs, runs, root=".", exclude=("v7",), later=())
     evaluation task of the queue (v7 ones included, so the v7 records are shown not to enter v3-v6). The same function
     run on `git archive prereg-v6` gave the digests stored in configs/prereg-v7.json (see "v6_unchanged").
     exclude: block prefixes left out of the hashed queue and plans; later: extra registered analyses hashed by name
-    (design v8: exclude ("v8",), later ("v7",) gives configs/prereg-v8.json "v7_unchanged")."""
+    (design v8: exclude ("v8",), later ("v7",) gives configs/prereg-v8.json "v7_unchanged").
+    Design v11: the v10 rl+gpu plans are hashed too. Their number of updates is read from measured seconds when the
+    run starts (grid.v10_match), which no synthetic record has, so here they are built with updates = max_updates;
+    every exclude before v11 leaves the v10 tasks out, so the earlier digests do not depend on this."""
     import hashlib
     import json
-    from opdgrid import analysis, v4, v5, v6
+    from opdgrid import analysis, grid, v4, v5, v6
     from opdgrid.grid import PAIR, Context, build_plan, build_queue, load_config
     from opdgrid.util import write_json
     cfg = load_config(configs, {"paths": {"runs": str(runs)}})
@@ -1109,7 +1112,12 @@ def registration_fingerprint(configs, runs, root=".", exclude=("v7",), later=())
     out = {"tasks": len(old), "queue": h(old)}
     real = ctx.complete
     ctx.complete = lambda id: {"adapter": f"/a/{id}", "adapter_sha256": "0" * 64, "lr": 1e-4}   # lr: v7 selection
-    plans = {t["id"]: build_plan(ctx, t) for t in old if t["kind"] == "train" and t["params"]["plan"] != "handoff"}
+    real_match = grid.v10_match
+    grid.v10_match = lambda ctx, m: {**m, "updates": int(m["max_updates"]), "stub": True}
+    try:
+        plans = {t["id"]: build_plan(ctx, t) for t in old if t["kind"] == "train" and t["params"]["plan"] != "handoff"}
+    finally:
+        grid.v10_match = real_match
     ctx.complete = real
     out["plans"], out["n_plans"] = h(plans), len(plans)
     for t in tasks:
@@ -1142,6 +1150,9 @@ def _later(ctx, names):
     if "v9" in names:   # design v10: the v9 registered analysis is hashed too (configs/prereg-v10.json "v9_unchanged")
         from opdgrid import v9
         yield "v9", lambda: v9.analyze(ctx, with_lid=False)
+    if "v10" in names:   # design v11: the v10 registered analysis is hashed too (configs/prereg-v11.json "v10_unchanged")
+        from opdgrid import v10
+        yield "v10", lambda: v10.analyze(ctx)
 
 
 def test_prereg_fingerprint_designs_3_to_6_unchanged(tmp_path):
@@ -2051,3 +2062,641 @@ def test_v9_glotlid_goes_through_the_model_downloader(tmp_path, monkeypatch):
     cfg["v9"]["lid"]["sha256"] = "0" * 64
     with pytest.raises(ValueError):
         v9.glotlid_path(cfg)
+
+
+# ================================================================ design v11 (docs/DESIGN-v11-reinforcement-2026-12-15.md)
+V11_CONFIGS = V10_CONFIGS + ",configs/v11.json"
+
+
+def test_prereg_fingerprint_designs_3_to_10_unchanged_with_v11(tmp_path):
+    """The code changed for design v11 still builds the same v3-v10 queue and plans and gives the same v3-v10
+    analyses as the code before v11 (origin/main 0a9f384, configs v4-v10), with the v11 tasks and their synthetic
+    records present."""
+    import json
+    reg = json.load(open("configs/prereg-v11.json"))["v10_unchanged"]["fingerprint"]
+    got = registration_fingerprint(V11_CONFIGS, tmp_path / "a", exclude=("v11",), later=("v7", "v8", "v9", "v10"))
+    assert got == reg
+
+
+def test_v11_leaves_the_v3_to_v10_queue_unchanged(tmp_path):
+    """Adding configs/v11.json changes no v3-v10 task: ids, params, deps, hours, GPUs and order are the same, the
+    v11 tasks come after them, and no older task carries the new task params (thinking, max_new)."""
+    import json
+    from opdgrid.grid import Context, build_queue, load_config
+    over = {"paths": {"runs": str(tmp_path / "r")}}
+    old = build_queue(Context(load_config(V10_CONFIGS, over), root=tmp_path))
+    tasks = build_queue(Context(load_config(V11_CONFIGS, over), root=tmp_path))
+    assert [t["id"] for t in tasks[:len(old)]] == [t["id"] for t in old]
+    for a, b in zip(old, tasks):
+        assert a["params"] == b["params"] and a["deps"] == b["deps"], a["id"]
+    assert json.dumps(tasks[:len(old)], sort_keys=True) == json.dumps(old, sort_keys=True)
+    assert all(t["block"].startswith("v11") for t in tasks[len(old):])
+    assert not any(t["block"].startswith("v11") for t in old)
+    assert not any("thinking" in t["params"] or "max_new" in t["params"] for t in old)
+    without = build_queue(Context(load_config(V11_CONFIGS, {**over, "v11": None}), root=tmp_path))
+    assert json.dumps(without, sort_keys=True) == json.dumps(old, sort_keys=True)
+
+
+def test_v11_registered_queue_counts_ids_and_reuse(tmp_path):
+    """The registered configs: block counts; ids as registered; every dependency is in the queue; no id twice; the
+    think tasks carry thinking and the long caps; the small block reuses the plain RL runs earlier designs added;
+    the family block has its own targets, handoff SFT and starts at the pinned Qwen2.5 commits."""
+    from collections import Counter
+    from opdgrid.grid import Context, build_queue, load_config, v11_run_id, v11_runs
+    from opdgrid.util import model_size
+    cfg = load_config(V11_CONFIGS, {"paths": {"runs": str(tmp_path / "r")}})
+    tasks = build_queue(Context(cfg, root=tmp_path))
+    by = {t["id"]: t for t in tasks}
+    assert len(by) == len(tasks)
+    v11 = [t for t in tasks if t["block"].startswith("v11")]
+    assert Counter(t["block"] for t in v11) == {
+        "v11-think-setup": 60, "v11-think": 216, "v11-think-curve": 108, "v11-small": 408, "v11-small-curve": 204,
+        "v11-family-setup": 116, "v11-family": 432, "v11-family-curve": 216}
+    for t in v11:
+        assert all(d in by for d in t["deps"]), t["id"]
+        if t["kind"] == "train" and t["params"]["plan"] != "handoff":
+            assert t["params"]["snapshot_every"] == 25 and t["deps"] == [t["params"]["start"]]
+            assert by[f"{t['id']}/eval"]["params"]["samples"] == 4 and "limit" not in by[f"{t['id']}/eval"]["params"]
+            assert by[f"{t['id']}/curve"]["params"]["curve"] and by[f"{t['id']}/curve"]["params"]["limit"] == 64
+    runs = v11_runs(cfg)
+    assert Counter(a["block"] for a in runs) == {"v11-think": 108, "v11-small": 216, "v11-family": 216}
+    assert len({v11_run_id(a) for a in runs}) == len(runs) and all(v11_run_id(a) in by for a in runs)
+    # think
+    think = [t for t in v11 if t["block"].startswith("v11-think")]
+    assert all(t["params"].get("thinking") is True for t in think)
+    assert not any("thinking" in t["params"] or "max_new" in t["params"] for t in tasks
+                   if not t["block"].startswith("v11-think"))
+    for s in ("0.6b", "4b", "8b"):
+        for u in ("gsm8k", "algebra", "number_theory"):
+            for seed in (87, 97, 117, 127):
+                rl, rkl = by[f"rl+think/{s}/{u}/s{seed}"], by[f"opd/{s}/30b-a3b/T-def+rkl_sample+think/{u}/s{seed}"]
+                fkl = by[f"opd/{s}/30b-a3b/T-def+fkl+think/{u}/s{seed}"]
+                for t in (rl, rkl, fkl):
+                    assert t["block"] == "v11-think" and t["params"]["start"] == f"handoff+think/{s}/s{seed}"
+                    assert t["params"]["rollout_max_new"] == 2048 and "max_new" not in t["params"]
+                    assert by[f"{t['id']}/eval"]["params"]["max_new"] == 3072
+                    assert by[f"{t['id']}/curve"]["params"]["max_new"] == 3072
+                assert rkl["params"]["objective"] == "rkl_sample" and fkl["params"]["objective"] == "fkl"
+                assert rkl["params"]["teacher"] == "Qwen/Qwen3-30B-A3B" and rl["params"]["teacher"] is None
+                assert rkl["gpus"] == (1 if s == "0.6b" else 2) and rl["gpus"] == 1
+                st = by[f"start+think/{s}/s{seed}/{u}"]
+                assert st["params"]["adapter"] == f"handoff+think/{s}/s{seed}" and st["params"]["max_new"] == 3072
+                # the non-thinking controls of K5 / K6 are older runs
+                assert by[f"opd/{s}/30b-a3b/T-def+rkl_sample/{u}/s{seed}"]["block"] in ("v4-objective", "v5-objective")
+                assert by[f"rl/{s}/{u}/s{seed}"]["block"] == "rl"
+    h = by["handoff+think/4b/s97"]
+    assert h["params"]["units"] == ["gsm8k", "algebra", "number_theory"] and h["params"]["thinking"] is True
+    assert h["params"]["target_tasks"] == {u: f"targets/30b-a3b/{u}/s97/think" for u in h["params"]["units"]}
+    assert h["deps"] == list(h["params"]["target_tasks"].values())
+    tg = by["targets/30b-a3b/algebra/s97/think"]
+    assert tg["params"] == {"teacher": "Qwen/Qwen3-30B-A3B", "unit": "algebra", "seed": 97, "thinking": True,
+                            "max_new": 3072}
+    # cost estimates scale with the token caps
+    plain, long = by["rl/4b/gsm8k/s87"], by["rl+think/4b/gsm8k/s87"]
+    assert long["hours"] == pytest_approx(plain["hours"] * 2048 / 512)
+    assert by["rl+think/4b/gsm8k/s87/eval"]["hours"] == pytest_approx(by["rl/4b/gsm8k/s87/eval"]["hours"] * 3072 / 768)
+    assert by["rl+think/4b/algebra/s87/eval"]["hours"] == pytest_approx(by["rl/4b/algebra/s87/eval"]["hours"] * 3)
+    assert tg["hours"] == pytest_approx(by["targets/30b-a3b/algebra/s97"]["hours"] * 3)
+    # small: 180 reverse-KL runs and 24 new RL runs; 12 RL runs come from v8-control; no new start or handoff
+    small = [a for a in runs if a["block"] == "v11-small"]
+    assert Counter(by[v11_run_id(a)]["block"] for a in small) == {"v11-small": 204, "v8-control": 12}
+    assert {v11_run_id(a) for a in small if by[v11_run_id(a)]["block"] == "v8-control"} == {
+        f"rl/0.6b/{u}/s{seed}" for u in ("mgsm-de", "mgsm-ja", "mgsm-bn") for seed in (501, 511, 521, 531)}
+    for te in ("1.7b", "4b", "8b", "14b", "30b-a3b"):
+        t = by[f"opd/0.6b/{te}/T-def+rkl_sample/kc-algorithm/s531"]
+        assert t["block"] == "v11-small" and t["params"]["start"] == "handoff/0.6b/s531" and t["gpus"] == 1
+        assert "rollout_max_new" not in t["params"] and t["params"]["objective"] == "rkl_sample"
+    assert by["rl/0.6b/gsm8k/s501"]["block"] == "v11-small" and by["handoff/0.6b/s501"]["block"] == "v7-setup"
+    assert by["start/0.6b/s501/gsm8k"]["block"] == "v7-setup" and "v11-small-setup" not in {t["block"] for t in v11}
+    # family
+    assert [model_size(m) for m in cfg["v11"]["family"]["students"] + [cfg["v11"]["family"]["teacher"]]] == [.5, 1.5, 7.]
+    assert all(len(cfg["model_revisions"][m]) == 40 for m in ("Qwen/Qwen2.5-0.5B-Instruct",
+                                                             "Qwen/Qwen2.5-1.5B-Instruct", "Qwen/Qwen2.5-7B-Instruct"))
+    assert cfg["model_revisions"]["Qwen/Qwen2.5-7B-Instruct"] == "a09a35458c702b33eeacc393d103063234e8bc28"
+    for S in ("0.5b-instruct", "1.5b-instruct"):
+        h = by[f"handoff/{S}/s117"]
+        assert h["block"] == "v11-family-setup" and len(h["params"]["target_tasks"]) == 9
+        assert h["params"]["target_tasks"]["mbpp"] == "targets/7b-instruct/mbpp/s117"
+        assert by[f"start/{S}/s117/mgsm-bn"]["params"]["language"] and "language" not in by[f"start/{S}/s117/mbpp"]["params"]
+        for id in (f"rl/{S}/mgsm-ja/s117", f"opd/{S}/7b-instruct/T-def+rkl_sample/mgsm-ja/s117",
+                   f"opd/{S}/7b-instruct/T-def+fkl/mgsm-ja/s117"):
+            assert by[id]["block"] == "v11-family" and by[id]["gpus"] == 1 and by[id]["params"]["start"] == f"handoff/{S}/s117"
+            assert by[f"{id}/eval"]["params"]["language"] and by[f"{id}/curve"]["params"]["language"]
+    assert by["targets/7b-instruct/gsm8k/s87"]["params"] == {"teacher": "Qwen/Qwen2.5-7B-Instruct", "unit": "gsm8k",
+                                                              "seed": 87}
+    assert by["opd/0.5b-instruct/7b-instruct/T-def+fkl/gsm8k/s87"]["params"]["teacher"] == "Qwen/Qwen2.5-7B-Instruct"
+
+
+def pytest_approx(x):
+    import pytest
+    return pytest.approx(x)
+
+
+def test_v11_answer_part_and_thinking_split(grid_env):
+    """answer_part: the text after the last </think>; no </think> = no answer (wrong under both scorers).
+    split_thinking: thinking ids (with </think> and the whitespace after it) + answer ids; verified_target in
+    thinking mode verifies and rewrites the answer part and keeps the thinking block in the target."""
+    from opdgrid.tasks import LazyIdentifier, answer_part, score_responses, split_thinking, think_closed, verified_target
+    stub = LazyIdentifier({"backend": "stub"})
+    assert answer_part("<think>\na\n</think>\n\n#### 7") == "\n\n#### 7"
+    assert answer_part("<think>a</think>x</think>y") == "y"
+    assert answer_part("<think>\n#### 7") == "" and answer_part("#### 7") == "" and answer_part("") == ""
+    assert answer_part("<think>a</think>") == ""
+    assert think_closed("<think>a</think>b") == 1 and think_closed("<think>a") == 0
+    problem = {"id": "b", "unit": "gsm8k", "gold": "7", "question": "?", "set": None}
+    ru = {"id": "a", "unit": "mgsm-en", "gold": "7", "question": "?"}
+    for p in (problem, ru):
+        cut = score_responses([answer_part("<think>\n3 + 4 = 7\n#### 7")], [p], identifier=stub)[0]
+        assert cut["strict"] == 0 and cut["lenient"] == 0
+        full = score_responses([answer_part("<think>\n#### 0\n</think>\n\n3 + 4 = 7\n#### 7")], [p], identifier=stub)[0]
+        assert full["strict"] == 1 and full["lenient"] == 1
+        wrong = score_responses([answer_part("<think>\n#### 7\n</think>\n\nno idea")], [p], identifier=stub)[0]
+        assert wrong["strict"] == 0 and wrong["lenient"] == 0
+    code = {"id": "c", "unit": "mbpp", "set": None, "tests": {"kind": "assert", "setup": "", "asserts": ["assert f() == 1"]}}
+    assert score_responses([answer_part("<think>\n```python\ndef f():\n    return 1\n```")], [code])[0]["lenient"] == 0
+    tok = grid_env["tokenizer"]
+    eos = tok.eos_token_id
+    enc = lambda x: tok.encode(x, add_special_tokens=False)  # noqa: E731
+    dec = lambda x: tok.decode(x, skip_special_tokens=True)  # noqa: E731
+    ids = enc("<think>\nfirst 3\n</think>\n\nSo 3 + 4 = 7.\n#### 7") + [eos]
+    think, answer = split_thinking(tok, ids)
+    assert dec(think) == "<think>\nfirst 3\n</think>\n\n" and dec(answer) == "So 3 + 4 = 7.\n#### 7"
+    assert think + answer == ids and answer[-1] == eos
+    assert split_thinking(tok, enc("<think>\nfirst 3 #### 7")) is None
+    assert split_thinking(tok, enc("<think>a</think>")) == (enc("<think>a</think>"), [])
+    sample = lambda i, truncated=False: {"response_ids": i, "truncated": truncated, "text": dec(i)}  # noqa: E731
+    samples = [sample(enc("<think>\n#### 7")),                                     # thinking cut off
+               sample(enc("<think>\n#### 7\n</think>\n\n#### 0") + [eos]),          # wrong answer part
+               sample(enc("<think>\n#### 0\n</think>\n\nThe answer is 7.") + [eos]),  # lenient-correct: rewritten
+               sample(ids)]
+    for p in (problem, ru):
+        t = verified_target(tok, samples, p, [eos], thinking=True)
+        assert t["sample_index"] == 2 and t["status"] == "appended_marker"
+        assert dec(t["response_ids"]) == "<think>\n#### 0\n</think>\n\nThe answer is 7.\n\n#### 7"
+        assert t["think_tokens"] == len(enc("<think>\n#### 0\n</think>\n\n")) and t["response_ids"][-1] == eos
+        assert verified_target(tok, samples[:2], p, [eos], thinking=True) is None
+        assert verified_target(tok, [samples[3]], p, [eos], thinking=True)["response_ids"] == ids
+        # without the flag the same samples are scored as before (full text)
+        assert verified_target(tok, [samples[3]], p, [eos])["response_ids"] == ids
+    block = "<think>\nplan\n</think>\n\nHere:\n```python\ndef f():\n    return 1\n```"
+    t = verified_target(tok, [sample(enc(block) + [eos])], code, [eos], thinking=True)
+    assert dec(t["response_ids"]) == "<think>\nplan\n</think>\n\n```python\ndef f():\n    return 1\n```"
+
+
+def _v11_think_overrides(env, runs):
+    m = env["models"]
+    cfg = _grid_overrides_v4_base(env, runs)
+    cfg["grid"].update(students=[m["Qwen3-0.6B"]], teachers=[m["Qwen3-30B-A3B"]], units=["gsm8k"], seeds=[1],
+                       t_en=None)
+    cfg["eval"]["passk"] = None
+    cfg["v4"] = {"design": "docs/DESIGN-v4-reverse-kl-2026-11-30.md", "cells": [[m["Qwen3-0.6B"], m["Qwen3-30B-A3B"]]],
+                 "objective": {"arms": ["rkl_sample"]}}
+    cfg["v11"] = {"design": "docs/DESIGN-v11-reinforcement-2026-12-15.md", "alpha": 0.05,
+                  "record": {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2},
+                  "think": {"teacher": m["Qwen3-30B-A3B"], "students": [m["Qwen3-0.6B"]], "units": ["gsm8k"],
+                            "seeds": [1], "variant": "+think", "rollout_max_new": 40, "max_new": 56,
+                            "arms": ["rkl_sample", "fkl", "rl"]}}
+    return cfg
+
+
+def _fake_thinking_sampler(monkeypatch, log):
+    """Runtime.render records (task, thinking flag, prompt ends with the empty think block of thinking-off
+    prompts). Runtime.sample: unchanged with thinking off; with thinking on it writes four kinds of responses, by
+    position in the call, whose correct answer is read from the question in the prompt:
+      0  wrong number in the thinking, right answer line after </think>           strict 1, lenient 1
+      1  right answer line in the thinking, cut off before </think> (truncated)    no answer part: 0, 0
+      2  right answer line in the thinking, no number after </think>               0, 0
+      3  right number after </think> without an answer line                        strict 0, lenient 1"""
+    import re
+    from opdgrid.runtime import Runtime
+    real_render, real_sample = Runtime.render, Runtime.sample
+
+    def render(self, messages):
+        ids = real_render(self, messages)
+        log["renders"].append((log["current"], bool(self.thinking),
+                               self.tokenizer.decode(ids).endswith("<think>\n\n</think>\n\n")))
+        return ids
+
+    def sample(self, network, prompts, seeds, *, max_new, greedy=False, batch_seqs=32):
+        if not self.thinking:
+            return real_sample(self, network, prompts, seeds, max_new=max_new, greedy=greedy, batch_seqs=batch_seqs)
+        out = []
+        for i, prompt in enumerate(prompts):
+            a, b = map(int, re.search(r"has (\d+) apples and buys (\d+)", self.tokenizer.decode(prompt)).groups())
+            g = a + b
+            text = [f"<think>\n#### 0\n</think>\n\n#### {g}", f"<think>\nSo it is\n#### {g}",
+                    f"<think>\n#### {g}\n</think>\n\nI am not sure.", f"<think>\nhm\n</think>\n\nThe answer is {g}."][i % 4]
+            ids = self.tokenizer.encode(text, add_special_tokens=False)
+            assert len(ids) < max_new
+            out.append({"response_ids": ids + ([] if i % 4 == 1 else [self.eos[0]]), "truncated": i % 4 == 1})
+            log["samples"].append((log["current"], max_new))
+        return out
+    monkeypatch.setattr(Runtime, "render", render)
+    monkeypatch.setattr(Runtime, "sample", sample)
+
+
+def test_v11_thinking_tasks_end_to_end(grid_env, tmp_path, monkeypatch, capsys):
+    """Tiny models, responses with thinking markers: think targets, handoff+think, start+think, rl+think, the two
+    OPD arms, their evaluations and curves run; prompts are rendered with thinking on for exactly these tasks;
+    the answer part is what is scored (evaluation rows, training rewards, target verification) and a response
+    without </think> is wrong under both scorers; stored rows keep the full text; a non-thinking task right after a
+    thinking task on the same cached runtime renders with thinking off; records, analysis, CLI and status work."""
+    import json
+    import pytest
+    from opdgrid.cli import main
+    from opdgrid.grid import Context, build_queue, execute, format_status, load_config, status
+    from opdgrid.records import read_rows
+    from opdgrid.tasks import answer_part, score_responses
+    from opdgrid.util import read_json, read_jsonl
+    from opdgrid.v11 import analyze, records, report
+    log = {"current": None, "renders": [], "samples": []}
+    _fake_thinking_sampler(monkeypatch, log)
+    over = _v11_think_overrides(grid_env, tmp_path / "runs")
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    tasks = build_queue(ctx)
+    by = {t["id"]: t for t in tasks}
+    assert len(by) == len(tasks)
+    without = load_config(overrides={k: v for k, v in over.items() if k != "v11"})
+    assert [t for t in build_queue(Context(without, root=tmp_path))] == [t for t in tasks
+                                                                         if not t["block"].startswith("v11")]
+    runs = ["rl+think/0.6b/gsm8k/s1", "opd/0.6b/30b-a3b/T-def+rkl_sample+think/gsm8k/s1",
+            "opd/0.6b/30b-a3b/T-def+fkl+think/gsm8k/s1"]
+    think = {"targets/30b-a3b/gsm8k/s1/think", "handoff+think/0.6b/s1", "start+think/0.6b/s1/gsm8k"} \
+        | {x for r in runs for x in (r, f"{r}/eval", f"{r}/curve")}
+    assert {t["id"] for t in tasks if t["params"].get("thinking")} == think
+    assert {t["id"] for t in tasks if t["block"].startswith("v11")} == think
+    for t in tasks:                       # queue order: every dependency is finished when its task starts
+        log["current"] = t["id"]
+        execute(ctx, t)
+    g = lambda id: read_json(ctx.runs / "grid" / id / "plan.json")  # noqa: E731
+    # prompts: thinking on for the think tasks only
+    seen = {}
+    for id, flag, empty_block in log["renders"]:
+        assert flag == (id in think) and empty_block == (id not in think), (id, flag, empty_block)
+        seen[id] = seen.get(id, 0) + 1
+    assert think - {"targets/30b-a3b/gsm8k/s1/think"} <= set(seen)     # reference targets render no prompt
+    assert {"start/0.6b/s1/gsm8k", "rl/0.6b/gsm8k/s1", "opd/0.6b/30b-a3b/T-def+rkl_sample/gsm8k/s1/eval"} <= set(seen)
+    # token caps: rollouts rollout_max_new, start / evaluation / curve max_new
+    caps = {}
+    for id, cap in log["samples"]:
+        caps.setdefault(id, set()).add(cap)
+    assert all(caps[r] == {40} for r in runs)
+    assert all(caps[x] == {56} for r in runs for x in (f"{r}/eval", f"{r}/curve")) and caps["start+think/0.6b/s1/gsm8k"] == {56}
+    # targets (reference mode): thinking block + verified answer; the handoff trains on the whole response
+    tg = read_json(ctx.runs / "grid" / "targets/30b-a3b/gsm8k/s1/think" / "targets.json")
+    tok = grid_env["tokenizer"]
+    assert ctx.complete("targets/30b-a3b/gsm8k/s1/think")["verified"] == len(tg) > 0
+    for v in tg.values():
+        text = tok.decode(v["response_ids"], skip_special_tokens=True)
+        assert text.startswith("<think>\nreference\n</think>\n\n") and v["think_tokens"] == len("<think>\nreference\n</think>\n\n")
+    h = g("handoff+think/0.6b/s1")
+    assert h["thinking"] is True and set(h["composition"]) == {"gsm8k"}
+    assert all(tok.decode(x["response_ids"]).startswith("<think>") for x in h["targets"])
+    assert "thinking" not in g("handoff/0.6b/s1") and "thinking" not in g("rl/0.6b/gsm8k/s1")
+    for id in ("handoff/0.6b/s1", "rl/0.6b/gsm8k/s1", "rl/0.6b/gsm8k/s1/eval", "targets/30b-a3b/gsm8k/s1"):
+        p = read_json(ctx.runs / "grid" / id / "task.json")["params"]
+        assert "thinking" not in p and "max_new" not in p
+    # plans: a think run = the grid run of the same arm except the start, the rollout cap and the flag
+    a, b = g("rl+think/0.6b/gsm8k/s1"), g("rl/0.6b/gsm8k/s1")
+    assert a["thinking"] is True and a["rollout"]["max_new"] == 40 and a["start"]["task"] == "handoff+think/0.6b/s1"
+    assert {k for k in set(a) | set(b) if a.get(k) != b.get(k)} == {"thinking", "rollout", "start", "snapshot_every"}
+    a, b = g("opd/0.6b/30b-a3b/T-def+rkl_sample+think/gsm8k/s1"), g("opd/0.6b/30b-a3b/T-def+rkl_sample/gsm8k/s1")
+    assert {k for k in set(a) | set(b) if a.get(k) != b.get(k)} == {"thinking", "rollout", "start", "snapshot_every"}
+    assert g("opd/0.6b/30b-a3b/T-def+fkl+think/gsm8k/s1")["objective"] == "fkl"
+    # evaluation rows: full text kept, answer part scored, cut-off thinking wrong under both scorers
+    problems = {x["id"]: x for x in ctx.dataset.eval_problems("gsm8k")}
+    for id in [f"{r}/eval" for r in runs] + ["start+think/0.6b/s1/gsm8k"]:
+        rows = read_rows(ctx.runs / "grid" / id / "eval.rows.jsonl.gz")
+        assert len(rows) == 8 and all(r["thinking"] == 1 and r["text"].startswith("<think>") for r in rows)
+        kinds = {"right": 0, "cut": 0, "none": 0, "lenient": 0}
+        for r in rows:
+            gold = problems[r["id"]]["gold"]
+            again = score_responses([answer_part(r["text"])], [problems[r["id"]]])[0]
+            assert (r["strict"], r["lenient"]) == (again["strict"], again["lenient"])
+            if not r["think_closed"]:
+                assert "</think>" not in r["text"] and f"#### {gold}" in r["text"] and r["truncated"] == 1
+                assert (r["strict"], r["lenient"]) == (0, 0)
+                assert score_responses([r["text"]], [problems[r["id"]]])[0]["lenient"] == 1   # the full text would pass
+                kinds["cut"] += 1
+            elif r["text"].endswith(f"#### {gold}"):
+                assert (r["strict"], r["lenient"]) == (1, 1) and "#### 0" in r["text"]
+                kinds["right"] += 1
+            elif r["text"].endswith("I am not sure."):
+                assert (r["strict"], r["lenient"]) == (0, 0) and f"#### {gold}" in r["text"]
+                kinds["none"] += 1
+            else:
+                assert (r["strict"], r["lenient"]) == (0, 1)
+                kinds["lenient"] += 1
+        assert kinds == {"right": 2, "cut": 2, "none": 2, "lenient": 2}
+        c = ctx.complete(id)
+        assert c["acc"] == 0.5 and c["strict_acc"] == 0.25 and c["think_closed"] == 0.75 and c["thinking"] is True
+        assert c["max_new_tokens"] == 56 and c["combined"]["truncated"] == 0.25
+    plain = read_rows(ctx.runs / "grid" / "rl/0.6b/gsm8k/s1/eval" / "eval.rows.jsonl.gz")
+    assert not any("thinking" in r or "think_closed" in r for r in plain)
+    assert "think_closed" not in ctx.complete("rl/0.6b/gsm8k/s1/eval")["combined"]
+    # training: rewards and records from the answer part (sample 0 right, sample 1 cut off)
+    ups = read_jsonl(ctx.runs / "grid" / "rl+think/0.6b/gsm8k/s1" / "updates.jsonl")
+    assert ups and all(r["rewards"] == [1, 0] and r["think_closed"] == [1, 0] and r["lenient"] == [1, 0]
+                       and r["zero_advantage"] == 0 for r in ups)
+    assert ctx.complete("rl+think/0.6b/gsm8k/s1")["records"]["rollout_think_closed_rate"] == 0.5
+    ups = read_jsonl(ctx.runs / "grid" / "opd/0.6b/30b-a3b/T-def+rkl_sample+think/gsm8k/s1" / "updates.jsonl")
+    assert len(ups) == 4 and all(r["strict_rewards"] == [1, 0] and r["think_closed"] == [1, 0] for r in ups)
+    assert "think_closed" not in read_jsonl(ctx.runs / "grid" / "rl/0.6b/gsm8k/s1" / "updates.jsonl")[0]
+    cv = ctx.complete("rl+think/0.6b/gsm8k/s1/curve")
+    assert all(p["think_closed"] == 0.75 and p["acc"] == 0.5 for p in cv["points"].values()) and len(cv["points"]) >= 2
+    # a non-thinking task right after a thinking task on the same cached runtime
+    log["renders"].clear()
+    log["current"] = "again-think"
+    execute(ctx, by["start+think/0.6b/s1/gsm8k"])
+    runtime = next(iter(ctx._runtime.values()))
+    assert runtime.thinking is True
+    log["current"] = "again-plain"
+    execute(ctx, by["start/0.6b/s1/gsm8k"])
+    assert next(iter(ctx._runtime.values())) is runtime and runtime.thinking is False
+    assert {(i, f, e) for i, f, e in log["renders"]} == {("again-think", True, False), ("again-plain", False, True)}
+    assert ctx.runtime(student=by["start/0.6b/s1/gsm8k"]["params"]["student"]) is runtime
+    # records, analysis, report, CLI, status
+    path, rows, check = records(ctx)
+    assert check["ok"], check["problems"]
+    assert check["finished"] == check["runs"] == check["curves"] == 3
+    assert {r["series"] for r in rows} == {"train_batch", "heldout_eval", "heldout_eval_full"}
+    res = analyze(Context(load_config(overrides=over), root=tmp_path))
+    t = res["tests"]
+    assert set(t) == {"K1", "K2", "K3", "K4", "K5", "K6"}
+    assert all(t[k]["pairs"] == t[k]["pairs_expected"] == 1 for k in t)
+    assert t["K1"]["metric"] == "acc" and t["K2"]["metric"] == "strict_acc" and t["K1"]["alternative"] == "greater"
+    e = res["measured"]["think"]["per_student"]["0.6b"]
+    assert e["start"]["acc"]["thinking_on"] == pytest.approx(50) and e["start"]["acc"]["thinking_off"] is not None
+    assert e["start"]["strict_acc"]["thinking_on"] == pytest.approx(25)
+    for k in ("start+think", "rkl_sample+think", "fkl+think", "rl+think"):
+        assert e["responses"][k]["think_cut_off"] == pytest.approx(0.25) and e["responses"][k]["n"] == 1
+        assert e["responses"][k]["truncated"] == pytest.approx(0.25) and e["responses"][k]["mean_tokens"] > 0
+    assert e["responses"]["start (thinking off)"]["think_cut_off"] is None
+    text = report(dict(res, records=check))
+    assert "K1" in text and "thinking cut off 25.0%" in text and "v11 records: 3 runs" in text
+    conf = tmp_path / "v11.json"
+    conf.write_text(json.dumps(over))
+    main(["--config", str(conf), "--root", str(tmp_path), "v11", "--records"])
+    main(["--config", str(conf), "--root", str(tmp_path), "v11"])
+    out = capsys.readouterr().out
+    assert "v11 records:" in out and "PROBLEM" not in out and "design v11" in out
+    assert read_json(ctx.runs / "analysis" / "v11.json")["records"]["ok"]
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
+    assert "v11 thinking arms" in screen and "screen counts disagree" not in screen, screen
+
+
+def test_v11_thinking_targets_verify_the_answer_part_of_teacher_samples(grid_env, tmp_path, monkeypatch):
+    """The real target path (source teacher) with thinking on: the teacher prompt has thinking on, the samples use
+    the long cap, and a target is the first sample whose answer part is correct; its thinking block is kept."""
+    from opdgrid.grid import Context, build_queue, execute, load_config
+    from opdgrid.records import read_rows
+    from opdgrid.util import read_json
+    log = {"current": "targets", "renders": [], "samples": []}
+    _fake_thinking_sampler(monkeypatch, log)
+    over = _v11_think_overrides(grid_env, tmp_path / "runs")
+    over["teacher_targets"] = {"samples": 2, "source": "teacher", "label": "opdgrid-teacher-target"}
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    by = {t["id"]: t for t in build_queue(ctx)}
+    execute(ctx, by["targets/30b-a3b/gsm8k/s1/think"])
+    assert log["renders"] and all(flag and not empty for _, flag, empty in log["renders"])
+    assert {cap for _, cap in log["samples"]} == {56}
+    out = ctx.runs / "grid" / "targets/30b-a3b/gsm8k/s1/think"
+    rows = read_rows(out / "teacher.rows.jsonl.gz")
+    assert all(r["thinking"] == 1 and r["text"].startswith("<think>") and r["response_ids"] for r in rows)
+    assert sorted({(r["think_closed"], r["strict"], r["lenient"]) for r in rows}) == [(0, 0, 0), (1, 0, 0), (1, 0, 1), (1, 1, 1)]
+    targets = read_json(out / "targets.json")
+    tok = grid_env["tokenizer"]
+    problems = ctx.dataset.problems(ctx.splits(1, "gsm8k")["F"], "gsm8k")
+    assert len(targets) == len(problems) == 6
+    for k, p in enumerate(problems):   # items alternate: samples (0 right, 1 cut off), then (2 no answer, 3 lenient)
+        t = targets[p["id"]]
+        text = tok.decode(t["response_ids"], skip_special_tokens=True)
+        if k % 2 == 0:
+            assert (t["sample_index"], t["status"]) == (0, "already_canonical")
+            assert text == f"<think>\n#### 0\n</think>\n\n#### {p['gold']}"
+        else:
+            assert (t["sample_index"], t["status"]) == (1, "appended_marker")
+            assert text == f"<think>\nhm\n</think>\n\nThe answer is {p['gold']}.\n\n#### {p['gold']}"
+        assert t["think_tokens"] == len(text.split("</think>")[0]) + len("</think>\n\n")
+    c = ctx.complete("targets/30b-a3b/gsm8k/s1/think")
+    assert c["verified"] == 6 and c["thinking"] is True and c["max_new_tokens"] == 56
+    assert c["summary"]["think_closed"] == 0.75
+    # the plain targets task of the same teacher right after: thinking off again
+    log["renders"].clear()
+    execute(ctx, by["targets/30b-a3b/gsm8k/s1"])
+    assert log["renders"] and all(not flag and empty for _, flag, empty in log["renders"])
+    assert not any("thinking" in r for r in read_rows(ctx.runs / "grid" / "targets/30b-a3b/gsm8k/s1" / "teacher.rows.jsonl.gz"))
+
+
+def _v11_family_overrides(env, runs, family):
+    m = env["models"]
+    cfg = _grid_overrides_v4_base(env, runs)
+    cfg["grid"].update(students=[m["Qwen3-0.6B"]], teachers=[m["Qwen3-1.7B"], m["Qwen3-30B-A3B"]],
+                       units=["mgsm-en", "gsm8k"], seeds=[1], t_en=None)
+    cfg["eval"]["passk"] = None
+    cfg["v11"] = {"design": "docs/DESIGN-v11-reinforcement-2026-12-15.md", "alpha": 0.05,
+                  "record": {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2},
+                  "small": {"student": m["Qwen3-0.6B"], "teachers": [m["Qwen3-1.7B"], m["Qwen3-30B-A3B"]],
+                            "seeds": [1], "arms": ["rkl_sample", "rl"]},
+                  "family": {"students": [family["Qwen2.5-0.5B-Instruct"], family["Qwen2.5-1.5B-Instruct"]],
+                             "teacher": family["Qwen2.5-7B-Instruct"], "seeds": [1],
+                             "arms": ["rkl_sample", "fkl", "rl"]}}
+    return cfg
+
+
+def test_v11_family_and_small_blocks_end_to_end(grid_env, tmp_path, capsys):
+    """Tiny models under the Qwen2.5 names: the family teacher writes the targets, each family student gets its
+    handoff SFT and start evaluations, and its rl, rkl_sample and fkl runs finish with evaluation and curve; the
+    small block adds the reverse-KL runs and reuses the RL runs already in the queue; no prompt has thinking on;
+    records, analysis, CLI and status work; the v3 analysis does not read v11 tasks."""
+    import json
+    import conftest
+    from opdgrid import analysis
+    from opdgrid.cli import main
+    from opdgrid.grid import Context, build_queue, format_status, load_config, next_task, run_queue, status, tag
+    from opdgrid.records import read_rows
+    from opdgrid.util import model_size, read_json
+    from opdgrid.v11 import analyze, records, report
+    family = {name: conftest.make_model(tmp_path / "models" / name, grid_env["tokenizer"], layers=layers, seed=seed)
+              for name, layers, seed in (("Qwen2.5-0.5B-Instruct", 1, 5), ("Qwen2.5-1.5B-Instruct", 1, 6),
+                                         ("Qwen2.5-7B-Instruct", 2, 7))}
+    assert [tag(m) for m in family.values()] == ["0.5b-instruct", "1.5b-instruct", "7b-instruct"]
+    assert [model_size(m) for m in family.values()] == [0.5, 1.5, 7.0]
+    over = _v11_family_overrides(grid_env, tmp_path / "runs", family)
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    tasks = build_queue(ctx)
+    by = {t["id"]: t for t in tasks}
+    assert len(by) == len(tasks)
+    without = load_config(overrides={k: v for k, v in over.items() if k != "v11"})
+    assert [t for t in build_queue(Context(without, root=tmp_path))] == [t for t in tasks
+                                                                         if not t["block"].startswith("v11")]
+    assert not any("thinking" in t["params"] or "max_new" in t["params"] for t in tasks)
+    assert by["rl/0.6b/gsm8k/s1"]["block"] == "rl"                         # reused, not added again
+    assert by["opd/0.6b/1.7b/T-def+rkl_sample/gsm8k/s1"]["block"] == "v11-small"
+    assert run_queue(ctx, log=lambda m: None, gpus=2) == len(tasks)
+    assert next_task(ctx, build_queue(ctx), gpus=2) is None
+    g = lambda id: read_json(ctx.runs / "grid" / id / "plan.json")  # noqa: E731
+    T = "7b-instruct"
+    for u in ("mgsm-en", "gsm8k"):
+        task = read_json(ctx.runs / "grid" / f"targets/{T}/{u}/s1" / "task.json")
+        assert task["params"]["teacher"] == family["Qwen2.5-7B-Instruct"] and task["block"] == "v11-family-setup"
+        assert ctx.complete(f"targets/{T}/{u}/s1")["verified"] > 0
+    for S in ("0.5b-instruct", "1.5b-instruct"):
+        h = g(f"handoff/{S}/s1")
+        assert set(h["composition"]) == {"mgsm-en", "gsm8k"} and h["student"] == family[f"Qwen2.5-{S[:-9].upper()}-Instruct"]
+        assert read_json(ctx.runs / "grid" / f"handoff/{S}/s1" / "task.json")["params"]["target_tasks"] == {
+            u: f"targets/{T}/{u}/s1" for u in ("mgsm-en", "gsm8k")}
+        assert ctx.complete(f"start/{S}/s1/mgsm-en")["language"]["r"] is not None
+        assert ctx.complete(f"start/{S}/s1/gsm8k")["acc"] is not None
+        rl, rkl, fkl = f"rl/{S}/gsm8k/s1", f"opd/{S}/{T}/T-def+rkl_sample/gsm8k/s1", f"opd/{S}/{T}/T-def+fkl/gsm8k/s1"
+        for id in (rl, rkl, fkl):
+            c = ctx.complete(id)
+            assert c["updates"] >= 1 and g(id)["start"]["task"] == f"handoff/{S}/s1" and "thinking" not in g(id)
+            assert ctx.complete(f"{id}/eval")["acc"] is not None and len(ctx.complete(f"{id}/curve")["points"]) >= 2
+        a, b = g(rkl), g(fkl)
+        assert a["objective"] == "rkl_sample" and b["objective"] == "fkl" and a["teacher"] == family["Qwen2.5-7B-Instruct"]
+        assert {k: v for k, v in a.items() if k != "objective"} == {k: v for k, v in b.items() if k != "objective"}
+        rows = read_rows(ctx.runs / "grid" / f"{rkl}/eval" / "eval.rows.jsonl.gz")
+        assert rows and not any("thinking" in r for r in rows)
+    # small: same plan as the grid reverse-KL arm would have, from the grid handoff
+    p = g("opd/0.6b/30b-a3b/T-def+rkl_sample/mgsm-en/s1")
+    assert p["start"]["task"] == "handoff/0.6b/s1" and p["objective"] == "rkl_sample" and p["snapshot_every"] == 2
+    path, rows, check = records(ctx)
+    assert check["ok"], check["problems"]
+    assert check["finished"] == check["runs"] == check["curves"] == 4 + 12
+    assert {r["series"] for r in rows} == {"train_batch", "heldout_eval", "heldout_eval_full"}
+    assert not any(r["run"].startswith("rl/0.6b/") for r in rows)          # the reused runs: their own design's records
+    res = analyze(ctx)
+    t = res["tests"]
+    assert set(t) == {"Z1", "Z2", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6"}
+    assert all(t[k]["pairs"] == t[k]["pairs_expected"] == 2 for k in ("Z1", "Z2", "Q1", "Q2", "Q3", "Q4"))
+    assert t["Q5"]["pairs"] == t["Q5"]["pairs_expected"] == 4 and t["Q5"]["alternative"] == "less"
+    assert "0.5b-instruct" in t["Q1"]["estimand"] and "1.5b-instruct" in t["Q3"]["estimand"]
+    small = res["measured"]["small"]
+    assert sorted(x["run"] for x in small["rl_from_earlier_designs"]) == ["rl/0.6b/gsm8k/s1", "rl/0.6b/mgsm-en/s1"]
+    assert {x["block"] for x in small["rl_from_earlier_designs"]} == {"rl"}
+    assert small["new_seeds"]["acc"]["n"] == 2 and set(small["new_seeds"]["acc"]["per_teacher"]) == {"1.7b", "30b-a3b"}
+    assert small["new_seeds"]["acc"]["n_fkl"] == 2          # here the "new" seed is the grid seed, so v3 fkl exists
+    assert set(res["measured"]["family"]["per_student"]) == {"0.5b-instruct", "1.5b-instruct"}
+    text = report(dict(res, records=check))
+    assert "Q1" in text and "Z1" in text and "plain RL runs come from earlier designs (rl)" in text
+    # the v3 analysis reads no v11 evaluation
+    for t_ in tasks:
+        if t_["block"].startswith("v11") and t_["kind"] == "eval" and not t_["params"].get("curve"):
+            f = ctx.runs / "grid" / t_["id"] / "COMPLETE.json"
+            c = read_json(f)
+            c.update(acc=0.987, strict_acc=0.876)
+            c.setdefault("combined", {}).update(acc=0.987, strict_acc=0.876)
+            f.write_text(json.dumps(c))
+    norm = lambda x: json.loads(json.dumps(x, default=str))  # noqa: E731
+    new, base = Context(load_config(overrides=over), root=tmp_path), Context(without, root=tmp_path)
+    assert norm(analysis.analyze(new)) == norm(analysis.analyze(base))
+    conf = tmp_path / "v11.json"
+    conf.write_text(json.dumps(over))
+    main(["--config", str(conf), "--root", str(tmp_path), "v11", "--records"])
+    main(["--config", str(conf), "--root", str(tmp_path), "v11"])
+    out = capsys.readouterr().out
+    assert "v11 records:" in out and "PROBLEM" not in out and "design v11" in out
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
+    assert "v11 Qwen2.5 arms" in screen and "v11 0.6B new seeds" in screen and "screen counts disagree" not in screen, screen
+
+
+def test_v11_registered_tests_on_synthetic_records(tmp_path):
+    """Synthetic final evaluations for the registered configs: pair counts of every K / Z / Q test, Holm within
+    each family, the built-in effects recovered with the expected verdicts, no verdict for a family while one of
+    its pairs is missing (counted, not filled), and the records export with nothing finished."""
+    import random
+    import pytest
+    from opdgrid.grid import PAIR, Context, build_queue, load_config, v11_run_id, v11_runs, v11_think_controls
+    from opdgrid.stats import holm
+    from opdgrid.util import write_json
+    from opdgrid.v11 import FAMILIES, analyze, records, report
+    cfg = load_config(V11_CONFIGS, {"paths": {"runs": str(tmp_path / "r")}})
+    ctx = Context(cfg, root=tmp_path)
+    res = analyze(ctx)
+    assert set(res["tests"]) == {k for names in FAMILIES.values() for k in names}
+    assert all(r["pairs"] == 0 and r["verdict"].startswith("partial") for r in res["tests"].values())
+    path, rows, check = records(ctx)
+    assert check["ok"] and check["runs"] == check["missing"] == 108 + 204 + 216 and check["finished"] == 0
+    assert all(r["status"] == "missing" for r in rows)
+    rng = random.Random(0)
+    # lenient pp added to 60 + noise; strict = lenient - 5 unless given
+    effect = {"T-def+rkl_sample+think": (3, -5), "T-def+fkl+think": (-2, -7), "rl+think": (0, -5)}
+    wanted = {v11_run_id(a) for a in v11_runs(cfg)} | {x for pair in v11_think_controls(cfg).values() for x in pair}
+    n = 0
+    for t in build_queue(ctx):
+        p = t["params"]
+        if t["kind"] != "eval" or p.get("curve") or p.get("split") or p.get("adapter") not in wanted \
+                or not t["id"].endswith("/eval"):
+            continue
+        id = t["id"]
+        acc = 60 + rng.gauss(0, 1)
+        strict = None
+        for key, (d, ds) in effect.items():
+            if f"/{key}/" in id or id.startswith(key + "/"):
+                acc, strict = acc + d, acc + ds
+        if t["block"] == "v11-small" and id.startswith("opd/"):
+            acc += 4                                  # small: rkl_sample 4 pp over rl under both scorers
+        if t["block"] == "v11-family":
+            if "T-def+fkl" in id:
+                acc -= 5                              # family: fkl 5 pp under rl for both students
+            elif "T-def+rkl_sample" in id:
+                acc += 3 if "/0.5b-instruct/" in id else -3   # rkl over rl for 0.5B, under rl for 1.5B
+        out = ctx.runs / PAIR / id
+        out.mkdir(parents=True, exist_ok=True)
+        write_json(out / "COMPLETE.json", {"acc": acc / 100, "strict_acc": (acc - 5 if strict is None else strict) / 100,
+                                           "task": id, "combined": {"truncated": 0.1, "mean_tokens": 300}})
+        n += 1
+    assert n == 108 + 216 + 216 + 2 * 36
+    missing = ctx.runs / PAIR / "opd/0.6b/14b/T-def+rkl_sample/mbpp/s521/eval" / "COMPLETE.json"
+    kept = missing.read_text()
+    missing.unlink()
+    res = analyze(Context(cfg, root=tmp_path))
+    t = res["tests"]
+    assert t["Z1"]["pairs"] == t["Z2"]["pairs"] == 35 and t["Z1"]["missing"] == 1
+    assert t["Z1"]["verdict"].startswith("partial") and t["Z1"]["p_holm"] is None
+    assert not res["families"]["small primary"]["complete"] and res["families"]["think primary"]["complete"]
+    assert t["K1"]["verdict"] == "supported" and t["Q1"]["verdict"] == "supported"   # other families are judged
+    assert res["measured"]["small"]["new_seeds"]["acc"]["per_teacher"]["14b"]["n"] == 35
+    missing.write_text(kept)
+    res = analyze(Context(cfg, root=tmp_path))
+    t = res["tests"]
+    expected = {"K1": 36, "K2": 36, "K3": 36, "K4": 36, "K5": 36, "K6": 36, "Z1": 36, "Z2": 36, "Q1": 36, "Q2": 36,
+                "Q3": 36, "Q4": 36, "Q5": 72, "Q6": 72}
+    assert {k: (r["pairs"], r["pairs_expected"]) for k, r in t.items()} == {k: (v, v) for k, v in expected.items()}
+    for fam, names in FAMILIES.items():
+        adj = holm({k: t[k]["p"] for k in names})
+        assert res["families"][fam] == {"tests": list(names), "complete": True, "alpha": 0.05}
+        assert all(t[k]["p_holm"] == pytest.approx(adj[k]) and t[k]["family"] == fam for k in names)
+    lenient = {"K1": "acc", "K3": "acc", "K5": "acc", "Z1": "acc", "Q1": "acc", "Q3": "acc", "Q5": "acc"}
+    assert all(t[k]["metric"] == "acc" and t[k[0] + str(int(k[1]) + 1)]["metric"] == "strict_acc" for k in lenient)
+    assert {k: t[k]["alternative"] for k in ("K1", "K3", "K5", "Z1", "Q1", "Q3", "Q5")} == {
+        "K1": "greater", "K3": "two-sided", "K5": "two-sided", "Z1": "greater", "Q1": "greater", "Q3": "two-sided",
+        "Q5": "less"}
+    want = {"K1": (3, "supported"), "K2": (0, "not supported"), "K3": (-2, "differs, negative"),
+            "K4": (-2, "differs, negative"), "K5": (3, "differs, positive"), "K6": (0, "no difference shown"),
+            "Z1": (4, "supported"), "Z2": (4, "supported"), "Q1": (3, "supported"), "Q2": (3, "supported"),
+            "Q3": (-3, "differs, negative"), "Q4": (-3, "differs, negative"), "Q5": (-5, "supported"),
+            "Q6": (-5, "supported")}
+    for k, (mean, verdict) in want.items():
+        assert t[k]["mean"] == pytest.approx(mean, abs=0.7) and t[k]["verdict"] == verdict, (k, t[k]["mean"], t[k]["verdict"])
+        assert t[k]["signflip"]["p"] is not None and t[k]["sd"] > 0 and t[k]["mde_pp"] > 0
+    assert {k: t[k]["signflip"]["clusters"] for k in ("K1", "K5", "Z1", "Q1", "Q3", "Q5")} == {
+        "K1": 12, "K5": 12, "Z1": 4, "Q1": 4, "Q3": 4, "Q5": 8}
+    m = res["measured"]
+    assert set(m["think"]["per_student"]) == {"0.6b", "4b", "8b"}
+    assert m["think"]["per_student"]["4b"]["rkl_minus_rl"]["acc"]["n"] == 12
+    assert m["think"]["rkl_minus_fkl"]["acc"]["mean"] == pytest.approx(5, abs=0.7)
+    assert m["think"]["per_student"]["4b"]["rkl_minus_rl_thinking_off"]["acc"]["n"] == 12
+    small = m["small"]
+    assert small["new_seeds"]["acc"]["n"] == 36 and small["new_seeds"]["acc"]["n_fkl"] == 0
+    assert set(small["new_seeds"]["acc"]["per_teacher"]) == {"1.7b", "4b", "8b", "14b", "30b-a3b"}
+    assert all(x["n"] == 36 and x["rkl_minus_rl"] == pytest.approx(4, abs=0.7)
+               for x in small["new_seeds"]["acc"]["per_teacher"].values())
+    assert small["grid_seeds"]["seeds"] == [87, 97, 117, 127] and small["grid_seeds"]["acc"]["per_teacher"]["30b-a3b"]["n"] == 12
+    assert len(small["rl_from_earlier_designs"]) == 12 and {x["block"] for x in small["rl_from_earlier_designs"]} == {"v8-control"}
+    fam = m["family"]["per_student"]
+    assert fam["0.5b-instruct"]["rkl_minus_rl"]["acc"]["mean"] == pytest.approx(3, abs=0.7)
+    assert fam["1.5b-instruct"]["rkl_minus_fkl"]["acc"]["mean"] == pytest.approx(2, abs=0.7)
+    text = report(res)
+    assert all(k in text for k in want) and "small grid seeds" in text and "12 plain RL runs come from earlier designs (v8-control)" in text

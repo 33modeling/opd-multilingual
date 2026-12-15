@@ -30,6 +30,9 @@ def network(runtime, role):
 
 def generate(runtime, problems, *, role, condition="T-def", samples, max_new, seed_fn, executor=None,
              identifier=None, batch_seqs=32, keep_ids=False):
+    """runtime.thinking (design v11, set per task by Context.runtime): prompts are rendered with thinking on and
+    the answer part of each response is scored (records.response_rows)."""
+    thinking = bool(getattr(runtime, "thinking", False))
     prompts, seeds, owners = [], [], []
     for problem in problems:
         prompt = runtime.teacher_prompt(problem, condition) if role == "teacher" else runtime.student_prompt(problem)
@@ -46,7 +49,7 @@ def generate(runtime, problems, *, role, condition="T-def", samples, max_new, se
               for (_, j), o in zip(owners, outputs)]
     rows = response_rows(texts, [p for p, _ in owners], response_ids=[o["response_ids"] for o in outputs],
                          truncated=[o["truncated"] for o in outputs], executor=executor, identifier=identifier,
-                         extras=extras)
+                         extras=extras, **({"thinking": True} if thinking else {}))
     return rows, {"generation_s": generated, "seconds": time.monotonic() - started}
 
 

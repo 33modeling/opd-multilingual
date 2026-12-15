@@ -98,12 +98,13 @@ class Runtime:
         self.chunk = int(settings.get("vocab_chunk", 64))
         self.max_context = int(settings.get("max_context", 2048))
         self._masks = {}
+        self.thinking = False   # design v11: set per task (Context.runtime); True renders with enable_thinking=True
         self._teacher_depth = 0  # nested teacher_ready() calls move the teacher only once
 
     # ------------------------------------------------------------ prompts
     def render(self, messages):
         text = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
-                                                  enable_thinking=False)
+                                                  enable_thinking=bool(self.thinking))
         return self.tokenizer.encode(text, add_special_tokens=False)
 
     def student_prompt(self, problem, extra_line=None):

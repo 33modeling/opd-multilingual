@@ -36,7 +36,7 @@ import time
 import torch
 
 from . import lora
-from .tasks import score_responses, segments
+from .tasks import answer_part, score_responses, segments, think_closed
 from .util import length_group, read_json, read_jsonl, sha256_file, sha256_json, stable_seed, write_json, write_jsonl
 
 SEGMENTS = ("first", "answer", "boxed", "fence", "doc", "body", "eos")
@@ -86,6 +86,10 @@ class Unit:
         self.executor, self.identifier = executor, identifier
         self.plan_hash = sha256_json(plan)
         self.eos = runtime.eos
+        # design v11: plan["thinking"] renders every prompt of the run with thinking on and scores the answer part
+        # of each rollout (after the last "</think>"); plans of v3-v10 carry no such key
+        self.thinking = bool(plan.get("thinking"))
+        runtime.thinking = self.thinking
 
     # ---------------------------------------------------------------- driver
     def run(self):
@@ -95,6 +99,7 @@ class Unit:
         self.out.mkdir(parents=True, exist_ok=True)
         write_json(self.out / "plan.json", self.plan)
         runtime = self.runtime
+        runtime.thinking = self.thinking
         start_adapter(runtime, self.plan)
         start_hash = runtime.policy_hash()
         optimizer = runtime.optimizer(self.plan["lr"])
@@ -254,10 +259,15 @@ class Unit:
                                  batch_seqs=int(self.plan.get("sample_batch", 32)))
         for s in samples:
             s["text"] = runtime.decode(s["response_ids"])
-        scores = score_responses([s["text"] for s in samples], [problem] * len(samples), executor=self.executor,
+        texts = [s["text"] for s in samples]
+        if self.thinking:   # reward and records from the answer part; no "</think>" = no answer = wrong
+            texts = [answer_part(x) for x in texts]
+        scores = score_responses(texts, [problem] * len(samples), executor=self.executor,
                                  truncated=[s["truncated"] for s in samples], identifier=self.identifier)
         for s, sc in zip(samples, scores):
             s["score"] = sc
+            if self.thinking:
+                s["think_closed"] = think_closed(s["text"])
         return problem, prompt, samples
 
     @staticmethod
@@ -266,7 +276,9 @@ class Unit:
                 "truncated": [int(s["truncated"]) for s in samples],
                 "c": [s["score"]["c"] for s in samples], "format": [s["score"]["format"] for s in samples],
                 "r": [s["score"].get("r") for s in samples],   # design v8: target-language ratio (MGSM; else None)
-                "lenient": [s["score"]["lenient"] for s in samples]}
+                "lenient": [s["score"]["lenient"] for s in samples],
+                **({"think_closed": [s["think_closed"] for s in samples]}   # design v11 thinking runs only
+                   if samples and "think_closed" in samples[0] else {})}
 
     # ---------------------------------------------------------------- OPD
     def opd_step(self, optimizer, spec):
@@ -380,6 +392,9 @@ def summarize_updates(rows):
         out.update(mean_rollout_tokens=sum(tokens) / len(tokens), rollout_truncation_rate=sum(truncated) / len(truncated),
                    rollout_c_rate=sum(c) / len(c), rollout_format_rate=sum(fmt) / len(fmt), rollout_responses=len(tokens),
                    rollout_c_by_quarter=_quarters([r["c"] for r in rows if r.get("c")]))
+        closed = [t for r in rows for t in r.get("think_closed") or []]
+        if closed:   # design v11: share of rollouts whose thinking ended within the rollout cap
+            out["rollout_think_closed_rate"] = sum(closed) / len(closed)
     rl = [r for r in rows if r["method"] == "rl"]
     if rl:
         groups = [r["group"] for r in rl]
