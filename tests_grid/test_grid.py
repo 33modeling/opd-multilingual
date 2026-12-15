@@ -2700,3 +2700,209 @@ def test_v11_registered_tests_on_synthetic_records(tmp_path):
     assert fam["1.5b-instruct"]["rkl_minus_fkl"]["acc"]["mean"] == pytest.approx(2, abs=0.7)
     text = report(res)
     assert all(k in text for k in want) and "small grid seeds" in text and "12 plain RL runs come from earlier designs (v8-control)" in text
+
+
+def test_domains_paired_by_task_and_domain_on_synthetic_records(tmp_path, capsys):
+    """Exploratory analysis by task and domain (opdgrid.domains) on synthetic finished runs of the registered
+    configs: the 540 (cell, unit, seed) triples and their ids exist in the queue; paired differences per unit and per
+    domain equal hand-computed values (mean, SE, t p, sign-flip p); the domain value averages the units within a cell
+    and seed; a missing run is counted and leaves out that pair only; format / c / truncated / tokens / r come from
+    the evaluation rows (r as the per-set mean) and the segment shares from updates.jsonl; the section is printed by
+    the CLI command that run.sh report calls."""
+    import json
+    from math import sqrt
+    from pathlib import Path
+    import pytest
+    from opdgrid import domains, train
+    from opdgrid.cli import main
+    from opdgrid.grid import PAIR, Context, build_queue, load_config
+    from opdgrid.records import write_rows
+    from opdgrid.stats import paired_t
+    from opdgrid.util import write_json, write_jsonl
+    assert domains.SEGMENTS == train.SEGMENTS
+    root = Path(__file__).resolve().parents[1]
+    run_sh = (root / "scripts" / "grid" / "run.sh").read_text()
+    assert '-m opdgrid --config "$CONFIG" domains' in run_sh and "runs-grid/analysis/domains.json" in run_sh
+    cfg = load_config(V11_CONFIGS, {"paths": {"runs": str(tmp_path / "r")}})
+    ctx = Context(cfg, root=tmp_path)
+    T, absent = domains.triples(ctx)
+    have = {t["id"] for t in build_queue(ctx)}
+    assert len(T) == 15 * 9 * 4 and not absent
+    assert all(id in have for tr in T for id in list(tr["eval"].values()) + list(tr["train"].values()))
+    first = T[0]
+    assert first["eval"] == {"start": "start/0.6b/s87/mgsm-en", "fkl": "opd/0.6b/1.7b/T-def/mgsm-en/s87/eval",
+                             "rkl": "opd/0.6b/1.7b/T-def+rkl_sample/mgsm-en/s87/eval", "rl": "rl/0.6b/mgsm-en/s87/eval"}
+    assert domains.domain_units(cfg) == {"language": ["mgsm-en", "mgsm-de", "mgsm-ja", "mgsm-bn"],
+                                         "math": ["gsm8k", "algebra", "number_theory"], "code": ["mbpp", "kc-algorithm"]}
+
+    # nothing finished: every pair is counted as missing, nothing is filled; the CLI prints the section
+    conf = tmp_path / "c.json"
+    conf.write_text(json.dumps({"paths": {"runs": str(tmp_path / "r")}}))
+    main(["--config", f"{V11_CONFIGS},{conf}", "--root", str(tmp_path), "domains"])
+    text = capsys.readouterr().out
+    assert "== by task and domain (paired; exploratory, not a registered test)" in text
+    assert "complete 0; finished evaluations start 0/180 fkl 0/540 rkl 0/540 rl 0/180; ids not in the queue 0" in text
+    saved = json.loads((tmp_path / "r" / "analysis" / "domains.json").read_text())
+    e = saved["accuracy"]["mgsm-de"]["acc"]["fkl-rl"]
+    assert (e["n"], e["expected"], e["missing"], e["mean"], e["p"]) == (0, 60, 60, None, None)
+    assert len(saved["rows"]) == 540 and saved["rows"][0] == ["0.6b", "1.7b", "mgsm-en", 87] + [None] * 8
+
+    # synthetic records. accuracy in pp: start 50, rl = 50 + R[u], fkl = rl + F[domain] + shift[u] + e[seed],
+    # rkl = fkl + 2; strict = lenient - 10, and 4 more below for fkl
+    R = dict(zip(cfg["grid"]["units"], (1, 2, 3, 4, 5, 6, 7, 8, 9)))
+    F = {"language": -3.0, "math": 1.0, "code": -6.0}
+    shift = {"mgsm-de": 1.0, "mgsm-ja": 2.0, "mgsm-bn": 5.0, "algebra": 3.0, "kc-algorithm": 4.0}
+    e_seed = {87: -1.0, 97: 1.0, 117: -2.0, 127: 2.0}
+    fmt = {"start": [1, 1, 1, 1], "fkl": [1, 1, 0, 0], "rkl": [1, 1, 1, 0], "rl": [1, 1, 1, 1]}
+    tokens = {"start": 100, "fkl": 300, "rkl": 200, "rl": 100}
+    rs = {"start": [1.0, 0.5, 0.0, None], "fkl": [1.0, 1.0, 1.0, None], "rkl": [1.0, 0.5, 0.0, None],
+          "rl": [1.0, 0.5, 0.0, None]}   # sets mgsm, mgsm, msvamp, msvamp: per-set mean 37.5 (plain mean 50), fkl 100
+
+    def acc_of(arm, tr):
+        u, d = tr["unit"], domains.domain_name(tr["unit"])
+        rl = 50 + R[u]
+        fkl = rl + F[d] + shift.get(u, 0.) + e_seed[tr["seed"]]
+        return {"start": 50., "rl": rl, "fkl": fkl, "rkl": fkl + 2}[arm]
+
+    done = set()
+    for tr in T:
+        for arm, id in tr["eval"].items():
+            if id in done:
+                continue
+            done.add(id)
+            a = acc_of(arm, tr)
+            out = ctx.runs / PAIR / id
+            write_json(out / "COMPLETE.json", {"acc": a / 100, "strict_acc": (a - 10 - 4 * (arm == "fkl")) / 100})
+            tok = tokens[arm] + (40 if arm == "fkl" and tr["seed"] == 87 else 0)
+            rows = [{"id": f"i{k}", "unit": tr["unit"], "set": "mgsm" if k < 2 else "msvamp", "tokens": tok,
+                     "format": fmt[arm][k], "c": int(arm == "fkl"), "truncated": int(arm == "fkl" and k == 0),
+                     "lenient": 1, "strict": 1, "text": "x",
+                     **({"r": rs[arm][k]} if tr["unit"].startswith("mgsm-") else {})} for k in range(4)]
+            write_rows(out / "eval.rows.jsonl.gz", rows)
+        for arm, id in tr["train"].items():
+            write_json(ctx.runs / PAIR / id / "COMPLETE.json", {"updates": 2})
+            zero = {k: 0. for k in domains.SEGMENTS}
+            if arm == "fkl":
+                kl = {**zero, "first": 1., "answer": 1. if tr["unit"] == "mgsm-bn" else 2.,
+                      "body": 2. if tr["unit"] == "mgsm-bn" else 1.}
+            else:
+                kl = {**zero, "first": 3., "body": 1.5, "eos": -0.5}   # the reverse-KL estimate can be negative
+            tok = {**{k: 0 for k in domains.SEGMENTS}, "first": 16, "answer": 4, "body": 59, "eos": 1}
+            write_jsonl(ctx.runs / PAIR / id / "updates.jsonl",
+                        [{"method": "opd", "kl_by_segment": kl, "tokens_by_segment": tok}] * 2)
+    # one missing evaluation, one evaluation without its rows file, one run without token counts, one without updates
+    (ctx.runs / PAIR / "opd/0.6b/1.7b/T-def+rkl_sample/mgsm-de/s87/eval" / "COMPLETE.json").unlink()
+    gone = ctx.runs / PAIR / "rl/14b/mbpp/s127/eval"
+    (gone / "eval.rows.jsonl.gz").unlink()
+    write_json(gone / "COMPLETE.json", {"acc": .58, "strict_acc": .48, "combined": {
+        "acc": .58, "strict_acc": .48, "format": 1.0, "c": 0.0, "truncated": 0.0, "mean_tokens": 100, "responses": 4}})
+    no_tok = ctx.runs / PAIR / "opd/14b/30b-a3b/T-def+rkl_sample/mbpp/s127"
+    write_jsonl(no_tok / "updates.jsonl", [{"method": "opd", "kl_by_segment": {"first": 3., "body": 1.5, "eos": -.5}}])
+    no_ups = ctx.runs / PAIR / "opd/14b/30b-a3b/T-def/mbpp/s127"
+    (no_ups / "updates.jsonl").unlink()
+    write_json(no_ups / "COMPLETE.json", {"records": {"opd": {
+        "updates": 2, "kl_share": {**{k: 0. for k in domains.SEGMENTS}, "first": .25, "answer": .5, "body": .25},
+        "token_share": {**{k: 0. for k in domains.SEGMENTS}, "first": .2, "answer": .05, "body": .7375, "eos": .0125}}}})
+
+    path, res = domains.write_domains(Context(cfg, root=tmp_path))
+    assert json.loads(path.read_text())["pairs"] == res["pairs"] and path.stat().st_size < 300000   # fits the report
+    P, A = res["pairs"], res["accuracy"]
+    assert P["triples"] == 540 and P["complete"] == 539 and P["runs"]["rkl"] == {"in_queue": 540, "finished": 539}
+    assert P["runs"]["rl"] == {"in_queue": 180, "finished": 180}
+    se = sqrt(15 * (1 + 1 + 4 + 4) / 59) / sqrt(60)     # e[seed] over 15 cells x 4 seeds
+    # per unit
+    e = A["mgsm-ja"]["acc"]["fkl-rl"]
+    assert (e["n"], e["expected"], e["missing"], e["clusters"]) == (60, 60, 0, 20)
+    assert e["mean"] == pytest.approx(-3 + 2) and e["se"] == pytest.approx(se)
+    hand = [-3 + 2 + e_seed[s] for s in (87, 97, 117, 127) for _ in range(15)]
+    assert e["p"] == pytest.approx(paired_t(hand, "two-sided")["p"]) and 0 < e["signflip_p"] <= 1
+    assert A["mgsm-ja"]["strict_acc"]["fkl-rl"]["mean"] == pytest.approx(-3 + 2 - 4)
+    assert A["mgsm-ja"]["strict_acc"]["rkl-rl"]["mean"] == pytest.approx(-3 + 2 + 2)
+    assert A["kc-algorithm"]["acc"]["rkl-rl"]["mean"] == pytest.approx(-6 + 4 + 2)
+    e = A["gsm8k"]["acc"]["rkl-fkl"]
+    assert e["mean"] == pytest.approx(2) and e["se"] == pytest.approx(0, abs=1e-9)
+    assert e["signflip_p"] == pytest.approx(2 / 2 ** 20)          # every cluster mean is +2: only the two extremes
+    assert A["algebra"]["acc"]["fkl-start"]["mean"] == pytest.approx(6 + 1 + 3)
+    assert A["algebra"]["acc"]["rkl-start"]["mean"] == pytest.approx(6 + 1 + 3 + 2)
+    e = A["number_theory"]["acc"]["rl-start"]                     # no teacher in it: one pair per student and seed
+    assert (e["n"], e["expected"], e["mean"]) == (20, 20, pytest.approx(7))
+    assert A["algebra"]["strict_acc"]["levels"]["fkl"] == {"mean": pytest.approx(50 + 6 + 1 + 3 - 14), "n": 60}
+    # the missing run leaves out its own pair only
+    e = A["mgsm-de"]["acc"]["rkl-rl"]
+    assert (e["n"], e["expected"], e["missing"]) == (59, 60, 1)
+    assert e["mean"] == pytest.approx(-3 + 1 + 2 + 1 / 59)        # the pair with e = -1 is gone
+    assert A["mgsm-de"]["acc"]["fkl-rl"]["n"] == 60 and A["mgsm-en"]["acc"]["rkl-rl"]["n"] == 60
+    assert A["mgsm-de"]["acc"]["rkl-fkl"]["n"] == 59 and A["mgsm-de"]["acc"]["levels"]["rkl"]["n"] == 59
+    # per domain: the mean over the units within a cell and seed (shift mean: language 2, math 1, code 2)
+    e = A["language"]["acc"]["fkl-rl"]
+    assert (e["n"], e["expected"]) == (60, 60) and e["mean"] == pytest.approx(-3 + 2) and e["se"] == pytest.approx(se)
+    e = A["language"]["acc"]["rkl-rl"]                            # that cell and seed has no language value for rkl
+    assert (e["n"], e["expected"], e["missing"]) == (59, 60, 1) and e["mean"] == pytest.approx(-3 + 2 + 2 + 1 / 59)
+    assert A["math"]["acc"]["fkl-rl"]["mean"] == pytest.approx(1 + 1) and A["math"]["acc"]["rkl-rl"]["n"] == 60
+    assert A["code"]["strict_acc"]["fkl-rl"]["mean"] == pytest.approx(-6 + 2 - 4)
+    assert A["code"]["acc"]["fkl-start"]["mean"] == pytest.approx(8.5 - 6 + 2)
+    e = A["math"]["acc"]["rl-start"]
+    assert (e["n"], e["expected"], e["mean"]) == (20, 20, pytest.approx(6))
+    # per student size: five rows per domain; 14B has one cell, 0.6B five
+    S = res["accuracy_by_student"]
+    assert list(S["code"]) == ["0.6b", "1.7b", "4b", "8b", "14b"] and set(S) == {"language", "math", "code"}
+    e = S["code"]["14b"]["acc"]["fkl-rl"]
+    assert (e["n"], e["expected"], e["clusters"]) == (4, 4, 4) and e["mean"] == pytest.approx(-6 + 2)
+    assert e["se"] == pytest.approx(sqrt(10 / 3) / 2) and e["signflip_p"] == pytest.approx(2 / 16)
+    assert S["language"]["0.6b"]["acc"]["rkl-rl"]["n"] == 19 and S["language"]["0.6b"]["acc"]["fkl-rl"]["n"] == 20
+    assert S["math"]["0.6b"]["acc"]["rl-start"]["n"] == 4
+
+    # behaviour columns from the evaluation rows
+    B = res["behaviour"]
+    b = B["mbpp"]
+    assert "```python block" in b["convention"] and "docstring" in b["convention"]
+    assert "\\boxed" in B["gsm8k"]["convention"] and "language" in B["mgsm-de"]["convention"]
+    assert [b["format"]["levels"][a]["mean"] for a in domains.ARMS] == [pytest.approx(x) for x in (100, 50, 75, 100)]
+    assert [b["format"]["levels"][a]["n"] for a in domains.ARMS] == [20, 60, 60, 20]
+    e = b["format"]["fkl-rl"]
+    assert (e["n"], e["expected"]) == (60, 60) and e["mean"] == pytest.approx(-50) and e["se"] == pytest.approx(0)
+    assert b["format"]["rkl-rl"]["mean"] == pytest.approx(-25) and b["c"]["fkl-rl"]["mean"] == pytest.approx(100)
+    assert b["truncated"]["fkl-rl"]["mean"] == pytest.approx(25) and b["truncated"]["rkl-rl"]["mean"] == pytest.approx(0)
+    e = b["tokens"]["fkl-rl"]                                     # 240 at seed 87, 200 at the other seeds
+    assert e["mean"] == pytest.approx(210) and e["se"] == pytest.approx(sqrt(18000 / 59) / sqrt(60))
+    assert b["tokens"]["rkl-rl"]["mean"] == pytest.approx(100)
+    assert b["r"]["levels"]["fkl"] == {"mean": None, "n": 0} and b["r"]["fkl-rl"]["n"] == 0    # no r on code units
+    e = B["mgsm-ja"]["r"]
+    assert e["levels"]["rl"]["mean"] == pytest.approx(37.5) and e["levels"]["fkl"]["mean"] == pytest.approx(100)
+    assert e["fkl-rl"]["mean"] == pytest.approx(62.5) and e["rkl-rl"]["mean"] == pytest.approx(0)
+    assert B["language"]["r"]["fkl-rl"]["mean"] == pytest.approx(62.5) and B["language"]["r"]["rkl-rl"]["n"] == 59
+    assert B["code"]["tokens"]["fkl-rl"]["mean"] == pytest.approx(210) and B["code"]["format"]["fkl-rl"]["n"] == 60
+    N = res["behaviour_note"]
+    assert N["source_evaluations"] == {"rows": 1438, "complete": 1}
+    assert N["r_recorded_for"] == ["language", "mgsm-bn", "mgsm-de", "mgsm-en", "mgsm-ja"]
+
+    # loss and token shares by segment from updates.jsonl
+    G = res["segments"]
+    g = G["mgsm-en"]["fkl"]
+    assert (g["runs"], g["runs_expected"], g["missing"]) == (60, 60, 0)
+    assert g["loss_share"]["answer"] == pytest.approx(.5) and g["loss_share"]["first"] == pytest.approx(.25)
+    assert g["token_share"]["answer"] == pytest.approx(.05) and g["token_share"]["body"] == pytest.approx(59 / 80)
+    assert g["concentration"]["answer"] == pytest.approx(10) and g["concentration"]["first"] == pytest.approx(1.25)
+    assert g["concentration"]["boxed"] is None and g["loss_share"]["boxed"] == 0
+    assert G["mgsm-bn"]["fkl"]["loss_share"]["answer"] == pytest.approx(.25)
+    g = G["language"]["fkl"]                                      # mean over the four units within a cell and seed
+    assert g["loss_share"]["answer"] == pytest.approx((3 * .5 + .25) / 4) and g["loss_share_n"] == 60
+    assert g["concentration"]["answer"] == pytest.approx((3 * .5 + .25) / 4 / .05)
+    g = G["gsm8k"]["rkl"]
+    assert g["loss_share"]["first"] == pytest.approx(.75) and g["loss_share"]["eos"] == pytest.approx(-.125)
+    assert g["concentration"]["first"] == pytest.approx(.75 / .2)
+    g = G["mbpp"]["rkl"]                                          # one run has no token counts: its loss share stays
+    assert (g["runs"], g["runs_without_token_counts"], g["loss_share_n"], g["token_share_n"]) == (60, 1, 60, 59)
+    assert G["code"]["rkl"]["token_share_n"] == 59 and G["code"]["rkl"]["loss_share_n"] == 60
+    assert G["mbpp"]["fkl"]["loss_share"]["answer"] == pytest.approx(.5) and G["mbpp"]["fkl"]["loss_share_n"] == 60
+    M = res["segments_note"]
+    assert M["source_runs"] == {"updates": 1079, "complete": 1} and M["runs_without_token_counts"] == 1
+    assert "not recorded for 1 finished run(s)" in M["token_share"]
+
+    text = domains.report(res)
+    assert text.startswith("== by task and domain (paired; exploratory, not a registered test)")
+    assert "no Holm, no verdicts" in text and "complete 539" in text and "n  59/60" in text
+    for part in ("1.1 acc: against RLVR", "1.4 strict_acc: change from the start point", "2. domain differences per student",
+                 "3. what is passed on besides accuracy", "4. OPD training loss by response segment",
+                 "answer 50.0% of 5.0% tok x10.00", "not recorded for 1 finished run(s)"):
+        assert part in text, part

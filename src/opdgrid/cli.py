@@ -9,6 +9,8 @@
   v4 | v5 | v6 | v7 | v8 | v9 | v10 | v11   registered analyses of designs v4-v11 (v6-v11 --records: intermediate records
                         export + check; v8 --existing: exploratory r of runs that already exist)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
+  domains               exploratory: paired differences by task and by domain, what is passed on besides accuracy,
+                        OPD loss by response segment (runs-grid/analysis/domains.json + text)
   prompts               print every prompt text
 Data: the processed files of both studies are read as they are (python -m mlopd data build; in mathcode/:
 python -m mcopd data build).
@@ -54,6 +56,8 @@ def main(argv=None):
     analyze.add_argument("--out", default=None)
     diag = sub.add_parser("diagnose")
     diag.add_argument("--out", default=None)
+    dom = sub.add_parser("domains", help="exploratory: the finished size grid by task and by domain (paired)")
+    dom.add_argument("--out", default=None)
     v4 = sub.add_parser("v4", help="registered analysis of design v4 (reverse KL, capacity, lr, curve)")
     v4.add_argument("--out", default=None)
     v5 = sub.add_parser("v5", help="registered analysis of design v5 (reverse KL in every T-def cell)")
@@ -336,6 +340,13 @@ def main(argv=None):
     if args.command == "diagnose":
         from .diagnose import report, write_diagnosis
         path, result = write_diagnosis(ctx, args.out)
+        print(report(result))
+        print(path)
+        return
+
+    if args.command == "domains":
+        from .domains import report, write_domains
+        path, result = write_domains(ctx, args.out)
         print(report(result))
         print(path)
         return

@@ -8,7 +8,8 @@
 #   bash scripts/grid/run.sh workers    the real queue only
 #   bash scripts/grid/run.sh analyze    runs-grid/analysis/grid.json (cells, Q1-Q3, Holm)
 #   bash scripts/grid/run.sh diagnose   exploratory: why OPD falls below the start and RL (also in report)
-#   bash scripts/grid/run.sh report     analyze + status + dry-run totals in a new file every time, and the values
+#   bash scripts/grid/run.sh report     analyze + status + dry-run totals in a new file every time, the paired
+#                                       differences by task and by domain (exploratory, opdgrid domains), and the values
 #                                       of the multilingual study the paper still shows as pending ($OPD_MLOPD_RUNS)
 #                                       (logs/grid-report-<host>-<UTC time>.txt, logs/grid-report-latest.txt points to it);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
@@ -358,6 +359,7 @@ case "$ACTION" in
     { echo "== grid report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
       echo; echo "== analysis"; analyze 2>&1 || echo "(analysis failed, rc $?)"
       echo; echo "== diagnosis"; "$(python_path)" -m opdgrid --config "$CONFIG" diagnose 2>&1 || echo "(diagnosis failed, rc $?)"
+      echo; "$(python_path)" -m opdgrid --config "$CONFIG" domains 2>&1 || echo "(by task and domain failed, rc $?)"
       echo; echo "== status"; OPDGRID_STATUS_RESULTS=1 OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status --full 2>&1 || echo "(status failed, rc $?)"
       echo; echo "== measured hours"
       if ls runs-grid/queue-logs/*.jsonl >/dev/null 2>&1 || [ -f runs-grid/queue.log ]; then
@@ -375,7 +377,7 @@ case "$ACTION" in
         "$(python_path)" -m mlopd --config configs/h100.json export --runs "$OPD_MLOPD_RUNS" \
           --workers-per-gpu 2 2>&1 || echo "(export failed, rc $?)"
       else echo "(no runs folder at $OPD_MLOPD_RUNS)"; fi
-      for J in runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
+      for J in runs-grid/analysis/domains.json runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
         echo "-- $J"; if [ -f "$J" ]; then head -c 300000 "$J"; else echo "(none)"; fi; done
     } > "$OUT.part" || { echo "report could not be written to $OUT.part" >&2; exit 1; }
     mv "$OUT.part" "$OUT"
