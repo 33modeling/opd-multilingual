@@ -6,7 +6,7 @@
   queue status          per block: done / ready / waiting / failed, running tasks
   queue retry-failed    clear failure records
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
-  v4 | v5 | v6 | v7 | v8 | v9 | v10 | v11   registered analyses of designs v4-v11 (v6-v11 --records: intermediate records
+  v4 | v5 | v6 | v7 | v8 | v9 | v10 | v11 | v12   registered analyses of designs v4-v12 (v6-v12 --records: intermediate records
                         export + check; v8 --existing: exploratory r of runs that already exist)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   domains               exploratory: paired differences by task and by domain, what is passed on besides accuracy,
@@ -95,6 +95,11 @@ def main(argv=None):
     v11.add_argument("--out", default=None)
     v11.add_argument("--records", action="store_true",
                      help="only export runs-grid/analysis/v11-records.jsonl and verify it (exit 1 on a problem)")
+    v12 = sub.add_parser("v12", help="design v12: registered analysis (relay of two training stages: OPD then RLVR, "
+                                     "RLVR then OPD, recipe criterion), records")
+    v12.add_argument("--out", default=None)
+    v12.add_argument("--records", action="store_true",
+                     help="only export runs-grid/analysis/v12-records.jsonl and verify it (exit 1 on a problem)")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -331,6 +336,26 @@ def main(argv=None):
             check = result["records"]
         print(f"v11 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
               f"{check['missing']} not finished (status missing); file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
+
+    if args.command == "v12":
+        if not cfg.get("v12"):
+            raise SystemExit("this config has no v12 block (add configs/v12.json)")
+        from .v12 import records, report, write_v12
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v12(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v12 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
+              f"{check['tails']} tail evaluations, {check['missing']} not finished (status missing); "
+              f"file {check['file']}")
         for problem in check["problems"][:50]:
             print("PROBLEM", problem)
         if not check["ok"]:

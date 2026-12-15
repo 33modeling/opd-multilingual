@@ -20,6 +20,8 @@ select, CPU: the learning rate picked on S0, read by the +lrsel runs when their 
 Design v11 adds two optional task params, present only on its thinking-mode tasks: thinking (every prompt of the
 task with enable_thinking=True; the answer part after the last "</think>" is what is scored) and max_new (token cap
 of a targets / evaluation / curve task instead of the unit's cap).
+Design v12 adds second-stage runs that start from the final adapter of a finished run of another design (relay of
+two training stages); its tasks carry relay and cycle_offset, and sit between the v10 and the v11 tasks.
 
 GPUs: a task needs 2 GPUs when 2 bytes x (student + teacher parameters) exceeds runtime.one_gpu_limit_gb (training
 only); its worker must see two devices (student on the first, teacher on the second). A worker takes tasks that fit
@@ -319,7 +321,14 @@ def build_queue(ctx):
     out = out + v8_tasks(ctx, {t["id"] for t in out})
     out = out + v9_tasks(ctx, {t["id"] for t in out})
     out = out + v10_tasks(ctx, {t["id"] for t in out})
-    return out + v11_tasks(ctx, {t["id"] for t in out})
+    # design v12 runs before v11 (v11 is long and v12 needs only finished v3-v5 runs). v11 is built from the same
+    # ids as before v12 existed, so its tasks are the same with and without v12; the two share no id.
+    have = {t["id"] for t in out}
+    v12, v11 = v12_tasks(ctx, have), v11_tasks(ctx, have)
+    both = {t["id"] for t in v12} & {t["id"] for t in v11}
+    if both:
+        raise ValueError(f"v12 and v11 both add {sorted(both)[:3]}")
+    return out + v12 + v11
 
 
 # ================================================================ design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md)
@@ -1520,6 +1529,125 @@ def v11_tasks(ctx, have=()):
     return out
 
 
+# ================================================================ design v12 (docs/DESIGN-v12-relay-2026-12-15.md)
+V12_ARMS = ("rkl_sample", "fkl", "rl")
+
+
+def v12_stage1_id(cfg, arm, student, unit, seed):
+    """The finished grid run a relay starts from: rl/S/u/s<seed> (v3), opd/S/T/T-def+rkl_sample/u/s<seed> (v4/v5)
+    or opd/S/T/T-def/u/s<seed> (v3 forward KL), T = the relay teacher."""
+    T = cfg["v12"]["relay"]["teacher"]
+    if arm == "rl":
+        return v4_arm_id("rl", student, None, unit, seed)
+    if arm == "fkl":
+        return f"opd/{tag(student)}/{tag(T)}/T-def/{unit}/s{seed}"
+    return v4_arm_id("opd", student, T, unit, seed, objective=arm)
+
+
+def v12_sequence(first, second):
+    return f"{first}>{second}"
+
+
+def v12_runs(cfg):
+    """Every second-stage run of design v12 as a dict (block, method, objective, condition, student, teacher, unit,
+    seed, variant, start, first, second, sequence, tail, language). A sequence "A>B" is stage 1 = the finished grid
+    run of arm A (its final adapter is the start, not trained again) and stage 2 = arm B with the grid plan:
+      rl+after-<A>/S/u/s<seed>                     stage 2 = RLVR
+      opd/S/T/T-def+<B>+after-<A>/u/s<seed>        stage 2 = OPD with objective B
+    tail: responses after which the stage-2 adapter is also kept and evaluated on the full E_u (the short RLVR
+    tail of relay.tail.sequences), else None."""
+    R = (cfg.get("v12") or {}).get("relay")
+    if not R:
+        return []
+    g = cfg["grid"]
+    T = R["teacher"]
+    tail = R.get("tail") or {}
+    tails = {v12_sequence(*x) for x in tail.get("sequences", [])}
+    seqs = [tuple(x) for x in R["sequences"]]
+    if len(set(seqs)) != len(seqs) or tails - {v12_sequence(*x) for x in seqs}:
+        raise ValueError("v12.relay: a sequence is listed twice, or a tail sequence is not a sequence")
+    out = []
+    for s in R["students"]:
+        if model_size(T) <= model_size(s):
+            raise ValueError(f"v12: teacher {T} is not larger than {s}")
+        for u in g["units"]:
+            for seed in R["seeds"]:
+                for first, second in seqs:
+                    if first not in V12_ARMS or second not in V12_ARMS:
+                        raise ValueError(f"v12.relay.sequences: {first!r} > {second!r}")
+                    opd = second != "rl"
+                    name = v12_sequence(first, second)
+                    out.append({"block": "v12-relay", "method": "opd" if opd else "rl",
+                                "objective": second if opd else None, "condition": "T-def" if opd else None,
+                                "student": s, "teacher": T if opd else None, "unit": u, "seed": seed,
+                                "variant": f"+after-{first}", "start": v12_stage1_id(cfg, first, s, u, seed),
+                                "first": first, "second": second, "sequence": name,
+                                "tail": int(tail["responses"]) if name in tails else None,
+                                "language": u.startswith("mgsm-")})
+    return out
+
+
+def v12_run_id(a):
+    return v4_arm_id(a["method"], a["student"], a["teacher"], a["unit"], a["seed"], objective=a["objective"],
+                     variant=a["variant"])
+
+
+def v12_tail_eval(a):
+    """Evaluation task of the kept adapter of a tail sequence (None for the other runs)."""
+    return f"{v12_run_id(a)}/eval@{a['tail']}" if a.get("tail") else None
+
+
+def v12_tasks(ctx, have=()):
+    """Design v12 tasks in queue order (after v10, before v11): every second-stage run with its final evaluation
+    (full E_u), the evaluation of its kept tail adapter (tail sequences) and its held-out curve (adapters every 25
+    updates; update 0 = the stage-1 final adapter). A run waits for its stage-1 run, which must be in the queue
+    (designs v3-v5); stage 1 is never trained again. The second stage uses the same U items and order as the first
+    and counts them as the next pass (cycle_offset 1), so its rollout seeds differ from the first pass."""
+    cfg = ctx.cfg
+    V = cfg.get("v12")
+    if not V:
+        return []
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    R = V["record"]
+    ids, out = set(have), []
+    for a in v12_runs(cfg):
+        s, t, u, seed = a["student"], a["teacher"], a["unit"], a["seed"]
+        id = v12_run_id(a)
+        if id in ids:
+            raise ValueError(f"v12: {id} is already in the queue")
+        if a["start"] not in ids:
+            raise ValueError(f"v12: stage 1 {a['start']} (needed by {id}) is not in the queue")
+        ids.add(id)
+        opd = a["method"] == "opd"
+        if opd:
+            hours = (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, t)) \
+                * tr["opd"]["updates"] / 128
+        else:
+            hours = e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128
+        extra = {"objective": a["objective"]} if opd else {}
+        if a["tail"]:
+            extra["snapshot_responses"] = [a["tail"]]
+        ev = {"language": True} if a["language"] else {}
+        block = a["block"]
+        out.append(task(id, block, "train", deps=[a["start"]], hours=hours, gpus=gpus_for(cfg, s, t if opd else None),
+                        plan=a["method"], student=s, teacher=t if opd else None,
+                        condition=a["condition"] if opd else None, unit=u, seed=seed, start=a["start"],
+                        snapshot_every=int(R["snapshot_every"]), cycle_offset=1,
+                        relay={"stage": 2, "first": a["first"], "second": a["second"]}, **extra))
+        hours_eval = eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set")))
+        out.append(task(f"{id}/eval", block, "eval", deps=[id], student=s, adapter=id, unit=u, samples=E["samples"],
+                        hours=hours_eval, **ev))
+        if a["tail"]:
+            out.append(task(v12_tail_eval(a), block + "-tail", "eval", deps=[id], student=s, adapter=id,
+                            snapshot=str(a["tail"]), unit=u, samples=E["samples"], hours=hours_eval, **ev))
+        points = 2 + tr[a["method"]]["updates"] // int(R["snapshot_every"])
+        out.append(task(f"{id}/curve", block + "-curve", "eval", deps=[id], student=s, adapter=id, unit=u,
+                        curve=True, samples=int(R["curve_samples"]), limit=int(R["curve_items"]),
+                        hours=points * eval_hours(cfg, s, u, int(R["curve_samples"]),
+                                                  eval_items(ctx, u, int(R["curve_items"]))), **ev))
+    return out
+
+
 def dry_run(ctx):
     tasks = build_queue(ctx)
     lines, blocks, total, left = [], {}, 0., 0.
@@ -1959,6 +2087,12 @@ def build_plan(ctx, t):
         plan["snapshot_every"] = int(p["snapshot_every"])
     if p.get("reward_weight") is not None:   # design v7 rkl_sample_rew: weight of the strict-reward advantage
         plan["reward_weight"] = float(p["reward_weight"])
+    if p.get("relay"):                   # design v12: second stage, started from a finished run's final adapter
+        if not Path(start["adapter"]).exists():
+            raise RuntimeError(f"{t['id']}: the final adapter of stage 1 ({p['start']}) is not on disk "
+                               f"({start['adapter']}); stage 1 has to be trained again before this run")
+        plan["relay"] = dict(p["relay"], stage1=p["start"], stage1_updates=start.get("updates"),
+                             stage1_responses=start.get("responses"))
     method = p["plan"]
     m = tr[method]
     plan["rollout"] = {"samples": m["samples"], "max_new": cfg["lengths"]["rollout"], "tag": "r0"}
@@ -1973,8 +2107,12 @@ def build_plan(ctx, t):
     else:
         updates = int(p.get("updates") or m["updates"])
     order = ctx.stage2_order(seed, p["unit"])
-    plan["steps"] = [{"method": method, "item": order[k % len(order)], "unit": p["unit"], "cycle": k // len(order),
-                      "condition": p.get("condition") or "T-def"} for k in range(updates)]
+    # design v12: a second stage goes over the same items as the next pass (cycle_offset 1: other rollout seeds
+    # than the first pass); tasks of v3-v11 carry no such key
+    offset = int(p.get("cycle_offset") or 0)
+    plan["steps"] = [{"method": method, "item": order[k % len(order)], "unit": p["unit"],
+                      "cycle": offset + k // len(order), "condition": p.get("condition") or "T-def"}
+                     for k in range(updates)]
     if method == "rl":
         for k, s in enumerate(plan["steps"]):
             s["candidates"] = rl_candidates(cfg, order, k)

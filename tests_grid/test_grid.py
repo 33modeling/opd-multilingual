@@ -1153,6 +1153,9 @@ def _later(ctx, names):
     if "v10" in names:   # design v11: the v10 registered analysis is hashed too (configs/prereg-v11.json "v10_unchanged")
         from opdgrid import v10
         yield "v10", lambda: v10.analyze(ctx)
+    if "v11" in names:   # design v12: the v11 registered analysis is hashed too (configs/prereg-v12.json "v11_unchanged")
+        from opdgrid import v11
+        yield "v11", lambda: v11.analyze(ctx)
 
 
 def test_prereg_fingerprint_designs_3_to_6_unchanged(tmp_path):
@@ -2906,3 +2909,494 @@ def test_domains_paired_by_task_and_domain_on_synthetic_records(tmp_path, capsys
                  "3. what is passed on besides accuracy", "4. OPD training loss by response segment",
                  "answer 50.0% of 5.0% tok x10.00", "not recorded for 1 finished run(s)"):
         assert part in text, part
+
+
+# ================================================================ design v12 (docs/DESIGN-v12-relay-2026-12-15.md)
+V12_CONFIGS = V11_CONFIGS + ",configs/v12.json"
+V12_SEQUENCES = ("rkl_sample>rl", "rl>rkl_sample", "rkl_sample>rkl_sample", "rl>rl")
+
+
+def test_prereg_fingerprint_designs_3_to_11_unchanged_with_v12(tmp_path):
+    """The code changed for design v12 still builds the same v3-v11 queue (the v12 tasks taken out, order kept) and
+    plans and gives the same v3-v11 analyses as the code before v12 (origin/main 50958c3, configs v4-v11), with the
+    v12 tasks and their synthetic records present."""
+    import json
+    reg = json.load(open("configs/prereg-v12.json"))["v11_unchanged"]["fingerprint"]
+    got = registration_fingerprint(V12_CONFIGS, tmp_path / "a", exclude=("v12",),
+                                   later=("v7", "v8", "v9", "v10", "v11"))
+    assert got == reg
+
+
+def test_v12_leaves_the_v3_to_v11_queue_unchanged_and_runs_before_v11(tmp_path):
+    """Adding configs/v12.json changes no v3-v11 task (ids, params, deps, hours, GPUs and their order are the same
+    with the v12 tasks taken out), the v12 tasks form one stretch after the last v10 task and before the first v11
+    task, no older task carries the new task params (relay, cycle_offset), and the plans of the older training runs
+    that v12 starts from are the same with and without v12."""
+    import json
+    from opdgrid.grid import Context, build_plan, build_queue, load_config
+    over = {"paths": {"runs": str(tmp_path / "r")}}
+    old_ctx = Context(load_config(V11_CONFIGS, over), root=".")      # the plans read the processed data of the repo
+    new_ctx = Context(load_config(V12_CONFIGS, over), root=".")
+    old, tasks = build_queue(old_ctx), build_queue(new_ctx)
+    rest = [t for t in tasks if not t["block"].startswith("v12")]
+    assert json.dumps(rest, sort_keys=True) == json.dumps(old, sort_keys=True)
+    assert [t["id"] for t in rest] == [t["id"] for t in old]
+    where = [i for i, t in enumerate(tasks) if t["block"].startswith("v12")]
+    assert where == list(range(where[0], where[-1] + 1)) and len(where) == len(tasks) - len(old)
+    assert tasks[where[0] - 1]["block"].startswith("v10") and tasks[where[-1] + 1]["block"].startswith("v11")
+    assert not any(t["block"].startswith("v11") for t in tasks[:where[0]])
+    assert all(t["block"].startswith("v11") for t in tasks[where[-1] + 1:])
+    assert not any("relay" in t["params"] or "cycle_offset" in t["params"] for t in rest)
+    without = build_queue(Context(load_config(V12_CONFIGS, {**over, "v12": None}), root="."))
+    assert json.dumps(without, sort_keys=True) == json.dumps(old, sort_keys=True)
+    by_old, by_new = {t["id"]: t for t in old}, {t["id"]: t for t in tasks}
+    fake = lambda id: {"adapter": f"/a/{id}", "adapter_sha256": "0" * 64}  # noqa: E731
+    old_ctx.complete = new_ctx.complete = fake
+    for id in ("rl/0.6b/mgsm-bn/s87", "opd/4b/30b-a3b/T-def+rkl_sample/algebra/s127", "opd/0.6b/30b-a3b/T-def/mbpp/s97",
+               "rl+think/4b/gsm8k/s87", "opd/0.6b/14b/T-def+rkl_sample/mbpp/s521"):
+        assert by_old[id] == by_new[id]
+        assert json.dumps(build_plan(old_ctx, by_old[id]), sort_keys=True) == \
+            json.dumps(build_plan(new_ctx, by_new[id]), sort_keys=True)
+
+
+def test_v12_registered_queue_counts_ids_and_dependencies(tmp_path):
+    """The registered configs: 288 second-stage runs (2 students x 9 units x 4 seeds x 4 sequences), each with its
+    full evaluation and held-out curve, and the kept-tail evaluation of the 72 OPD-then-RLVR runs; every run waits
+    for its stage-1 run only, which is a finished-grid task of designs v3-v5 (never added again); the plan starts
+    from that run's final adapter and goes over the same items as the next pass; a missing stage 1 is an error."""
+    import copy
+    from collections import Counter
+    import pytest
+    from opdgrid.grid import Context, build_plan, build_queue, load_config, v12_run_id, v12_runs
+    cfg = load_config(V12_CONFIGS, {"paths": {"runs": str(tmp_path / "r")}})
+    ctx = Context(cfg, root=".")                 # the plans read the processed data of the repo
+    tasks = build_queue(ctx)
+    by = {t["id"]: t for t in tasks}
+    assert len(by) == len(tasks)
+    v12 = [t for t in tasks if t["block"].startswith("v12")]
+    assert Counter(t["block"] for t in v12) == {"v12-relay": 576, "v12-relay-tail": 72, "v12-relay-curve": 288}
+    runs = v12_runs(cfg)
+    assert len(runs) == 288 and Counter(a["sequence"] for a in runs) == {q: 72 for q in V12_SEQUENCES}
+    assert {a["student"] for a in runs} == {"Qwen/Qwen3-0.6B", "Qwen/Qwen3-4B"}
+    assert len({v12_run_id(a) for a in runs}) == 288
+    assert set(cfg["v12"]["relay"]["dropped"]) == {"1.7B student", "fkl>rl", "separate tail-length arms"}
+    stage1_blocks = Counter()
+    for a in runs:
+        id = v12_run_id(a)
+        t = by[id]
+        s1 = by[a["start"]]
+        stage1_blocks[s1["block"]] += 1
+        assert t["block"] == "v12-relay" and t["kind"] == "train" and t["deps"] == [a["start"]]
+        assert s1["kind"] == "train" and not s1["block"].startswith("v12")
+        assert (s1["params"]["student"], s1["params"]["unit"], s1["params"]["seed"]) == (a["student"], a["unit"], a["seed"])
+        assert s1["params"]["start"] == f"handoff/{id.split('/')[1]}/s{a['seed']}" and "snapshot_every" not in s1["params"]
+        p = t["params"]
+        assert p["start"] == a["start"] and p["snapshot_every"] == 25 and p["cycle_offset"] == 1
+        assert p["relay"] == {"stage": 2, "first": a["first"], "second": a["second"]}
+        assert "rollout_budget" not in p and "updates" not in p and "lr" not in p      # the grid's stage budget
+        ev, cv = by[f"{id}/eval"], by[f"{id}/curve"]
+        assert ev["deps"] == cv["deps"] == [id] and ev["params"]["samples"] == 4 and "limit" not in ev["params"]
+        assert cv["params"]["curve"] and cv["params"]["limit"] == 64 and cv["block"] == "v12-relay-curve"
+        lang = a["unit"].startswith("mgsm-")
+        assert ev["params"].get("language", False) == cv["params"].get("language", False) == lang
+        if a["sequence"] == "rkl_sample>rl":
+            assert p["snapshot_responses"] == [128]
+            tail = by[f"{id}/eval@128"]
+            assert tail["block"] == "v12-relay-tail" and tail["params"]["snapshot"] == "128" and tail["deps"] == [id]
+            assert tail["hours"] == ev["hours"] and tail["params"].get("language", False) == lang
+        else:
+            assert "snapshot_responses" not in p and f"{id}/eval@128" not in by
+        if a["second"] == "rl":
+            assert id == f"rl+after-{a['first']}/{id.split('/')[1]}/{a['unit']}/s{a['seed']}"
+            assert p["plan"] == "rl" and p["teacher"] is None and t["gpus"] == 1 and "objective" not in p
+            assert t["hours"] == by[f"rl/{id.split('/')[1]}/{a['unit']}/s{a['seed']}"]["hours"]
+        else:
+            S = id.split("/")[1]
+            assert id == f"opd/{S}/30b-a3b/T-def+rkl_sample+after-{a['first']}/{a['unit']}/s{a['seed']}"
+            assert p["plan"] == "opd" and p["objective"] == "rkl_sample" and p["teacher"] == "Qwen/Qwen3-30B-A3B"
+            assert t["gpus"] == (2 if S == "4b" else 1)
+            assert t["hours"] == by[f"opd/{S}/30b-a3b/T-def+rkl_sample/{a['unit']}/s{a['seed']}"]["hours"]
+    assert stage1_blocks == {"rl": 144, "v5-objective": 144}
+    assert by["rl+after-rkl_sample/4b/mgsm-bn/s117"]["params"]["start"] == "opd/4b/30b-a3b/T-def+rkl_sample/mgsm-bn/s117"
+    assert by["opd/0.6b/30b-a3b/T-def+rkl_sample+after-rl/algebra/s87"]["params"]["start"] == "rl/0.6b/algebra/s87"
+    # plans: start = the stage-1 final adapter; same items, order and candidates as stage 1, counted as the next pass
+    (tmp_path / "a").mkdir()
+    def fake(id):
+        f = tmp_path / "a" / (id.replace("/", "_") + ".pt")
+        f.write_bytes(b"x")
+        return {"adapter": str(f), "adapter_sha256": "1" * 64, "updates": 128, "responses": 512}
+    ctx.complete = fake
+    for id in ("rl+after-rkl_sample/0.6b/mgsm-bn/s87", "opd/4b/30b-a3b/T-def+rkl_sample+after-rl/algebra/s127"):
+        t = by[id]
+        plan, first = build_plan(ctx, t), build_plan(ctx, by[t["params"]["start"]])
+        again = build_plan(ctx, by[id.replace("+after-rkl_sample", "").replace("+after-rl", "")])   # same method, stage 1
+        assert plan["start"] == {"task": t["params"]["start"], "adapter": fake(t["params"]["start"])["adapter"],
+                                 "sha256": "1" * 64}
+        assert plan["relay"] == {"stage": 2, "first": t["params"]["relay"]["first"],
+                                 "second": t["params"]["relay"]["second"], "stage1": t["params"]["start"],
+                                 "stage1_updates": 128, "stage1_responses": 512}
+        assert len(plan["steps"]) == 128 and {s["cycle"] for s in plan["steps"]} == {1}
+        assert {s["cycle"] for s in first["steps"]} == {0}
+        assert [s["item"] for s in plan["steps"]] == [s["item"] for s in first["steps"]]
+        strip = lambda p: {k: v for k, v in p.items() if k not in ("start", "relay", "steps", "snapshot_every",  # noqa: E731
+                                                                 "snapshot_responses")}
+        assert strip(plan) == strip(again)                      # lr, clip, rollout, budget, objective: the grid plan
+        assert [dict(s, cycle=0) for s in plan["steps"]] == again["steps"]
+        assert plan["rollout_budget"] == 512 and plan["lr"] == 1e-4 and plan["snapshot_every"] == 25
+    assert build_plan(ctx, by["rl+after-rkl_sample/0.6b/mgsm-bn/s87"])["snapshot_responses"] == [128]
+    # the final adapter of stage 1 has to be on disk when the plan is built
+    ctx.complete = lambda id: {"adapter": str(tmp_path / "a" / "gone.pt"), "adapter_sha256": "1" * 64}
+    with pytest.raises(RuntimeError, match="is not on disk"):
+        build_plan(ctx, by["rl+after-rl/0.6b/gsm8k/s87"])
+    # a stage 1 that is not in the queue is an error, not a silent gap
+    bad = copy.deepcopy(cfg)
+    bad["v12"]["relay"]["seeds"] = [87, 999]
+    with pytest.raises(ValueError, match="stage 1 .* is not in the queue"):
+        build_queue(Context(bad, root=tmp_path))
+    bad = copy.deepcopy(cfg)
+    bad["v12"]["relay"]["tail"]["sequences"] = [["fkl", "rl"]]
+    with pytest.raises(ValueError):
+        build_queue(Context(bad, root=tmp_path))
+    # the exploratory by-task analysis reads the same grid ids with v12 present
+    from opdgrid import domains
+    T, absent = domains.triples(ctx)
+    assert len(T) == 540 and not absent and not any("after-" in str(x) for tr in T for x in tr["eval"].values())
+
+
+def _v12_overrides(env, runs):
+    m = env["models"]
+    cfg = _grid_overrides_v4_base(env, runs)
+    cfg["grid"].update(students=[m["Qwen3-0.6B"]], teachers=[m["Qwen3-30B-A3B"]], units=["mgsm-ru", "gsm8k", "mbpp"],
+                       seeds=[1, 2], t_en=None)
+    cfg["eval"]["passk"] = None
+    cfg["v4"] = {"design": "docs/DESIGN-v4-reverse-kl-2026-11-30.md", "cells": [[m["Qwen3-0.6B"], m["Qwen3-30B-A3B"]]],
+                 "objective": {"arms": ["rkl_sample"]}}
+    cfg["v12"] = {"design": "docs/DESIGN-v12-relay-2026-12-15.md", "alpha": 0.05,
+                  "record": {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2},
+                  "relay": {"teacher": m["Qwen3-30B-A3B"], "students": [m["Qwen3-0.6B"]], "seeds": [1, 2],
+                            "sequences": [["rkl_sample", "rl"], ["rl", "rkl_sample"], ["rkl_sample", "rkl_sample"],
+                                          ["rl", "rl"]],
+                            "tail": {"sequences": [["rkl_sample", "rl"]], "responses": 2},
+                            "language_units": ["mgsm-ru"], "low_resource_units": ["mgsm-ru"],
+                            "margins_pp": {"acc": 1.0, "r": 10.0, "format": 5.0}}}
+    return cfg
+
+
+def test_v12_relay_end_to_end_stage2_loads_stage1_records_analysis_status(grid_env, tmp_path, capsys):
+    """Tiny models: the grid runs finish first and are not trained again; every second-stage run (RLVR then OPD,
+    OPD then RLVR and the two single-method sequences) starts from the final adapter of its stage-1 run (same file
+    sha256, same policy hash), trains with the grid plan over the same items as the next pass, keeps adapters, and
+    the OPD-then-RLVR runs keep and evaluate the tail adapter; records carry the training-batch series and the
+    held-out series apart, every held-out point no more than the record gap apart, with the answer-line share and
+    (MGSM) r; analysis, recipe criterion, report, CLI and status work; older analyses do not read v12 tasks."""
+    import json
+    import pytest
+    from opdgrid import analysis, v4
+    from opdgrid.cli import main
+    from opdgrid.grid import (Context, build_plan, build_queue, format_status, load_config, next_task, run_queue,
+                              status, v12_run_id, v12_runs)
+    from opdgrid.util import read_json, read_jsonl, sha256_file
+    from opdgrid.v12 import analyze, records, report
+    over = _v12_overrides(grid_env, tmp_path / "runs")
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    tasks = build_queue(ctx)
+    by = {t["id"]: t for t in tasks}
+    without = load_config(overrides={k: v for k, v in over.items() if k != "v12"})
+    base_tasks = build_queue(Context(without, root=tmp_path))
+    assert base_tasks == [t for t in tasks if not t["block"].startswith("v12")]
+    runs = v12_runs(ctx.cfg)
+    n = 3 * 2 * 4
+    assert len(runs) == n and sum(t["block"] == "v12-relay" and t["kind"] == "train" for t in tasks) == n
+    # stage 1 first, without v12: its run directories are what v12 reuses
+    base_ctx = Context(without, root=tmp_path)
+    assert run_queue(base_ctx, log=lambda m: None, gpus=2) == len(base_tasks)
+    stage1 = sorted({a["start"] for a in runs})
+    assert len(stage1) == 12
+    before = {id: (sha256_file(ctx.runs / "grid" / id / "adapter.pt"),
+                   (ctx.runs / "grid" / id / "COMPLETE.json").read_text()) for id in stage1}
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    assert run_queue(ctx, log=lambda m: None, gpus=2) == len(tasks) - len(base_tasks)   # only the v12 tasks ran
+    assert next_task(ctx, build_queue(ctx), gpus=2) is None
+    assert before == {id: (sha256_file(ctx.runs / "grid" / id / "adapter.pt"),
+                           (ctx.runs / "grid" / id / "COMPLETE.json").read_text()) for id in stage1}
+    g = lambda id: read_json(ctx.runs / "grid" / id / "plan.json")  # noqa: E731
+    seen = set()
+    for a in runs:
+        id = v12_run_id(a)
+        c, s1, plan, first = ctx.complete(id), ctx.complete(a["start"]), g(id), g(a["start"])
+        seen.add(a["sequence"])
+        assert plan["start"] == {"task": a["start"], "adapter": s1["adapter"], "sha256": s1["adapter_sha256"]}
+        assert c["start_policy_hash"] == s1["final_policy_hash"] != s1["start_policy_hash"] or a["first"] == "rl"
+        assert c["start_policy_hash"] == s1["final_policy_hash"]
+        assert plan["relay"]["stage1"] == a["start"] and plan["relay"]["stage1_updates"] == s1["updates"]
+        assert first["start"]["task"] == "handoff/0.6b/s%d" % a["seed"] and "relay" not in first
+        assert [s["item"] for s in plan["steps"]] == [s["item"] for s in first["steps"]]
+        assert {s["cycle"] for s in plan["steps"]} == {1} and {s["cycle"] for s in first["steps"]} == {0}
+        assert plan["kind"] == a["method"] and plan.get("objective") == a["objective"]
+        ups = read_jsonl(ctx.runs / "grid" / id / "updates.jsonl")
+        assert len(ups) == c["updates"] >= 1 and c["responses"] <= 8 and all(u["method"] == a["method"] for u in ups)
+        if a["method"] == "opd":
+            assert c["updates"] == 4 and c["final_policy_hash"] != c["start_policy_hash"]
+        cv = ctx.complete(f"{id}/curve")
+        assert "0" in cv["points"] and all(pt["format"] is not None for pt in cv["points"].values())
+        meta = read_json(ctx.runs / "grid" / f"{id}/curve" / "curve-u0.json")
+        assert json.dumps(meta).count(s1["final_policy_hash"]) >= 1          # update 0 = the stage-1 final adapter
+        ev = ctx.complete(f"{id}/eval")
+        assert ev["acc"] is not None and (ev.get("language") is not None) == (a["unit"] == "mgsm-ru")
+        if a["unit"] == "mgsm-ru":
+            assert all(pt["language"]["r"] is not None for pt in cv["points"].values())
+        if a["tail"]:
+            snap = c["snapshots"]["2"]
+            assert snap["step"] == 1 and snap["responses"] >= 2
+            tail = ctx.complete(f"{id}/eval@2")
+            assert tail["acc"] is not None and by[f"{id}/eval@2"]["params"]["snapshot"] == "2"
+        else:
+            assert "snapshots" not in c
+    assert seen == set(V12_SEQUENCES)
+    # records: both series for every run, exported at every kept adapter (every 2 updates here, 25 in the registered
+    # config), the tail rows, the sequence and the stage-1 run on every row
+    path, rows, check = records(ctx)
+    assert check["ok"], check["problems"]
+    assert check["finished"] == check["runs"] == check["curves"] == n and check["tails"] == 6 and check["missing"] == 0
+    assert {r["series"] for r in rows} == {"train_batch", "heldout_eval", "heldout_eval_full", "heldout_eval_tail"}
+    assert all(r["stage"] == 2 and r["stage1_run"] in stage1 and r["sequence"] for r in rows)
+    for a in runs:
+        id = v12_run_id(a)
+        mine = [r for r in rows if r["run"] == id]
+        tb = [r for r in mine if r["series"] == "train_batch"]
+        he = [r for r in mine if r["series"] == "heldout_eval"]
+        assert [r["update"] for r in tb] == list(range(1, ctx.complete(id)["updates"] + 1))
+        assert all(r["train_strict_reward"] is not None and "acc" not in r for r in tb)
+        pts = [r["update"] for r in he]
+        assert pts[0] == 0 and pts[-1] == ctx.complete(id)["updates"] and all(b - a_ <= 2 for a_, b in zip(pts, pts[1:]))
+        assert all(r["status"] == "measured" and r["acc"] is not None and r["format"] is not None
+                   and "train_strict_reward" not in r for r in he)
+        assert he[0]["checkpoint"] == "start"
+        if a["unit"] == "mgsm-ru":
+            assert all(r["r"] is not None for r in he) and all("train_r" in r for r in tb)
+    assert len(read_jsonl(path)) == len(rows)
+    res = analyze(ctx)
+    t = res["tests"]
+    assert set(t) == {"R1", "R2a", "R2b", "R3a", "R3b", "R3c", "R3d", "R3e", "R3f", "R4a", "R4b", "R5a", "R5b"}
+    assert {k: (t[k]["pairs"], t[k]["pairs_expected"]) for k in t} == {
+        **{k: (2, 2) for k in ("R1", "R2a", "R2b", "R4a", "R4b", "R5a", "R5b")},
+        **{k: (6, 6) for k in ("R3a", "R3b", "R3c", "R3d", "R3e", "R3f")}}
+    assert all(f["complete"] for f in res["families"].values()) and t["R1"]["units"] == ["mgsm-ru"]
+    rc = res["recipe"]["sequences"]
+    assert set(rc) == {"rkl>rl@2", "rkl>rl", "rl>rkl", "rkl>rkl", "rl>rl"}
+    assert all(e["preferred"] is not None and e["accuracy"]["complete"] for e in rc.values())
+    assert rc["rkl>rkl"]["language"]["holds"] and rc["rl>rl"]["answer line"]["holds"]        # against themselves
+    props = res["measured"]["properties"]
+    assert list(props) == ["rkl (stage 1)", "rl (stage 1)", "rkl>rl@2", "rkl>rl", "rl>rkl", "rkl>rkl", "rl>rl"]
+    assert props["rl>rkl"]["language"]["r"]["n"] == 2 and props["rl (stage 1)"]["language"]["r"]["n"] == 2
+    assert props["rkl>rl"]["math"]["format"]["n"] == 2 and props["rkl>rl"]["code"]["r"]["mean"] is None
+    cur = res["measured"]["curves"]
+    assert cur["rl>rkl"]["curves"] == 6 and list(cur["rl>rkl"]["points"]) == ["0", "2", "4", "end"]
+    assert cur["rl>rkl"]["points"]["0"]["r_non_english"]["n"] == 2 and cur["rl>rkl"]["points"]["4"]["format_math"]["n"] == 2
+    text = report(dict(res, records=check))
+    for part in ("== design v12", "R1 ", "R5b", "registered recipe criterion", "properties at the end of stage 1",
+                 "held-out curve of stage 2", f"v12 records: {n} runs", "6 tail evaluations"):
+        assert part in text, part
+    # the older analyses read no v12 evaluation
+    for t_ in tasks:
+        if t_["block"].startswith("v12") and t_["kind"] == "eval" and not t_["params"].get("curve"):
+            f = ctx.runs / "grid" / t_["id"] / "COMPLETE.json"
+            c = read_json(f)
+            c.update(acc=0.987, strict_acc=0.876)
+            c.setdefault("combined", {}).update(acc=0.987, strict_acc=0.876)
+            f.write_text(json.dumps(c))
+    norm = lambda x: json.loads(json.dumps(x, default=str))  # noqa: E731
+    for metric in ("acc", "strict_acc"):
+        new, base = Context(load_config(overrides=over), root=tmp_path), Context(without, root=tmp_path)
+        assert analysis.collect(new, metric) == analysis.collect(base, metric)
+        assert norm(v4.analyze(new, metric)) == norm(v4.analyze(base, metric))
+    new, base = Context(load_config(overrides=over), root=tmp_path), Context(without, root=tmp_path)
+    assert norm(analysis.analyze(new)) == norm(analysis.analyze(base))
+    conf = tmp_path / "v12.json"
+    conf.write_text(json.dumps(over))
+    main(["--config", str(conf), "--root", str(tmp_path), "v12", "--records"])
+    main(["--config", str(conf), "--root", str(tmp_path), "v12"])
+    out = capsys.readouterr().out
+    assert "v12 records:" in out and "PROBLEM" not in out and "design v12" in out
+    assert read_json(ctx.runs / "analysis" / "v12.json")["records"]["ok"]
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
+    assert "v12 relay stage 2" in screen and "v12 RLVR tail" in screen and "screen counts disagree" not in screen, screen
+    # a stage-1 adapter that is gone is reported when the plan is built, never replaced
+    id = v12_run_id(runs[0])
+    gone = ctx.runs / "grid" / runs[0]["start"] / "adapter.pt"
+    gone.rename(gone.with_suffix(".kept"))
+    with pytest.raises(RuntimeError, match="is not on disk"):
+        build_plan(Context(load_config(overrides=over), root=tmp_path), by[id])
+    gone.with_suffix(".kept").rename(gone)
+
+
+def _v12_synthetic(ctx, rng):
+    """Synthetic finished evaluations of every v12 end point for the registered configs. Returns
+    {(end point, student, unit, seed): {field: pp}} as written (stage 1: "rkl_sample", "rl")."""
+    from opdgrid.grid import PAIR, v12_run_id, v12_runs, v12_tail_eval
+    from opdgrid.util import domain_of, write_json
+    level = {   # r (MGSM), format (math), acc, strict below acc, c (code)
+        "rkl_sample": (98, 88, 59, 5, 50), "rl": (80, 94, 58, 2, 55),
+        "rkl_sample>rl": (78, 95, 62, 2, 55), "rl>rkl_sample": (90, 90, 60.5, 5, 50),
+        "rkl_sample>rkl_sample": (98, 89, 61, 5, 50), "rl>rl": (75, 96, 60, 2, 55),
+        "rkl_sample>rl@128": (94, 94, 61.5, 2, 55)}
+    V = {}
+
+    def write(point, id, s, u, seed):
+        if (point, s, u, seed) in V:
+            return
+        r, fmt, acc, gap, c = level[point]
+        dom = domain_of(u)
+        v = {"acc": acc + rng.gauss(0, 1), "format": (fmt if dom == "math" else 99) + rng.gauss(0, 0.5),
+             "c": (c if dom == "code" else 10) + rng.gauss(0, 1), "truncated": 5.0, "tokens": 300,
+             "r": r + rng.gauss(0, 1) if dom == "mgsm" else None}
+        v["strict_acc"] = v["acc"] - gap + rng.gauss(0, 0.5)
+        V[(point, s, u, seed)] = v
+        out = ctx.runs / PAIR / id
+        out.mkdir(parents=True, exist_ok=True)
+        done = {"acc": v["acc"] / 100, "strict_acc": v["strict_acc"] / 100, "task": id,
+                "combined": {"acc": v["acc"] / 100, "strict_acc": v["strict_acc"] / 100, "format": v["format"] / 100,
+                             "c": v["c"] / 100, "truncated": 0.05, "mean_tokens": 300, "responses": 2000}}
+        if v["r"] is not None:
+            done["language"] = {"r": v["r"] / 100}
+        write_json(out / "COMPLETE.json", done)
+
+    for a in v12_runs(ctx.cfg):
+        key = (a["student"], a["unit"], a["seed"])
+        write(a["first"], f"{a['start']}/eval", *key)
+        write(a["sequence"], f"{v12_run_id(a)}/eval", *key)
+        if a["tail"]:
+            write(f"{a['sequence']}@{a['tail']}", v12_tail_eval(a), *key)
+    return V
+
+
+def test_v12_registered_tests_recipe_and_completeness_on_synthetic_records(tmp_path):
+    """Synthetic finished evaluations for the registered configs: every registered difference and every recipe
+    quantity equals the value computed by hand from the written records; pair counts, Holm within each family,
+    built-in effects with the expected verdicts; the recipe criterion picks the sequence built to satisfy all three
+    conditions; a family and a recipe condition have no verdict while one of their pairs is missing (counted, not
+    filled); the records export with nothing finished."""
+    import random
+    import pytest
+    from opdgrid.grid import PAIR, Context, load_config
+    from opdgrid.stats import holm, noninferiority, paired_t
+    from opdgrid.v12 import FAMILIES, analyze, records, report
+    cfg = load_config(V12_CONFIGS, {"paths": {"runs": str(tmp_path / "r")}})
+    ctx = Context(cfg, root=tmp_path)
+    res = analyze(ctx)
+    assert set(res["tests"]) == {k for names in FAMILIES.values() for k in names}
+    assert all(r["pairs"] == 0 and r["verdict"].startswith("partial") for r in res["tests"].values())
+    assert all(e["preferred"] is None for e in res["recipe"]["sequences"].values())
+    path, rows, check = records(ctx)
+    assert check["ok"] and check["runs"] == check["missing"] == 288 and check["finished"] == 0 and check["tails"] == 0
+    assert all(r["status"] == "missing" for r in rows) and sum(r["series"] == "heldout_eval_tail" for r in rows) == 72
+    V = _v12_synthetic(ctx, random.Random(0))
+    assert len(V) == 2 * 72 + 288 + 72
+    S, seeds = ["Qwen/Qwen3-0.6B", "Qwen/Qwen3-4B"], [87, 97, 117, 127]
+    lang, math, code = ["mgsm-de", "mgsm-ja", "mgsm-bn"], ["gsm8k", "algebra", "number_theory"], ["mbpp", "kc-algorithm"]
+    every = cfg["grid"]["units"]
+
+    def hand(a, b, units, field):
+        """Per pair: mean of the end points a minus mean of the end points b, straight from the written values."""
+        return [sum(V[(p, s, u, seed)][field] for p in a) / len(a) - sum(V[(p, s, u, seed)][field] for p in b) / len(b)
+                for s in S for u in units for seed in seeds]
+    OR, RO, OO, RR, TAIL = "rkl_sample>rl", "rl>rkl_sample", "rkl_sample>rkl_sample", "rl>rl", "rkl_sample>rl@128"
+    want = {"R1": ("r", [OR], [OO], lang, "less", "supported"),
+            "R2a": ("format", [RO], [RR], math, "less", "supported"),
+            "R2b": ("format", [OR], [OO], math, "greater", "supported"),
+            "R3a": ("acc", [OR], [RR], every, "two-sided", "differs, positive"),
+            "R3b": ("strict_acc", [OR], [RR], every, "two-sided", "differs, positive"),
+            "R3c": ("acc", [OR], [OO], every, "two-sided", "differs, positive"),
+            "R3d": ("strict_acc", [OR], [OO], every, "two-sided", "differs, positive"),
+            "R3e": ("acc", [OR], [RO], every, "two-sided", "differs, positive"),
+            "R3f": ("strict_acc", [OR], [RO], every, "two-sided", "differs, positive"),
+            "R4a": ("c", [OR, RR], [RO, OO], code, "two-sided", "differs, positive"),
+            "R4b": ("format", [OR, RR], [RO, OO], code, "two-sided", "no difference shown"),
+            "R5a": ("format", [TAIL], [OO], math, "greater", "supported"),
+            "R5b": ("r", [TAIL], [OR], ["mgsm-bn"], "greater", "supported")}
+    res = analyze(Context(cfg, root=tmp_path))
+    t = res["tests"]
+    assert set(t) == set(want)
+    for k, (field, a, b, units, alt, verdict) in want.items():
+        d = hand(a, b, units, field)
+        ref = paired_t(d, alt)
+        assert t[k]["pairs"] == t[k]["pairs_expected"] == len(d) == 2 * len(units) * 4, k
+        assert t[k]["mean"] == pytest.approx(sum(d) / len(d), abs=1e-9) and t[k]["p"] == pytest.approx(ref["p"]), k
+        assert t[k]["sd"] == pytest.approx(ref["sd"]) and t[k]["metric"] == field and t[k]["alternative"] == alt, k
+        assert t[k]["verdict"] == verdict, (k, t[k]["verdict"], t[k]["mean"])
+        assert t[k]["signflip"]["clusters"] == 8 and t[k]["signflip"]["p"] is not None and t[k]["mde_pp"] > 0, k
+    assert t["R1"]["mean"] == pytest.approx(-20, abs=1) and t["R2a"]["mean"] == pytest.approx(-6, abs=1)
+    assert t["R5b"]["mean"] == pytest.approx(16, abs=1.5) and t["R4a"]["mean"] == pytest.approx(5, abs=1)
+    for fam, names in FAMILIES.items():
+        adj = holm({k: t[k]["p"] for k in names})
+        assert res["families"][fam] == {"tests": list(names), "complete": True, "alpha": 0.05}
+        assert all(t[k]["p_holm"] == pytest.approx(adj[k]) and t[k]["family"] == fam for k in names)
+    # recipe criterion: quantities by hand, and the verdict of each condition
+    rc = res["recipe"]
+    assert rc["margins_pp"]["acc"] == 1.0 and rc["margins_pp"]["r"] == 10.0 and rc["margins_pp"]["format"] == 5.0
+    name = {"rkl>rl": OR, "rl>rkl": RO, "rkl>rkl": OO, "rl>rl": RR, "rkl>rl@128": TAIL}
+    assert set(rc["sequences"]) == set(name)
+    for seq, e in rc["sequences"].items():
+        P = name[seq]
+        got = {(x["metric"], x["against"]): x for cond in ("accuracy", "language", "answer line") for x in e[cond]["tests"]}
+        assert set(got) == {("acc", "rl>rl"), ("strict_acc", "rl>rl"), ("acc", "rkl>rkl"), ("strict_acc", "rkl>rkl"),
+                            ("r", "rkl>rkl"), ("format", "rl>rl")}
+        for (field, against), x in got.items():
+            units = lang if field == "r" else math if field == "format" else every
+            margin = 10.0 if field == "r" else 5.0 if field == "format" else 1.0
+            d = hand([P], [name[against]], units, field)
+            assert x["mean"] == pytest.approx(sum(d) / len(d), abs=1e-9) and x["margin_pp"] == margin, (seq, field)
+            assert x["p"] == pytest.approx(noninferiority(d, margin)["p"]) and x["pairs"] == x["pairs_expected"] == len(d)
+        for cond in ("accuracy", "language", "answer line"):
+            assert e[cond]["holds"] == all(x["p"] < 0.05 for x in e[cond]["tests"]), (seq, cond)
+        d = hand([P], [RR], math, "acc")
+        assert e["by_domain"]["math"]["acc - rl>rl"]["mean"] == pytest.approx(sum(d) / len(d), abs=1e-9)
+        d = hand([P], [OO], lang + ["mgsm-en"], "r")
+        assert e["by_domain"]["language"]["r - rkl>rkl"]["mean"] == pytest.approx(sum(d) / len(d), abs=1e-9)
+        assert "r - rkl>rkl" not in e["by_domain"]["math"] and "format - rl>rl" in e["by_domain"]["code"]
+    holds = {seq: (e["accuracy"]["holds"], e["language"]["holds"], e["answer line"]["holds"], e["preferred"])
+             for seq, e in rc["sequences"].items()}
+    assert holds == {"rkl>rl@128": (True, True, True, True), "rkl>rl": (True, False, True, False),
+                     "rl>rkl": (False, True, False, False), "rkl>rkl": (False, True, False, False),
+                     "rl>rl": (False, False, True, False)}
+    # properties at both stage ends, by domain
+    props = res["measured"]["properties"]
+    assert list(props) == ["rkl (stage 1)", "rl (stage 1)", "rkl>rl@128", "rkl>rl", "rl>rkl", "rkl>rkl", "rl>rl"]
+    for point, key in (("rkl (stage 1)", "rkl_sample"), ("rl (stage 1)", "rl"), ("rkl>rl@128", TAIL), ("rl>rkl", RO)):
+        for dom, units in (("language", lang + ["mgsm-en"]), ("math", math), ("code", code)):
+            for field in ("acc", "strict_acc", "format", "c", "truncated", "tokens", "r"):
+                xs = [V[(key, s, u, seed)][field] for s in S for u in units for seed in seeds]
+                e = props[point][dom][field]
+                if xs[0] is None:
+                    assert e["mean"] is None and e["n"] == 0
+                else:
+                    assert e["mean"] == pytest.approx(sum(xs) / len(xs)) and e["n"] == e["expected"] == len(xs)
+    unit = res["measured"]["by_unit"]
+    xs = [V[(OR, s, "mgsm-bn", seed)]["r"] for s in S for seed in seeds]
+    assert unit["rkl>rl"]["mgsm-bn"]["r"]["mean"] == pytest.approx(sum(xs) / 8) and unit["rkl>rl"]["mgsm-bn"]["r"]["n"] == 8
+    xs = [V[("rl", s, "algebra", seed)]["format"] for s in S for seed in seeds]
+    assert unit["rl (stage 1)"]["algebra"]["format"]["mean"] == pytest.approx(sum(xs) / 8)
+    assert "r" not in unit["rl>rl"]["algebra"] and "format" not in unit["rl>rl"]["mgsm-bn"]
+    per = res["measured"]["properties_per_student"]
+    xs = [V[(OR, S[1], u, seed)]["format"] for u in math for seed in seeds]
+    assert per["4b"]["rkl>rl"]["math"]["format"]["mean"] == pytest.approx(sum(xs) / len(xs))
+    text = report(res)
+    assert all(k in text for k in want) and "rkl>rl@128       PREFERRED" in text and "does not hold" in text
+    assert "left out of v12 (recorded, not run)" in text and "1.7B student" in text
+    # completeness: one tail evaluation missing
+    missing = ctx.runs / PAIR / "rl+after-rkl_sample/4b/mgsm-bn/s127/eval@128" / "COMPLETE.json"
+    kept = missing.read_text()
+    missing.unlink()
+    res = analyze(Context(cfg, root=tmp_path))
+    t = res["tests"]
+    assert (t["R5b"]["pairs"], t["R5b"]["pairs_expected"], t["R5b"]["missing"]) == (7, 8, 1)
+    assert t["R5b"]["verdict"].startswith("partial") and t["R5a"]["verdict"].startswith("partial")
+    assert t["R5a"]["pairs"] == 24 and t["R5a"]["p_holm"] is None and not res["families"]["relay tail"]["complete"]
+    assert res["families"]["relay primary"]["complete"] and t["R1"]["verdict"] == "supported"
+    e = res["recipe"]["sequences"]["rkl>rl@128"]
+    assert e["accuracy"]["holds"] is None and e["language"]["holds"] is None and e["answer line"]["holds"] is True
+    assert e["preferred"] is None and res["recipe"]["sequences"]["rkl>rl"]["preferred"] is False
+    assert res["measured"]["properties"]["rkl>rl@128"]["language"]["acc"]["finished"] == 31
+    assert "no verdict (71/72" in report(res)
+    missing.write_text(kept)
+    assert analyze(Context(cfg, root=tmp_path))["recipe"]["sequences"]["rkl>rl@128"]["preferred"] is True

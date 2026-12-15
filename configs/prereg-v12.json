@@ -1,0 +1,128 @@
+{
+ "name": "prereg-v12",
+ "date": "2026-12-15",
+ "design": "docs/DESIGN-v12-relay-2026-12-15.md (paper repository opd-multilingual-acl2027)",
+ "registered_before_any_run": true,
+ "after": "the v3-v11 designs are registered and their task ids, plans and analyses are fixed (code 50958c3); the grid (v3-v5) is finished and its results by task and domain are known (report 2026-12-15); no v12 task has run",
+ "question": "the finished grid shows that RLVR moves the reasoning of the multilingual problems toward English (Bengali r 94.4 -> 70.4) while reverse-KL OPD keeps it (99.2), and that RLVR raises the share of math responses with the answer line (83.8 -> 93.5) while OPD does not (88.9). When the two are run in relay, does the later stage overwrite what the earlier stage set, and which sequence (which stages, in which order, how long) should be recommended",
+ "stage_1": "not trained again: stage 1 of every sequence is the finished grid run of the same student, unit and seed (rl/S/u/s<seed>, design v3; opd/S/30b-a3b/T-def+rkl_sample/u/s<seed>, design v5 for the 0.6B and 4B students). train.py keeps the final adapter of every run (adapter.pt, path, sha256 and policy hash in COMPLETE.json) and no code removes it; a stage-2 task depends on its stage-1 task, loads that adapter with the sha256 and policy-hash check, and fails with a message when the file is not on disk (it is never replaced)",
+ "blocks": {
+  "v12-relay": "stage-2 runs rl+after-<first>/S/u/s<seed> (RLVR) and opd/S/30b-a3b/T-def+rkl_sample+after-<first>/u/s<seed> (reverse-KL OPD), first = rl or rkl_sample: sequences rkl_sample>rl, rl>rkl_sample, rkl_sample>rkl_sample, rl>rl; students 0.6B and 4B, teacher 30B-A3B, 9 units, seeds 87-127: 2 x 9 x 4 x 4 = 288 runs, each with its full E_u evaluation (576 tasks). Stage-2 plan = the grid plan of that method (512 responses, lr 1e-4, rank-4 LoRA, 128 OPD updates, RLVR dynamic sampling, fresh optimizer) on the same U items in the same order, counted as the next pass (cycle_offset 1: other rollout seeds than stage 1)",
+  "v12-relay-tail": "the short RLVR tail: every rkl_sample>rl run keeps its adapter at the update where its responses first reach 128 (a quarter of the stage budget) and that adapter is evaluated on the full E_u (<run>/eval@128): 72 evaluations, no extra training. End point name rkl_sample>rl@128",
+  "v12-relay-curve": "held-out curve of every stage-2 run (first 64 E_u items x 4 samples) at update 0 (the stage-1 final adapter), every kept adapter (25 updates) and the end; every point stores acc, strict_acc, format and, on MGSM units, r: 288 tasks"
+ },
+ "problem_split": "stage 2 reuses the U items of stage 1 (same order). The splits have one second-stage set U of 128 items per unit and seed; a fresh disjoint set would need a new draw from the pool, which the smaller pools do not support alike (mbpp: 474 items, 154 left after S0, F and U); the runs with a larger response budget (v6 +b2048) also go over the same U again, so the single-method sequences mean what 'same total budget' meant before; every sequence sees the same items in the same order",
+ "queue": "the v12 tasks sit after the last v10 task and before the first v11 task (grid.build_queue); the v11 tasks are built from the same ids as before and are unchanged; workers take the first ready task of the list, so v12 runs before the open v11 tasks. Finished and running tasks are identified by id and are not affected",
+ "recording": "v6 rule for every v12 stage-2 run (adapters every 25 updates, curve at 0, every kept adapter and the end); runs-grid/analysis/v12-records.jsonl keeps train_batch (training-batch rewards) and heldout_eval / heldout_eval_full / heldout_eval_tail (held-out values) as separate series, missing points without values, the sequence and the stage-1 run on every row, r in every measured held-out point of an MGSM run and format in every curve point; the check also verifies that each finished stage-2 run started from the final adapter of its stage-1 run (sha256 and policy hash) and that the tail adapter was kept; run.sh runs tests_grid -k 'v6 or ... or v12' before starting workers",
+ "tests": {
+  "common": "a pair = (student, unit, seed), both end points from the same handoff start; values in pp of the full-E_u evaluation (acc = last-number scoring, strict_acc = answer-line scoring, format = share of responses with the answer line, c = convention rate, r = target-language ratio); Holm within each family, alpha 0.05; a family has verdicts only when every registered pair of its tests is present (missing pairs are counted, never filled); exact sign-flip test on (student, seed) cluster means reported next to each test; measured pair SD and the smallest detectable difference reported next to each verdict",
+  "relay primary (Holm 3)": {
+   "R1": "one-sided paired t (< 0), r(rkl_sample>rl) - r(rkl_sample>rkl_sample), mgsm-de, mgsm-ja, mgsm-bn, 24 pairs: after OPD then RLVR the target-language ratio is lower than after OPD then OPD with the same total budget (the RLVR drift appears even after OPD)",
+   "R2a": "one-sided (< 0), format(rl>rkl_sample) - format(rl>rl), gsm8k, algebra, number_theory, 24 pairs: OPD after RLVR removes the answer line RLVR taught",
+   "R2b": "one-sided (> 0), format(rkl_sample>rl) - format(rkl_sample>rkl_sample), math units, 24 pairs"
+  },
+  "relay accuracy (secondary, Holm 6)": {
+   "R3a": "two-sided, acc(rkl_sample>rl) - acc(rl>rl), all 9 units, 72 pairs",
+   "R3b": "same, strict_acc",
+   "R3c": "two-sided, acc(rkl_sample>rl) - acc(rkl_sample>rkl_sample), 72",
+   "R3d": "same, strict_acc",
+   "R3e": "two-sided, acc(rkl_sample>rl) - acc(rl>rkl_sample) (order), 72",
+   "R3f": "same, strict_acc"
+  },
+  "relay code (secondary, Holm 2)": {
+   "R4a": "two-sided, c on mbpp and kc-algorithm: per pair the mean of the two sequences that end with RLVR (rkl_sample>rl, rl>rl) minus the mean of the two that end with OPD (rl>rkl_sample, rkl_sample>rkl_sample), 16 pairs",
+   "R4b": "same, format"
+  },
+  "relay tail (secondary, Holm 2)": {
+   "R5a": "one-sided (> 0), format(rkl_sample>rl@128) - format(rkl_sample>rkl_sample), math units, 24 pairs: the short RLVR tail raises the answer-line share relative to OPD only",
+   "R5b": "one-sided (> 0), r(rkl_sample>rl@128) - r(rkl_sample>rl), mgsm-bn, 8 pairs: r drops less under the tail than under a full RLVR stage"
+  },
+  "measured": "every property (acc, strict_acc, format, c, truncated, tokens, r) at the end of stage 1 and of stage 2 for every sequence and the tail, by domain and by student; r by MGSM unit and format by math unit at every end point; r and format on the held-out curve at update 0, every 25 updates of stage 2 and its end, per sequence"
+ },
+ "recipe_criterion": {
+  "rule": "registered before the runs; not a test family. A stage-2 end point (a sequence or the tail) is preferred when all three conditions hold. Each condition is a set of one-sided non-inferiority tests (paired t on the differences plus the margin, alpha 0.05, no correction across conditions because all are required); a condition has no verdict until every registered pair of its tests is present",
+  "accuracy": "not below either single-method sequence of the same two-stage budget (rl>rl and rkl_sample>rkl_sample) by more than 1 pp, under both scorers (acc and strict_acc), all 9 units, 72 pairs each: four tests, all must pass (margin: the v10 margin)",
+  "language": "r on mgsm-de, mgsm-ja, mgsm-bn not below rkl_sample>rkl_sample by more than 10 pp, 24 pairs (margin: the v8 margin)",
+  "answer_line": "format on gsm8k, algebra, number_theory not below rl>rl by more than 5 pp, 24 pairs (margin: about half of what RLVR adds to the start in math, 83.8 -> 93.5)",
+  "margins_pp": {
+   "acc": 1.0,
+   "r": 10.0,
+   "format": 5.0
+  },
+  "report": "per end point: the tests of each condition (difference, p, margin), whether each condition holds, preferred / not preferred / no verdict, and the same differences by domain (measured). The tail (640 responses in total) is compared with the 1,024-response single-method sequences. How long: the tail end point and the held-out curve"
+ },
+ "feasibility": {
+  "expected": "R1: in the finished grid rkl_sample - rl in r is +31.6 pp on mgsm-bn (SE 4.8), +7.3 on mgsm-de, +1.5 on mgsm-ja, about 13.5 over the three; if RLVR after OPD drifts as RLVR alone does, R1 is about -13 pp. R2: math format is 93.5 after RLVR and 88.9 after reverse-KL OPD in the grid (4-6 pp); in the earlier English experiment (0.6B student, GSM8K, 200 problems) the answer-line count followed the final stage (OPD then RLVR minus RLVR then OPD +17.8 problems on average; 25 RLVR updates after OPD raised it by 41-85 problems). R3: no direction (prior work reports OPD then RLVR ahead; the earlier English runs had RLVR only ahead)",
+  "falsified_by": "R1: r after OPD then RLVR not below OPD then OPD; R2a: format after RLVR then OPD not below RLVR then RLVR; R2b: format after OPD then RLVR not above OPD then OPD; R5: the tail does not raise format, or its r falls as far as under the full RLVR stage",
+  "power": "opdgrid.stats.mde, power 0.8, pair SDs from the finished grid (rkl_sample - rl, SE x sqrt(60) per unit, pooled with the between-unit differences; a stand-in, the relay pair SD is not known): R1 SD 26.3, 24 pairs, one-sided alpha 0.05/3: 16.8 pp; R2a / R2b SD 13.6: 8.7 pp; R3 SD 4.7 / 7.0 (v9 H19), 72 pairs, two-sided alpha 0.05/6: 2.0 / 2.9 pp; R4a SD 22.6, 16 pairs: 19.1 pp; R5b SD 37.2, 8 pairs: 43 pp; non-inferiority at alpha 0.05: format 7.1 pp (margin 5), accuracy 1.4 / 2.1 pp (margin 1). R1 has a little over half the power for a drift of the grid's size; R4 and R5b detect only very large differences; a recipe condition may fail to be shown even when the true difference is zero, and is then reported as not shown with its estimate. With the 1.7B student (36 pairs): R1 13.4, R2 6.9 pp",
+  "paper": "R1 and R2 supported: the properties besides accuracy follow the final stage (OPD then RLVR gains the answer line and loses the language). R1 not supported and R2b supported: OPD then RLVR keeps the language and gains the answer line. R2a not supported: the answer line survives OPD, RLVR then OPD becomes a candidate. R5 supported and the criterion met: recommend OPD followed by a short RLVR stage, its length read from the curve. No end point meets the criterion: say so and give the table of what each sequence gains and loses"
+ },
+ "dropped": {
+  "1.7B student": "144 stage-2 runs; with it the dry run gives 704 GPU-hours (bound: about 400), without it 505",
+  "fkl>rl": "forward-KL OPD then RLVR, 72 runs; 92 GPU-hours more in the dry run; both relay orders and the RLVR tail were kept instead",
+  "separate tail-length arms": "replaced by the adapter kept at 128 responses and the held-out curve of the same RLVR stage"
+ },
+ "cost": "936 tasks (288 stage-2 trainings, 288 evaluations, 72 tail evaluations, 288 curves; no setup task, stage 1 is reused); planning estimate from the dry run (not a measurement): 505 GPU-hours, of which training 225, evaluations 126, tail evaluations 32, curves 123; 72 runs (4B student, OPD stage 2) need 2 GPUs. This is above the bound of about 400 (the 0.6B + 1.7B pair would give 311; the 0.6B + 4B pair was kept for the size range). At the measured / planned ratio of v3-v5 (0.24-0.27) about 120-135 GPU-hours",
+ "versions": "no change: torch 2.7.1, transformers 5.14.1",
+ "also_changed": "new optional task params, present only on v12 training tasks: relay (stage, first, second; build_plan checks that the stage-1 final adapter is on disk and records the stage-1 run in the plan) and cycle_offset (added to the cycle of every step). v3-v11 tasks carry neither key; their task.json, plans and analyses are unchanged (v11_unchanged). grid.build_queue places the v12 tasks between the v10 and the v11 tasks",
+ "sha256": {
+  "docs/DESIGN-v12-relay-2026-12-15.md": "89277ac12ec3d76890325b0ccba09e1f6d8e2b3a1a36607e446bc5b5615e395f",
+  "configs/v12.json": "cde88821001da6ef2ba92adb0c677f77c4e72e59f64504f8ff2540c66088861a",
+  "configs/grid-h100.json": "e29ba50a75e67c3ae93fb78736c5b6eb67bc231b2a7f812e02a1bf692280a635",
+  "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
+  "configs/v4.json": "ff1217df5cc940ba0c0eefa4d30597afe5f0c4b126c184ed4078b217155bc556",
+  "configs/v5.json": "74c6ba03763299d9d0a1dffa4fa5ce12cd230c16ec26f93d1ba1c7a6b53715ec",
+  "configs/v6.json": "75fb93572f7596b8a60a05833cd34da08592432d78807b450ee821ce3e72d455",
+  "configs/v7.json": "7d9b02d0a455c0adc9cace4775f1c9e7f4ab0e0a5a4340dcd8a681f3bd50f12e",
+  "configs/v8.json": "a6113a624d9bc3f3a0f6806085a93670638b6640584500eb6d4b9030230095bc",
+  "configs/v9.json": "08e93cfc0bc72228cd457b8c017c2bd3778f5a98dcdd1cf2a4f6968d20b5f8ce",
+  "configs/v10.json": "df109f0e7c62a08da6a7b29f0c6490f1419c8f23a91e859c7232c9c37557cec4",
+  "configs/v11.json": "5c9cf009c1acfddaad9bdd826a70c8dc5957adf311799cc56af7bdd41b398907",
+  "src/opdgrid/v12.py": "b6d229744a48fd6001fdfad499a517ae06b1e58252db245682b44013207a66ed",
+  "src/opdgrid/grid.py": "2ed7b896d75fa00e89857f659c18d56ca0e5cb01394efb466ad9f83d5987ab5d",
+  "src/opdgrid/train.py": "82284afa5e1303dd573d9b8a9aec9f6054f35d902b572c0a558ca068485ff986",
+  "src/opdgrid/domains.py": "191d53aac244532f572e6dd3b0809d5bfed37a4e4895a52f1f23cd11054c9f71",
+  "src/opdgrid/v6.py": "c2a2006c520e4a746f38292d534db482c1c1ecc0fae95173b2889712a29a16b9",
+  "src/opdgrid/v8.py": "4cdfbf4789f66335479a8868c2824459cddb9b3329352eba1912480f14de59cf",
+  "src/opdgrid/v9.py": "15c9123dbddc05ccba530b3ccf6d32d0fb8242239c8758717a80fba6ca9f8582",
+  "src/opdgrid/stats.py": "3c34df3109aa19937eb08e26c98f8ad164167a4b86d9dbbdf7abcb293a5f4d0b",
+  "scripts/grid/run.sh": "c1a216744b2b391af055230aceb4688a4edfc5c24e233bf8f433bc73bd368dd1"
+ },
+ "sha256_note": "the design document hash is the file in the paper repository when this registration was written; src/opdgrid and scripts hashes are of the registered code",
+ "v11_unchanged": {
+  "changed_files": [
+   "scripts/grid/run.sh",
+   "src/opdgrid/analysis.py",
+   "src/opdgrid/cli.py",
+   "src/opdgrid/diagnose.py",
+   "src/opdgrid/grid.py",
+   "src/opdgrid/status.py",
+   "src/opdgrid/v4.py",
+   "src/opdgrid/v5.py",
+   "src/opdgrid/v6.py",
+   "src/opdgrid/v7.py",
+   "src/opdgrid/v8.py"
+  ],
+  "note": "files changed since 50958c3: v12 runs and tasks, the queue position of v12, the relay and cycle_offset task params (grid.py), v12 analysis and records (v12.py, cli.py), v12 blocks on the status screen (status.py), v12 blocks left out of the v3-v8 analyses (analysis.py, v4-v8.py, diagnose.py), run.sh (v12 config, analysis, records and report sections). Fingerprint of the v3-v11 queue (the v12 tasks taken out, order kept), plans and registered analyses (v3-v11, both scorings) computed with the code of 50958c3 and configs v4-v11; the v10 rl+gpu plans are built with updates = max_updates there and in the test. tests_grid test_prereg_fingerprint_designs_3_to_11_unchanged_with_v12 gets the same digests with the v12 code and configs v4-v12 (v12 tasks and their synthetic records present).",
+  "fingerprint": {
+   "tasks": 13405,
+   "queue": "f37b1af7a3b042173d4fd2f48d6d82dd2d5f390571b4e1f31430e5ddac03fc60",
+   "plans": "bb43120b2bb0fbd77d06b1a53cb1ce4f37a4d5c04792e8558c2abcf2d064c2ed",
+   "n_plans": 4244,
+   "analyses": {
+    "v3": "ad8e798b03dca70ca283a1f4a8ddee885a644d7fe554c915ca55aedb27e2b2b1",
+    "v4": "4550478e2016c613a6fcf5eb54855e0af3d98cbdec9edc9bb71a8021e0a5df31",
+    "v4s": "df434dbbbaf785b748fddb07be86def25362db8126c27648e384c6f076eb1c18",
+    "v5": "fac61c0fce2329ffa7eb39568e2ec5938c35f7ef31095c5272e59b450d2b9151",
+    "v5s": "bc3470f8389682185655feceda563c1380d1a8dc20c99917edf7f99e752c74ec",
+    "v6": "b8652b57dc80c45ce24ac460e6fce7b8e2e0b66f2d342cd549b67675ccc6c783",
+    "v6s": "25a95fce066a5b64e8561087877a9eb04fa7201295a5c58abae49d091a8dad0c",
+    "v7": "3c37a4e5d74549b16d8c599af0b660c30bb5875880dc91ab2bfdfc53f42b5ea7",
+    "v8": "195d3185774c8df0495e037aee4757c70d029db3837de01dafb061c2f0689296",
+    "v9": "c343dfdb69e6b5646f953084bd75a75515098391ed080053347f2424bcdaf5a7",
+    "v10": "d570dbf02361d6fbf38b737a6f2f5db0954ff85bf8ae6bb9023b9d9456942ca3",
+    "v11": "e29dbad7e12fa57eef1185d64b470a32f2e69ee93cea9f82829f7cb9329a3ed5"
+   }
+  }
+ }
+}

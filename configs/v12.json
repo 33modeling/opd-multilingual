@@ -1,0 +1,76 @@
+{
+ "name": "opdgrid-v12",
+ "note": "design v12 (docs/DESIGN-v12-relay-2026-12-15.md), merged over configs/grid.json and configs/v4-v11.json by scripts/grid/run.sh: two training stages in relay. Stage 1 is a finished grid run (RLVR: rl/S/u/s<seed>, design v3; sampled-token reverse-KL OPD: opd/S/30b-a3b/T-def+rkl_sample/u/s<seed>, designs v4 and v5); its final adapter is the start of stage 2 and it is not trained again. Stage 2 is the grid plan of the same or the other method (same U items and order as the next pass, 512 responses, lr 1e-4, rank-4 LoRA, dynamic sampling, fresh optimizer). Question: does the later stage overwrite what the earlier stage set (reasoning language r, answer line), and which sequence to recommend. The v12 tasks sit after the v10 tasks and before the v11 tasks in the queue. v3-v11 task ids, plans and analyses are unchanged.",
+ "v12": {
+  "design": "docs/DESIGN-v12-relay-2026-12-15.md",
+  "alpha": 0.05,
+  "record": {
+   "snapshot_every": 25,
+   "max_gap_updates": 25,
+   "curve_items": 64,
+   "curve_samples": 4,
+   "note": "v6 rule: adapters every 25 updates of stage 2, held-out curve (first 64 E_u items x 4 samples) at update 0 (the stage-1 final adapter), every kept adapter and the end; every curve point stores the answer-line share (format) and, on MGSM units, r; training-batch rewards and held-out values are separate series in runs-grid/analysis/v12-records.jsonl"
+  },
+  "relay": {
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-4B"
+   ],
+   "seeds": [
+    87,
+    97,
+    117,
+    127
+   ],
+   "sequences": [
+    [
+     "rkl_sample",
+     "rl"
+    ],
+    [
+     "rl",
+     "rkl_sample"
+    ],
+    [
+     "rkl_sample",
+     "rkl_sample"
+    ],
+    [
+     "rl",
+     "rl"
+    ]
+   ],
+   "tail": {
+    "sequences": [
+     [
+      "rkl_sample",
+      "rl"
+     ]
+    ],
+    "responses": 128,
+    "note": "the short RLVR tail is not a separate training run: the rkl_sample>rl stage-2 run keeps its adapter at the update where its responses first reach 128 (a quarter of the 512-response stage budget; train.py snapshot_responses, as the v4 capacity arms) and that adapter is evaluated on the full E_u (<run>/eval@128). The tail is therefore the first quarter of the same RLVR stage. Other tail lengths are read from the held-out curve (64 items, every 25 updates)"
+   },
+   "language_units": [
+    "mgsm-de",
+    "mgsm-ja",
+    "mgsm-bn"
+   ],
+   "low_resource_units": [
+    "mgsm-bn"
+   ],
+   "margins_pp": {
+    "acc": 1.0,
+    "r": 10.0,
+    "format": 5.0,
+    "note": "recipe criterion, non-inferiority: accuracy 1 pp (the v10 margin), r 10 pp (the v8 margin), answer-line share 5 pp (about half of what RLVR adds to the start in math, 83.8 -> 93.5)"
+   },
+   "dropped": {
+    "1.7B student": "36 x 4 stage-2 runs; with it the dry run gives 704 GPU-hours for v12 (bound: about 400), without it 505",
+    "fkl>rl": "forward-KL OPD then RLVR, 72 runs with two students; the dry run adds 92 GPU-hours; both relay orders and the RLVR tail were kept instead",
+    "separate tail-length arms": "replaced by the kept adapter at 128 responses and the held-out curve of the same RLVR stage"
+   },
+   "note": "ids: rl+after-<first>/S/u/s<seed> (stage 2 = RLVR) and opd/S/30b-a3b/T-def+rkl_sample+after-<first>/u/s<seed> (stage 2 = reverse-KL OPD); first = rl or rkl_sample. A stage-2 task depends on its stage-1 run and carries relay (stage, first, second) and cycle_offset 1 (rollout seeds of the next pass over U)"
+  }
+ }
+}
