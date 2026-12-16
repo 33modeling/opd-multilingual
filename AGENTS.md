@@ -140,7 +140,7 @@ and `smoke-runs-grid` in the checkout are links into it.
 
 | Path | Content |
 |---|---|
-| `runs-grid/grid/<task id>/` | one task: `task.json`, `progress.json`, `COMPLETE.json` (exists = finished); training runs also `plan.json`, `updates.jsonl`, `latest.pt` + `latest.json` (resume point), `adapter.pt`, `adapter@u<N>.pt` |
+| `runs-grid/grid/<task id>/` | one task: `task.json`, `progress.json`, `COMPLETE.json` (exists = finished); training runs also `plan.json`, `updates.jsonl`, `latest.pt` + `latest.json` (resume point), `adapter.pt`, `adapter@u<N>.pt`; a running evaluation `<name>.partial.jsonl` (finished responses, saved about once an hour: `OPDGRID_SAVE_SECONDS`; another node continues from them) |
 | `runs-grid/.failures/<key>.json` | failure count, worker and traceback of a task (`<key>` = `grid__` + task id with `/` written as `~`) |
 | `runs-grid/.leases/<key>/owner.json` | which worker holds a task now |
 | `runs-grid/.workers/*.json` | heartbeat of each worker |

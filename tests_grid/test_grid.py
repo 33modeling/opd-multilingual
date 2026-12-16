@@ -2485,6 +2485,7 @@ def test_v11_thinking_targets_verify_the_answer_part_of_teacher_samples(grid_env
     _fake_thinking_sampler(monkeypatch, log)
     over = _v11_think_overrides(grid_env, tmp_path / "runs")
     over["teacher_targets"] = {"samples": 2, "source": "teacher", "label": "opdgrid-teacher-target"}
+    over["runtime"] = {**over.get("runtime", {}), "teacher_sample_batch": 64}   # the fake answers by position in a call
     ctx = Context(load_config(overrides=over), root=tmp_path)
     by = {t["id"]: t for t in build_queue(ctx)}
     execute(ctx, by["targets/30b-a3b/gsm8k/s1/think"])

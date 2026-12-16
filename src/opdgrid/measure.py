@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import time
 
+from .resume import saved_sample
 from .records import response_rows, summarize, summarize_eval, write_rows
 from .util import stable_seed, write_json
 
@@ -29,10 +30,11 @@ def network(runtime, role):
 
 
 def generate(runtime, problems, *, role, condition="T-def", samples, max_new, seed_fn, executor=None,
-             identifier=None, batch_seqs=32, keep_ids=False, greedy=False, stats=False):
+             identifier=None, batch_seqs=32, keep_ids=False, greedy=False, stats=False, partial=None):
     """runtime.thinking (design v11, set per task by Context.runtime): prompts are rendered with thinking on and
     the answer part of each response is scored (records.response_rows).
-    greedy / stats (design v13 probe): argmax decoding; entropy, logprob and top1 of runtime.sample in every row."""
+    greedy / stats (design v13 probe): argmax decoding; entropy, logprob and top1 of runtime.sample in every row.
+    partial: file that keeps the finished batches, so a killed task continues (resume.py)."""
     thinking = bool(getattr(runtime, "thinking", False))
     prompts, seeds, owners = [], [], []
     for problem in problems:
@@ -44,7 +46,11 @@ def generate(runtime, problems, *, role, condition="T-def", samples, max_new, se
     started = time.monotonic()
     with network(runtime, role) as model:
         more = {**({"greedy": True} if greedy else {}), **({"stats": True} if stats else {})}
-        outputs = runtime.sample(model, prompts, seeds, max_new=max_new, batch_seqs=batch_seqs, **more)
+        if partial is None:
+            outputs = runtime.sample(model, prompts, seeds, max_new=max_new, batch_seqs=batch_seqs, **more)
+        else:
+            outputs = saved_sample(runtime, model, prompts, seeds, path=partial, role=role, max_new=max_new,
+                                   batch_seqs=batch_seqs, **more)
     generated = time.monotonic() - started
     texts = [runtime.decode(o["response_ids"]) for o in outputs]
     extras = [{"sample": j, **({"response_ids": o["response_ids"]} if keep_ids else {}),
@@ -62,7 +68,8 @@ def evaluate(runtime, problems, *, role, eval_seed, samples, max_new, out_dir, n
     probe. Left out, the call is the one of every earlier design."""
     more = {**({"condition": condition} if condition else {}), **({"greedy": True} if greedy else {}),
             **({"stats": True} if stats else {})}
-    rows, seconds = generate(runtime, problems, role=role, samples=samples, max_new=max_new, executor=executor,
+    partial = Path(out_dir) / f"{name}.partial.jsonl"
+    rows, seconds = generate(runtime, problems, role=role, partial=partial, samples=samples, max_new=max_new, executor=executor,
                              identifier=identifier, batch_seqs=batch_seqs,
                              seed_fn=lambda p, j: stable_seed(eval_seed, "eval", p["unit"], p["id"], j), **more)
     out_dir = Path(out_dir)
@@ -70,6 +77,7 @@ def evaluate(runtime, problems, *, role, eval_seed, samples, max_new, out_dir, n
     summary = {**(meta or {}), "eval_seed": eval_seed, "samples": samples, "max_new_tokens": max_new,
                **seconds, **summarize_eval(rows, ks)}
     write_json(out_dir / f"{name}.json", summary)
+    partial.unlink(missing_ok=True)
     return summary
 
 
@@ -77,7 +85,8 @@ def sample_teacher(runtime, problems, *, condition, samples, max_new, label, out
                    identifier=None, batch_seqs=32):
     """Teacher samples for SFT targets; seeds depend on (label, condition, unit, id, j) only, so every student shares
     the same teacher samples."""
-    rows, seconds = generate(runtime, problems, role="teacher", condition=condition, samples=samples,
+    partial = Path(out_dir) / f"{name}.partial.jsonl"
+    rows, seconds = generate(runtime, problems, role="teacher", partial=partial, condition=condition, samples=samples,
                              max_new=max_new, executor=executor, identifier=identifier, batch_seqs=batch_seqs,
                              keep_ids=True,
                              seed_fn=lambda p, j: stable_seed(label, "teacher", condition, p["unit"], p["id"], j))
@@ -85,4 +94,5 @@ def sample_teacher(runtime, problems, *, condition, samples, max_new, label, out
     write_rows(out_dir / f"{name}.rows.jsonl.gz", rows)
     write_json(out_dir / f"{name}.json", {"condition": condition, "samples": samples, "max_new_tokens": max_new,
                                           **seconds, "summary": summarize(rows)})
+    partial.unlink(missing_ok=True)
     return rows
