@@ -83,6 +83,14 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v12-relay", "v12 relay stage 2", "tasks (training + its evaluation)"),
           ("v12-relay-tail", "v12 RLVR tail", "evaluations"),
           ("v12-relay-curve", "v12 relay curve", "held-out curves"),
+          ("v13-teacher", "v13 teacher eval", "evaluations"),
+          ("v13-probe", "v13 decoding probe", "evaluations"),
+          ("v13-reward", "v13 last-number reward", "tasks (training + its evaluation)"),
+          ("v13-reward-curve", "v13 reward curve", "held-out curves"),
+          ("v13-long", "v13 long rollout cap", "tasks (training + its evaluation)"),
+          ("v13-long-curve", "v13 long cap curve", "held-out curves"),
+          ("v13-relay", "v13 relay 1.7B", "tasks (training + its evaluation)"),
+          ("v13-relay-curve", "v13 relay curve", "held-out curves"),
           ("v11-think-setup", "v11 thinking setup", "tasks (thinking-mode targets, handoff SFT, start evaluation)"),
           ("v11-family-setup", "v11 Qwen2.5 setup", "tasks (Qwen2.5 7B targets, handoff SFT, start evaluation)"),
           ("v11-small-setup", "v11 0.6B start", "evaluations"),
@@ -221,6 +229,8 @@ def parts_of(t):
         return None, None, "lr select"
     if parts[0] == "v9":              # design v9 gate (CPU): one line under the grid
         return None, None, "gate"
+    if parts[0] == "teacher":         # design v13 teacher-only evaluation: one line under the grid
+        return None, None, "teacher eval"
     if parts[0].startswith("handoff"):   # handoff, handoff+ten (design v8: SFT on T-en targets)
         return parts[1], seed, "SFT" + parts[0][len("handoff"):]
     if parts[0].startswith("start"):
@@ -769,6 +779,12 @@ def grid_lines(model, width):
         lines.append("   v9 English-SFT check (gate)  " + paint(text, style))
         for k, v in cell_counts(text).items():
             drawn[k] += v
+    alone = [r for r in records if r["col"] == "teacher eval"]
+    if alone:
+        text, style = grid_cell(alone)
+        lines.append("   v13 teachers evaluated on E_u  " + paint(text, style))
+        for k, v in cell_counts(text).items():
+            drawn[k] += v
     students = sorted({r["student"] for r in records if r["student"]}, key=size_key)
     seeds = sorted({r["seed"] for r in records if r["seed"] is not None})
     cols = list(COLUMNS_FIXED)
@@ -901,7 +917,8 @@ def results_lines(model, ctx, width):
     """Interim lenient pass@1 means per student and arm from the finished evaluations (preview, not a result)."""
     table = {}
     for r in model["records"]:
-        if r["kind"] != "eval" or r["state"] != "done" or r["id"].endswith(("/passk", "/dev")):
+        if r["kind"] != "eval" or r["state"] != "done" or r["id"].endswith(("/passk", "/dev")) \
+                or r["student"] is None:   # design v13 teacher-only evaluations: opdgrid.v13
             continue
         c = ctx.complete(r["id"]) or {}
         if c.get("acc") is None:
@@ -1110,11 +1127,16 @@ def _version(block):
 def experiments(recs):
     """One experiment = one training run (student x teacher or method x language x seed x setting) with its
     evaluations (eval, pass@16, dev, held-out curve). Teacher targets, handoff SFT, start evaluations and selections
-    are shared preparation. Returns (experiment rows, preparation records)."""
+    are shared preparation. Design v13: every task of an evaluation-only block (SOLO_BLOCKS: the teacher itself on
+    E_u, the decoding probe of a finished adapter) is one experiment of its own block, so a probe never reopens the
+    finished run it reads. Returns (experiment rows, preparation records)."""
     trains = {r["id"]: r for r in recs if r.get("kind") == "train" and "setup" not in r["block"]
               and r["block"] != "handoff"}
     own, prep = {t: [] for t in trains}, []
+    solo = [r for r in recs if r["block"] in SOLO_BLOCKS]
     for r in recs:
+        if r["block"] in SOLO_BLOCKS:
+            continue
         tid, owner = r["id"], None
         for _ in range(4):
             if tid in trains:
@@ -1134,10 +1156,16 @@ def experiments(recs):
                  for r in open_}
         step = next((s for s in ("training", "evaluation", "curve") if s in steps), "")
         rows.append({"id": tid, "block": trains[tid]["block"], "state": state, "step": step, "tasks": rs})
+    for r in solo:   # design v13: an evaluation that belongs to no training run of its own design
+        state = {"done": "done", "person": "failed", "running": "running", "retrying": "running"}.get(r["state"],
+                                                                                                       "waiting")
+        rows.append({"id": r["id"], "block": r["block"], "state": state,
+                     "step": "" if state == "done" else "evaluation", "tasks": [r], "solo": True})
     return rows, prep
 
 
 UNIT = "one experiment run"
+SOLO_BLOCKS = ("v13-teacher", "v13-probe")   # evaluation-only blocks (opdgrid.grid.V13_SOLO)
 
 
 def compact(model, *, root=None, width=None):
@@ -1173,7 +1201,8 @@ def compact(model, *, root=None, width=None):
     for r in running:
         x = owner.get(r["id"])
         if x:
-            step = "training" if r["id"] == x["id"] else "curve" if r["id"].endswith("/curve") else "evaluation"
+            step = "evaluation" if x.get("solo") else "training" if r["id"] == x["id"] else \
+                "curve" if r["id"].endswith("/curve") else "evaluation"
             holding.append((r.get("host"), BLOCK_LABEL.get(x["block"], x["block"]), step))
         else:
             holding.append((r.get("host"), "preparation", BLOCK_LABEL.get(r["block"], r["block"])))

@@ -6,8 +6,8 @@
   queue status          per block: done / ready / waiting / failed, running tasks
   queue retry-failed    clear failure records
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
-  v4 | v5 | v6 | v7 | v8 | v9 | v10 | v11 | v12   registered analyses of designs v4-v12 (v6-v12 --records: intermediate records
-                        export + check; v8 --existing: exploratory r of runs that already exist)
+  v4 | v5 | v6 | v7 | v8 | v9 | v10 | v11 | v12 | v13   registered analyses of designs v4-v13 (v6-v13 --records:
+                        intermediate records export + check; v8 --existing: exploratory r of runs that already exist)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   domains               exploratory: paired differences by task and by domain, what is passed on besides accuracy,
                         OPD loss by response segment (runs-grid/analysis/domains.json + text)
@@ -100,6 +100,12 @@ def main(argv=None):
     v12.add_argument("--out", default=None)
     v12.add_argument("--records", action="store_true",
                      help="only export runs-grid/analysis/v12-records.jsonl and verify it (exit 1 on a problem)")
+    v13 = sub.add_parser("v13", help="design v13: registered analysis (teacher-only evaluations, decoding probes, "
+                                     "last-number reward, long rollout cap, relay with one more student, stored "
+                                     "responses), records")
+    v13.add_argument("--out", default=None)
+    v13.add_argument("--records", action="store_true",
+                     help="only export runs-grid/analysis/v13-records.jsonl and verify it (exit 1 on a problem)")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -356,6 +362,26 @@ def main(argv=None):
         print(f"v12 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
               f"{check['tails']} tail evaluations, {check['missing']} not finished (status missing); "
               f"file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
+
+    if args.command == "v13":
+        if not cfg.get("v13"):
+            raise SystemExit("this config has no v13 block (add configs/v13.json)")
+        from .v13 import records, report, write_v13
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v13(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v13 records: {check['runs']} runs, {check['finished']} finished, {check['curves']} held-out curves, "
+              f"{check['teacher_evals']} teacher evaluations, {check['probes']} probes, "
+              f"{check['missing']} not finished (status missing); file {check['file']}")
         for problem in check["problems"][:50]:
             print("PROBLEM", problem)
         if not check["ok"]:

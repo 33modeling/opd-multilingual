@@ -22,6 +22,10 @@ task with enable_thinking=True; the answer part after the last "</think>" is wha
 of a targets / evaluation / curve task instead of the unit's cap).
 Design v12 adds second-stage runs that start from the final adapter of a finished run of another design (relay of
 two training stages); its tasks carry relay and cycle_offset, and sit between the v10 and the v11 tasks.
+Design v13 adds evaluation-only tasks next to its training runs: teacher/T/<cond>/u (kind eval, params role
+"teacher": the frozen teacher itself on E_u, no adapter) and <run>/probe (kind eval, params probe: a finished
+adapter decoded greedily and sampled once per item with the next-token entropy recorded); its RLVR runs may carry
+reward "lenient" (last-number reward). Its tasks sit after the v12 tasks and before the v11 tasks.
 
 GPUs: a task needs 2 GPUs when 2 bytes x (student + teacher parameters) exceeds runtime.one_gpu_limit_gb (training
 only); its worker must see two devices (student on the first, teacher on the second). A worker takes tasks that fit
@@ -328,7 +332,13 @@ def build_queue(ctx):
     both = {t["id"] for t in v12} & {t["id"] for t in v11}
     if both:
         raise ValueError(f"v12 and v11 both add {sorted(both)[:3]}")
-    return out + v12 + v11
+    # design v13 sits right after v12 and before v11 (as v12, it needs only finished v3-v8 runs and the v12 ids);
+    # v11 and v12 are built from the same ids as before v13 existed, so their tasks are unchanged
+    v13 = v13_tasks(ctx, have | {t["id"] for t in v12})
+    both = {t["id"] for t in v13} & {t["id"] for t in v11}
+    if both:
+        raise ValueError(f"v13 and v11 both add {sorted(both)[:3]}")
+    return out + v12 + v13 + v11
 
 
 # ================================================================ design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md)
@@ -1648,6 +1658,217 @@ def v12_tasks(ctx, have=()):
     return out
 
 
+# ================================================================ design v13 (docs/DESIGN-v13-causes-2026-12-16.md)
+V13_ARMS = ("rkl_sample", "fkl", "rl")
+V13_SOLO = ("v13-teacher", "v13-probe")    # evaluation-only blocks: every task is its own experiment (status)
+V13_PROBE_PASSES = ("greedy", "sampled")
+
+
+def v13_teacher_id(teacher, condition, unit):
+    return f"teacher/{tag(teacher)}/{condition}/{unit}"
+
+
+def v13_teacher_evals(cfg):
+    """Teacher-only evaluations of design v13: [{teacher, condition, unit}]. Every grid teacher on every grid unit
+    with the prompt it reads during OPD (T-def = the student's prompt), and the T-en teacher on the T-en units with
+    the T-en prompt. No training and no seed: the evaluation seeds are the fixed ones of every final evaluation."""
+    T = (cfg.get("v13") or {}).get("teacher")
+    if not T:
+        return []
+    g = cfg["grid"]
+    out = [{"teacher": t, "condition": "T-def", "unit": u} for t in T["teachers"] for u in g["units"]]
+    en = T.get("t_en")
+    if en:
+        missing = set(en["units"]) - set(g["units"])
+        if missing:
+            raise ValueError(f"v13.teacher.t_en.units {sorted(missing)} are not grid units")
+        out += [{"teacher": en["teacher"], "condition": "T-en", "unit": u} for u in en["units"]]
+    return out
+
+
+def v13_runs(cfg):
+    """Every training run of design v13 as a dict (block, method, objective, condition, student, teacher, unit,
+    seed, variant, start, language, control, plus reward / rollout_max_new / first, second, sequence). Queue order:
+    reward, long, relay.
+      v13-reward  rl+lenient/S/u/s<seed>: the v3 RLVR plan with the last-number (lenient) score as the reward
+                  (no answer-line requirement); control rl/S/u/s<seed>
+      v13-long    rl+len2048/S/u/s<seed>, opd/S/T/T-def+rkl_sample+len2048/u/s<seed>,
+                  opd/S/T/T-def+fkl+len2048/u/s<seed>: the grid plan with a rollout cap of 2048 tokens instead of
+                  512 (evaluation as the grid); controls = the same ids without +len2048
+      v13-relay   the design v12 second-stage runs for one more student (ids, start, cycle and relay params as
+                  v12_runs), on the units the pooled tests read"""
+    V = cfg.get("v13") or {}
+    g = cfg["grid"]
+    out = []
+
+    def add(block, arm, s, t, u, seed, start, *, variant, control, **extra):
+        if arm not in V13_ARMS:
+            raise ValueError(f"v13 {block}: arm {arm!r}")
+        opd = arm != "rl"
+        if opd and model_size(t) <= model_size(s):
+            raise ValueError(f"v13: teacher {t} is not larger than {s}")
+        if u not in g["units"]:
+            raise ValueError(f"v13 {block}: {u} is not a grid unit")
+        out.append({"block": block, "method": "opd" if opd else "rl", "objective": arm if opd else None,
+                    "condition": "T-def" if opd else None, "student": s, "teacher": t if opd else None, "unit": u,
+                    "seed": seed, "start": start, "variant": variant, "language": u.startswith("mgsm-"),
+                    "control": control, **extra})
+
+    W = V.get("reward")
+    if W:
+        if W["reward"] != "lenient" or not W.get("variant"):
+            raise ValueError("v13.reward: reward must be 'lenient' and the variant not empty")
+        for s in W["students"]:
+            for u in W["units"]:
+                for seed in W["seeds"]:
+                    add("v13-reward", "rl", s, None, u, seed, f"handoff/{tag(s)}/s{seed}", variant=W["variant"],
+                        control=v4_arm_id("rl", s, None, u, seed), reward=W["reward"])
+    L = V.get("long")
+    if L:
+        if not L.get("variant"):
+            raise ValueError("v13.long.variant is empty (the long-cap runs need their own ids)")
+        cap, T = int(L["rollout_max_new"]), L["teacher"]
+        more = L["rl"].get("more") or {}
+        if set(more.get("units", [])) - set(L["units"]):
+            raise ValueError("v13.long.rl.more.units are not units of v13.long")
+        groups = [("rl", L["rl"]["students"], L["rl"]["seeds"])] + \
+                 [(arm, L["opd"]["students"], L["opd"]["seeds"]) for arm in (L.get("opd") or {}).get("arms", [])]
+        for arm, students, seeds in groups:
+            for s in students:
+                for u in L["units"]:
+                    extra = list(more.get("seeds", [])) if arm == "rl" and u in more.get("units", []) else []
+                    for seed in list(seeds) + extra:
+                        control = v4_arm_id("rl", s, None, u, seed) if arm == "rl" else \
+                            (f"opd/{tag(s)}/{tag(T)}/T-def/{u}/s{seed}" if arm == "fkl"
+                             else v4_arm_id("opd", s, T, u, seed, objective=arm))
+                        add("v13-long", arm, s, T, u, seed, f"handoff/{tag(s)}/s{seed}", variant=L["variant"],
+                            control=control, rollout_max_new=cap)
+    R = V.get("relay")
+    if R:
+        T = R["teacher"]
+        seqs = [tuple(x) for x in R["sequences"]]
+        if len(set(seqs)) != len(seqs):
+            raise ValueError("v13.relay: a sequence is listed twice")
+        for s in R["students"]:
+            for u in R["units"]:
+                for seed in R["seeds"]:
+                    for first, second in seqs:
+                        if first not in V13_ARMS or second not in V13_ARMS or "fkl" in (first, second):
+                            raise ValueError(f"v13.relay.sequences: {first!r} > {second!r}")
+                        stage1 = v4_arm_id("rl", s, None, u, seed) if first == "rl" else \
+                            v4_arm_id("opd", s, T, u, seed, objective=first)
+                        add("v13-relay", second, s, T, u, seed, stage1, variant=f"+after-{first}", control=None,
+                            first=first, second=second, sequence=v12_sequence(first, second))
+    return out
+
+
+def v13_run_id(a):
+    if a["method"] == "opd" and a["objective"] == "fkl":
+        # forward KL keeps the v3 condition name: opd/S/T/T-def+fkl+len2048/u/s<seed>
+        return f"opd/{tag(a['student'])}/{tag(a['teacher'])}/T-def+fkl{a['variant']}/{a['unit']}/s{a['seed']}"
+    return v4_arm_id(a["method"], a["student"], a["teacher"], a["unit"], a["seed"], objective=a["objective"],
+                     variant=a["variant"])
+
+
+def v13_probes(cfg):
+    """Decoding probes of design v13: [{arm, student, unit, seed, adapter, eval, id}]. arm start = the handoff
+    checkpoint, fkl / rkl_sample / rl = the finished grid run of that arm (teacher = probe.teacher); eval = the
+    stored final evaluation of the same adapter (4 samples per item, temperature 1), id = <eval source>/probe."""
+    P = (cfg.get("v13") or {}).get("probe")
+    if not P:
+        return []
+    T = P["teacher"]
+    out = []
+    for s in P["students"]:
+        if model_size(T) <= model_size(s):
+            raise ValueError(f"v13.probe: teacher {T} is not larger than {s}")
+        for u in cfg["grid"]["units"]:
+            for seed in P["seeds"]:
+                for arm in P["arms"]:
+                    if arm == "start":
+                        adapter, ev = f"handoff/{tag(s)}/s{seed}", f"start/{tag(s)}/s{seed}/{u}"
+                        id = f"{ev}/probe"
+                    elif arm in V13_ARMS:
+                        adapter = f"opd/{tag(s)}/{tag(T)}/T-def/{u}/s{seed}" if arm == "fkl" else \
+                            v4_arm_id("rl", s, None, u, seed) if arm == "rl" else \
+                            v4_arm_id("opd", s, T, u, seed, objective=arm)
+                        ev, id = f"{adapter}/eval", f"{adapter}/probe"
+                    else:
+                        raise ValueError(f"v13.probe.arms: {arm!r}")
+                    out.append({"arm": arm, "student": s, "unit": u, "seed": seed, "adapter": adapter, "eval": ev,
+                                "id": id})
+    return out
+
+
+def v13_tasks(ctx, have=()):
+    """Design v13 tasks in queue order (after v12, before v11): the teacher-only evaluations, the decoding probes of
+    finished grid adapters, then every training run with its final evaluation (full E_u, grid caps) and held-out
+    curve (adapters every 25 updates). Every run and probe waits only for tasks of earlier designs, which must be
+    in the queue; no earlier run is trained again."""
+    cfg = ctx.cfg
+    V = cfg.get("v13")
+    if not V:
+        return []
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    R = V["record"]
+    ids, out = set(have), []
+
+    def new(id):
+        if id in ids:
+            raise ValueError(f"v13: {id} is already in the queue")
+        ids.add(id)
+        return id
+
+    for x in v13_teacher_evals(cfg):
+        T, u = x["teacher"], x["unit"]
+        out.append(task(new(v13_teacher_id(T, x["condition"], u)), "v13-teacher", "eval", teacher=T, role="teacher",
+                        condition=x["condition"], unit=u, samples=E["samples"],
+                        hours=eval_hours(cfg, T, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))),
+                        **({"language": True} if u.startswith("mgsm-") else {})))
+    for x in v13_probes(cfg):
+        for need in (x["adapter"], x["eval"]):
+            if need not in ids:
+                raise ValueError(f"v13.probe: {need} is not in the queue (the probes read finished v3-v5 runs)")
+        s, u = x["student"], x["unit"]
+        out.append(task(new(x["id"]), "v13-probe", "eval", deps=[x["adapter"]], student=s, adapter=x["adapter"],
+                        unit=u, probe=True, samples=1,
+                        hours=eval_hours(cfg, s, u, len(V13_PROBE_PASSES),
+                                         eval_items(ctx, u, E.get("limit_per_set"))),
+                        **({"language": True} if u.startswith("mgsm-") else {})))
+    for a in v13_runs(cfg):
+        s, t, u, seed = a["student"], a["teacher"], a["unit"], a["seed"]
+        id = new(v13_run_id(a))
+        for need in (a["start"], a["control"]):
+            if need is not None and need not in ids:
+                raise ValueError(f"v13: {need} (needed by {id}) is not in the queue")
+        opd = a["method"] == "opd"
+        factor = a.get("rollout_max_new", cfg["lengths"]["rollout"]) / cfg["lengths"]["rollout"]   # tokens
+        if opd:
+            hours = (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, t)) \
+                * tr["opd"]["updates"] / 128 * factor
+        else:
+            hours = e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128 * factor
+        extra = {k: a[k] for k in ("objective", "rollout_max_new", "reward") if a.get(k) is not None}
+        if extra.get("objective") == "fkl":   # forward KL is the plan default: no key, as the v3 runs
+            del extra["objective"]
+        if a.get("sequence"):
+            extra.update(cycle_offset=1, relay={"stage": 2, "first": a["first"], "second": a["second"]})
+        ev = {"language": True} if a["language"] else {}
+        block = a["block"]
+        out.append(task(id, block, "train", deps=[a["start"]], hours=hours, gpus=gpus_for(cfg, s, t if opd else None),
+                        plan=a["method"], student=s, teacher=t if opd else None,
+                        condition=a["condition"] if opd else None, unit=u, seed=seed, start=a["start"],
+                        snapshot_every=int(R["snapshot_every"]), **extra))
+        out.append(task(f"{id}/eval", block, "eval", deps=[id], student=s, adapter=id, unit=u, samples=E["samples"],
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))), **ev))
+        points = 2 + tr[a["method"]]["updates"] // int(R["snapshot_every"])
+        out.append(task(f"{id}/curve", block + "-curve", "eval", deps=[id], student=s, adapter=id, unit=u,
+                        curve=True, samples=int(R["curve_samples"]), limit=int(R["curve_items"]),
+                        hours=points * eval_hours(cfg, s, u, int(R["curve_samples"]),
+                                                  eval_items(ctx, u, int(R["curve_items"]))), **ev))
+    return out
+
+
 def dry_run(ctx):
     tasks = build_queue(ctx)
     lines, blocks, total, left = [], {}, 0., 0.
@@ -1909,7 +2130,12 @@ def execute(ctx, t):
     if reason:   # design v9 gate: a registered precondition failed, so this task records "skipped" and does no work
         result = {"skipped": reason}
     else:
-        run = run_curve if t["kind"] == "eval" and t["params"].get("curve") else \
+        special = None
+        if t["kind"] == "eval":   # design v6 curve; design v13 teacher-only evaluation and decoding probe
+            q = t["params"]
+            special = run_curve if q.get("curve") else run_probe if q.get("probe") else \
+                run_teacher_eval if q.get("role") == "teacher" else None
+        run = special or \
             {"teacher_targets": run_teacher_targets, "train": run_train, "eval": run_eval, "select": run_select,
              "gate": run_gate}[t["kind"]]
         result = run(ctx, t, out)
@@ -2087,6 +2313,10 @@ def build_plan(ctx, t):
         plan["snapshot_every"] = int(p["snapshot_every"])
     if p.get("reward_weight") is not None:   # design v7 rkl_sample_rew: weight of the strict-reward advantage
         plan["reward_weight"] = float(p["reward_weight"])
+    if p.get("reward"):                  # design v13: RLVR reward = this score of the response (v3-v12: strict)
+        if p["plan"] != "rl" or p["reward"] not in ("strict", "lenient"):
+            raise ValueError(f"{t['id']}: reward {p['reward']!r} (RLVR runs only; strict or lenient)")
+        plan["reward"] = p["reward"]
     if p.get("relay"):                   # design v12: second stage, started from a finished run's final adapter
         if not Path(start["adapter"]).exists():
             raise RuntimeError(f"{t['id']}: the final adapter of stage 1 ({p['start']}) is not on disk "
@@ -2219,6 +2449,76 @@ def run_eval(ctx, t, out):
     if p.get("thinking"):   # design v11: thinking on; share of responses whose thinking ended within the cap
         result.update(thinking=True, think_closed=c.get("think_closed"), max_new_tokens=task_max_new(cfg, "eval", p))
     return result
+
+
+def run_teacher_eval(ctx, t, out):
+    """Design v13: the frozen teacher itself on E_u (no student, no adapter) with the prompt of `condition`
+    (T-def = the student's prompt, the one it reads when it scores OPD responses; T-en on MGSM units), the
+    final-evaluation seeds, samples and token caps. Same files and result keys as a student evaluation."""
+    from .measure import evaluate
+    p, cfg = t["params"], ctx.cfg
+    runtime = ctx.runtime(teacher=p["teacher"])
+    problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
+    samples = p["samples"]
+    summary = evaluate(runtime, problems, role="teacher", condition=p["condition"],
+                       eval_seed=cfg["eval"]["eval_seed"], samples=samples, max_new=task_max_new(cfg, "eval", p),
+                       out_dir=out, name="eval", executor=ctx.executor, identifier=ctx.identifier,
+                       batch_seqs=cfg["runtime"]["teacher_sample_batch"],
+                       ks=tuple(k for k in (1, 4, 16) if k <= samples),
+                       meta={"task": t["id"], "unit": p["unit"], "teacher": p["teacher"], "role": "teacher",
+                             "condition": p["condition"]})
+    c = summary["combined"]
+    result = {"acc": c["acc"], "strict_acc": c["strict_acc"], "combined": c, "per_set": summary["per_set"],
+              "samples": samples, "items": c["items"], "rows": str(out / "eval.rows.jsonl.gz"),
+              "rows_sha256": sha256_file(out / "eval.rows.jsonl.gz"), "role": "teacher", "teacher": p["teacher"],
+              "condition": p["condition"]}
+    if p.get("language"):
+        result["language"] = rows_language(out / "eval.rows.jsonl.gz")
+    return result
+
+
+def run_probe(ctx, t, out):
+    """Design v13 decoding probe of a finished adapter on E_u, one response per item and pass: "greedy" (argmax
+    decoding) and "sampled" (temperature 1 with the seed of sample 0 of the final evaluation). Every response row
+    stores the mean next-token entropy of the policy along the response (nats), the mean log-probability of the
+    produced tokens and the mean top-1 probability. One file pair probe-<pass>.rows.jsonl.gz / .json per pass; a
+    pass already written is kept when the task is resumed."""
+    from .measure import evaluate
+    from .records import read_rows
+    from .train import load_adapter
+    from .util import read_json as _read
+    p, cfg = t["params"], ctx.cfg
+    runtime = ctx.runtime(student=p["student"])
+    complete = ctx.complete(p["adapter"])
+    if complete is None:
+        raise RuntimeError(f"{p['adapter']} is not complete")
+    load_adapter(complete["adapter"], runtime, sha256=complete["adapter_sha256"])
+    problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
+    passes = {}
+    for name in V13_PROBE_PASSES:
+        file = f"probe-{name}"
+        if not (out / f"{file}.json").exists():
+            evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=1,
+                     max_new=task_max_new(cfg, "eval", p), out_dir=out, name=file, executor=ctx.executor,
+                     identifier=ctx.identifier, batch_seqs=cfg["runtime"]["sample_batch"], ks=(1,),
+                     greedy=name == "greedy", stats=True,
+                     meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"], "decoding": name,
+                           "policy_hash": complete["final_policy_hash"]})
+        c = _read(out / f"{file}.json")["combined"]
+        rows = read_rows(out / f"{file}.rows.jsonl.gz")
+        n = sum(r["tokens"] for r in rows)
+        passes[name] = {"decoding": name, "acc": c["acc"], "strict_acc": c["strict_acc"], "format": c.get("format"),
+                        "truncated": c.get("truncated"), "mean_tokens": c.get("mean_tokens"), "items": c["items"],
+                        "responses": c["responses"],
+                        # token-weighted over all responses of the pass, and the plain mean over responses
+                        **{k: (sum(r[k] * r["tokens"] for r in rows) / n if n else None)
+                           for k in ("entropy", "logprob", "top1")},
+                        "entropy_per_response": sum(r["entropy"] for r in rows) / len(rows) if rows else None,
+                        "rows_sha256": sha256_file(out / f"{file}.rows.jsonl.gz")}
+        if p.get("language"):
+            passes[name]["language"] = rows_language(out / f"{file}.rows.jsonl.gz")
+    return {"probe": True, "passes": passes, "items": len(problems), "samples": 1, "adapter_task": p["adapter"],
+            "policy_hash": complete["final_policy_hash"]}
 
 
 def rows_language(path):

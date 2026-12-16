@@ -1,0 +1,228 @@
+{
+ "name": "opdgrid-v13",
+ "note": "design v13 (docs/DESIGN-v13-causes-2026-12-16.md), merged over configs/grid.json and configs/v4-v12.json by scripts/grid/run.sh: the experiments and stored-output analyses that test the causes the manuscript leaves open. Evaluation-only blocks: the teachers themselves on E_u (v13-teacher) and a greedy / sampled decoding probe with next-token entropy of finished grid adapters (v13-probe). Training blocks: RLVR with the last-number reward (v13-reward), the grid plans with a rollout cap of 2048 tokens on the language units (v13-long), and the design v12 relay for the 1.7B student (v13-relay). Analyses of stored evaluation responses (no task): where the reasoning goes when it leaves the question language, the check of the language measure with the sheet for the human check, and the stored 768-token length arms of design v7. The v13 tasks sit after the v12 tasks and before the v11 tasks in the queue. v3-v12 task ids, plans and analyses are unchanged.",
+ "v13": {
+  "design": "docs/DESIGN-v13-causes-2026-12-16.md",
+  "alpha": 0.05,
+  "record": {
+   "snapshot_every": 25,
+   "max_gap_updates": 25,
+   "curve_items": 64,
+   "curve_samples": 4,
+   "note": "v6 rule: adapters every 25 updates, held-out curve (first 64 E_u items x 4 samples) at update 0, every kept adapter and the end; training-batch rewards and held-out values are separate series in runs-grid/analysis/v13-records.jsonl. For the lenient-reward runs the training reward (lenient) and the strict score of the same responses are both recorded. The evaluation-only tasks are exported as their own series (teacher_eval, probe_greedy, probe_sampled)"
+  },
+  "language_units": [
+   "mgsm-de",
+   "mgsm-ja",
+   "mgsm-bn"
+  ],
+  "low_resource_units": [
+   "mgsm-bn"
+  ],
+  "teacher": {
+   "teachers": [
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B",
+    "Qwen/Qwen3-8B",
+    "Qwen/Qwen3-14B",
+    "Qwen/Qwen3-30B-A3B"
+   ],
+   "t_en": {
+    "teacher": "Qwen/Qwen3-30B-A3B",
+    "units": [
+     "mgsm-de",
+     "mgsm-ja",
+     "mgsm-bn"
+    ]
+   },
+   "min_spread_pp": 2.0,
+   "permutations": 20000,
+   "note": "teacher/<T>/<cond>/<unit>: the frozen teacher on the full E_u with the final-evaluation seeds, 4 samples and token caps. T-def is the prompt the teacher reads when it scores OPD responses (the student's prompt); T-en adds the English-reasoning system line (30B-A3B, the T-en units of design v3). min_spread_pp: a follow-the-teacher test gives no verdict when the teachers of a student differ by less than this (mean within-student SD of the teacher values)"
+  },
+  "probe": {
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B"
+   ],
+   "seeds": [
+    87,
+    97,
+    117,
+    127
+   ],
+   "arms": [
+    "start",
+    "fkl",
+    "rkl_sample",
+    "rl"
+   ],
+   "note": "<run>/probe and start/S/s<seed>/<unit>/probe: the finished adapter on the full E_u, one response per item, decoded greedily and sampled at temperature 1 (seed of sample 0 of the final evaluation); every row stores the mean next-token entropy (nats), the mean log-probability of the produced tokens and the mean top-1 probability. The temperature-1 accuracy of the registered tests is the stored final evaluation (4 samples per item)"
+  },
+  "reward": {
+   "reward": "lenient",
+   "variant": "+lenient",
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B",
+    "Qwen/Qwen3-8B",
+    "Qwen/Qwen3-14B"
+   ],
+   "units": [
+    "gsm8k",
+    "algebra",
+    "number_theory"
+   ],
+   "seeds": [
+    87,
+    97,
+    117,
+    127
+   ],
+   "note": "rl+lenient/S/u/s<seed>: the v3 RLVR plan (same start, items, order, rollout seeds, 512 responses, dynamic sampling) with the last-number score as the reward, so a correct response without the answer line is rewarded; control rl/S/u/s<seed> (design v3). teacher: the reverse-KL OPD runs read for the comparison with OPD"
+  },
+  "long": {
+   "rollout_max_new": 2048,
+   "variant": "+len2048",
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "units": [
+    "mgsm-de",
+    "mgsm-ja",
+    "mgsm-bn"
+   ],
+   "rl": {
+    "students": [
+     "Qwen/Qwen3-0.6B",
+     "Qwen/Qwen3-1.7B",
+     "Qwen/Qwen3-4B",
+     "Qwen/Qwen3-8B",
+     "Qwen/Qwen3-14B"
+    ],
+    "seeds": [
+     87,
+     97,
+     117,
+     127
+    ],
+    "more": {
+     "units": [
+      "mgsm-bn"
+     ],
+     "seeds": [
+      501,
+      511,
+      521,
+      531
+     ]
+    }
+   },
+   "opd": {
+    "arms": [
+     "rkl_sample",
+     "fkl"
+    ],
+    "students": [
+     "Qwen/Qwen3-0.6B",
+     "Qwen/Qwen3-1.7B"
+    ],
+    "seeds": [
+     87,
+     97,
+     117,
+     127
+    ]
+   },
+   "note": "the grid plan with a rollout cap of 2048 tokens instead of 512; evaluation and curve at the grid caps, so the finished run of the same student, unit and seed is the paired control (rl/S/u/s<seed>: designs v3, v6 and v8; opd/S/30b-a3b/T-def[+rkl_sample]/u/s<seed>: designs v3-v5). ids rl+len2048/S/u/s<seed>, opd/S/30b-a3b/T-def+rkl_sample+len2048/u/s<seed>, opd/S/30b-a3b/T-def+fkl+len2048/u/s<seed>"
+  },
+  "relay": {
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "students": [
+    "Qwen/Qwen3-1.7B"
+   ],
+   "units": [
+    "mgsm-de",
+    "mgsm-ja",
+    "mgsm-bn",
+    "gsm8k",
+    "algebra",
+    "number_theory"
+   ],
+   "seeds": [
+    87,
+    97,
+    117,
+    127
+   ],
+   "sequences": [
+    [
+     "rkl_sample",
+     "rl"
+    ],
+    [
+     "rl",
+     "rkl_sample"
+    ],
+    [
+     "rkl_sample",
+     "rkl_sample"
+    ],
+    [
+     "rl",
+     "rl"
+    ]
+   ],
+   "note": "the design v12 stage-2 runs (same ids, start, cycle_offset and relay params) for the 1.7B student on the units the pooled tests read; no tail evaluation. The pooled tests read these runs together with the v12 runs of the 0.6B and 4B students; the v12 verdicts are not changed"
+  },
+  "stored": {
+   "where": {
+    "arms": [
+     "start",
+     "fkl",
+     "rkl_sample",
+     "rl"
+    ],
+    "teacher": "Qwen/Qwen3-30B-A3B",
+    "more": {
+     "arms": [
+      "start",
+      "rl"
+     ],
+     "seeds": [
+      501,
+      511,
+      521,
+      531
+     ]
+    },
+    "min_latin_letters": 3,
+    "known_items": 250,
+    "known_min_accuracy": 0.9,
+    "note": "analysis of stored final-evaluation responses of the grid (no task): the letters of the reasoning (text before the last answer line) are split into the question language, English, another Latin-script language and another script. Non-Latin question languages: script of each letter, and the Latin-script part of a sentence is labelled by lid.176; German: lid.176 label of the sentence. The labelling is checked on the evaluation questions (known language) before any share is read; below known_min_accuracy the shares carry no verdict. more: the start and RLVR evaluations of the replication seeds (designs v6 and v8) are read too, so the destination tests have 40 pairs on the low-resource unit"
+   },
+   "lid": {
+    "sheet_per_language": 50,
+    "text_chars": 600,
+    "seed": 20261216,
+    "note": "human check of r (Appendix D): 50 responses per non-English grid language from the stored final evaluations, half above and half below the threshold r >= 0.5 where available, spread over start, fkl, rkl_sample and rl; the sheet (runs-grid/analysis/v13-lid-sheet.json) holds the text and an empty label, the automatic values are in a separate key so the annotator does not see them"
+   },
+   "length_768": {
+    "unit": "mgsm-bn",
+    "note": "the stored length arms of design v7 (rollout cap 768 = the evaluation cap) against their 512-cap controls of the same student, teacher and seed: rl+lenE and rkl_sample+lenE on mgsm-bn"
+   }
+  },
+  "dropped": {
+   "re-evaluation at a 2048-token evaluation cap": "the grid evaluation cap (768) is already above the training cap (512); the controls would have to be evaluated again as well",
+   "14B and 8B OPD runs with the long cap": "two GPUs each with the 30B-A3B teacher; the registered length test is on RLVR, the OPD arms are a symmetry check (0.6B and 1.7B)",
+   "probe of the 8B and 14B students": "the dry run adds about 180 GPU-hours; three students give 108 pairs",
+   "temperature sweep": "greedy against temperature 1 answers the entropy account; intermediate temperatures only refine the size",
+   "relay for the 1.7B student on all nine units with the tail": "the pooled tests read the non-English MGSM units and the math units only",
+   "reward that accepts only a boxed answer": "Chang et al. (arXiv 2609.36587) already switch the convention; the open question is a reward without any convention",
+   "thinking-mode variants": "design v11",
+   "code-comment ablation": "no reward or loss term names comments; an ablation needs a new objective and is left out",
+   "human annotation itself": "needs a person; v13 produces the sheet and the automatic checks"
+  }
+ }
+}

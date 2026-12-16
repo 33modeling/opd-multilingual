@@ -29,9 +29,10 @@ def network(runtime, role):
 
 
 def generate(runtime, problems, *, role, condition="T-def", samples, max_new, seed_fn, executor=None,
-             identifier=None, batch_seqs=32, keep_ids=False):
+             identifier=None, batch_seqs=32, keep_ids=False, greedy=False, stats=False):
     """runtime.thinking (design v11, set per task by Context.runtime): prompts are rendered with thinking on and
-    the answer part of each response is scored (records.response_rows)."""
+    the answer part of each response is scored (records.response_rows).
+    greedy / stats (design v13 probe): argmax decoding; entropy, logprob and top1 of runtime.sample in every row."""
     thinking = bool(getattr(runtime, "thinking", False))
     prompts, seeds, owners = [], [], []
     for problem in problems:
@@ -42,10 +43,12 @@ def generate(runtime, problems, *, role, condition="T-def", samples, max_new, se
             owners.append((problem, j))
     started = time.monotonic()
     with network(runtime, role) as model:
-        outputs = runtime.sample(model, prompts, seeds, max_new=max_new, batch_seqs=batch_seqs)
+        more = {**({"greedy": True} if greedy else {}), **({"stats": True} if stats else {})}
+        outputs = runtime.sample(model, prompts, seeds, max_new=max_new, batch_seqs=batch_seqs, **more)
     generated = time.monotonic() - started
     texts = [runtime.decode(o["response_ids"]) for o in outputs]
-    extras = [{"sample": j, **({"response_ids": o["response_ids"]} if keep_ids else {})}
+    extras = [{"sample": j, **({"response_ids": o["response_ids"]} if keep_ids else {}),
+               **({k: o[k] for k in ("entropy", "logprob", "top1")} if stats else {})}
               for (_, j), o in zip(owners, outputs)]
     rows = response_rows(texts, [p for p, _ in owners], response_ids=[o["response_ids"] for o in outputs],
                          truncated=[o["truncated"] for o in outputs], executor=executor, identifier=identifier,
@@ -54,10 +57,14 @@ def generate(runtime, problems, *, role, condition="T-def", samples, max_new, se
 
 
 def evaluate(runtime, problems, *, role, eval_seed, samples, max_new, out_dir, name, executor=None, identifier=None,
-             batch_seqs=32, ks=(1,), meta=None):
+             batch_seqs=32, ks=(1,), meta=None, condition=None, greedy=False, stats=False):
+    """condition (design v13 teacher evaluation, role "teacher"): the teacher prompt; greedy / stats: design v13
+    probe. Left out, the call is the one of every earlier design."""
+    more = {**({"condition": condition} if condition else {}), **({"greedy": True} if greedy else {}),
+            **({"stats": True} if stats else {})}
     rows, seconds = generate(runtime, problems, role=role, samples=samples, max_new=max_new, executor=executor,
                              identifier=identifier, batch_seqs=batch_seqs,
-                             seed_fn=lambda p, j: stable_seed(eval_seed, "eval", p["unit"], p["id"], j))
+                             seed_fn=lambda p, j: stable_seed(eval_seed, "eval", p["unit"], p["id"], j), **more)
     out_dir = Path(out_dir)
     write_rows(out_dir / f"{name}.rows.jsonl.gz", rows)
     summary = {**(meta or {}), "eval_seed": eval_seed, "samples": samples, "max_new_tokens": max_new,

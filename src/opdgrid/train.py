@@ -25,6 +25,10 @@ Design v7: plan["objective"] = "rkl_sample_rew" adds the group-normalised strict
 samples (grpo_advantages, weight plan["reward_weight"]) to the sampled-token reverse-KL advantage; plan["rollout"]
 ["max_new"] may be the unit's evaluation cap (length arms); plan["lr"] may come from the S0 selection task.
 
+Design v13: plan["reward"] = "lenient" makes the RLVR reward the last-number (lenient) score of the response, which
+does not ask for an answer line; the update row then names the reward ("reward") and stores the strict scores of the
+same responses next to it ("strict_rewards", also in every try). Plans of v3-v12 carry no such key (reward = strict).
+
 Rollout seeds are stable_seed(seed, tag, item, unit, cycle, j), so two arms with the same seed, items, order and
 rollout tag draw from the same seeds (the first update of an OPD and an RL arm sees identical samples).
 """
@@ -344,11 +348,14 @@ class Unit:
         if budget_left is not None:
             candidates = candidates[:max(1, budget_left // self.plan["rollout"]["samples"])]
         tries = []
+        key = self.plan.get("reward", "strict")   # design v13: "lenient" = last-number score; v3-v12: strict
         for j, item in enumerate(candidates):
             sub = dict(spec, item=item, cycle=spec.get("cycle", 0) + 1000 * j)
             problem, prompt, samples = self.rollouts(sub)
-            rewards = [s["score"]["strict"] for s in samples]
-            tries.append({"item": item, "rewards": rewards, **self._common(samples)})
+            rewards = [s["score"][key] for s in samples]
+            tries.append({"item": item, "rewards": rewards,
+                          **({"strict_rewards": [s["score"]["strict"] for s in samples]} if key != "strict" else {}),
+                          **self._common(samples)})
             if len(set(rewards)) > 1:
                 break
         advantages = grpo_advantages(rewards)
@@ -378,7 +385,9 @@ class Unit:
                 "cycle": spec.get("cycle", 0), "rewards": rewards,
                 "reward_mean": sum(rewards) / len(rewards), "advantages": advantages.tolist(), "group": group,
                 "zero_advantage": int(zero), "loss": sum(losses) / len(losses) if losses else 0.,
-                "gradient_norm": norm, **self._common(samples)}
+                "gradient_norm": norm, **self._common(samples),
+                **({"reward": key, "strict_rewards": [s["score"]["strict"] for s in samples]}
+                   if key != "strict" else {})}
 
 
 def summarize_updates(rows):

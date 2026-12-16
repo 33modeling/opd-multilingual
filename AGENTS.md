@@ -6,7 +6,7 @@ When something you see is not described here, stop and report it to the human in
 ## 1. What is being run
 
 **Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
-development (designs v3 to v11 are all part of this one queue) and the one whose `status` you watch.
+development (designs v3 to v13 are all part of this one queue) and the one whose `status` you watch.
 
 Abbreviations, once:
 - **SFT**: supervised fine-tuning on teacher-written target answers. The "handoff SFT" gives every student one common
@@ -28,14 +28,18 @@ Students are Qwen3 0.6B, 1.7B, 4B, 8B, 14B; teachers are Qwen3 1.7B, 4B, 8B, 14B
 a larger teacher, 15 OPD cells; the handoff teacher is 30B-A3B). Seeds 87, 97, 117, 127. Registered tests Q1 to Q3
 with a Holm correction at alpha 0.05.
 
-Later designs add arms to the same queue; finished earlier runs are their controls (`configs/v4.json` to `v11.json`,
+Later designs add arms to the same queue; finished earlier runs are their controls (`configs/v4.json` to `v13.json`,
 each registered in `configs/prereg-v<N>.json`): v4 reverse KL, LoRA r32, learning-rate check; v5 reverse KL in all
 15 cells; v6 RL with 128 updates, new seeds; v7 rollout length, reward term, chosen learning rate; v8 which stage
 sets the reasoning language; v9 OLMo 3 as a second model family; v10 RLVR at the GPU time of the reverse-KL run;
-v11 (newest) thinking mode with long responses, the 0.6B student on new seeds 501-531, Qwen2.5 small students.
+v11 thinking mode with long responses, the 0.6B student on new seeds 501-531, Qwen2.5 small students;
+v12 two training stages in relay (queued before v11); v13 (newest, queued after v12 and before v11) the teachers
+themselves on the evaluation sets, greedy / sampled decoding probes of finished adapters, RLVR with the
+last-number reward, a 2048-token rollout cap on the language units, the relay for the 1.7B student, and analyses
+of stored evaluation responses (where the reasoning goes, the check of the language measure).
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
-(`grid.json`, `v4.json` ... `v11.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
+(`grid.json`, `v4.json` ... `v13.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
 points; secondary: strict pass@1 and pass@16. A status screen is not a result. Smoke outputs are not results.
 
 Other experiment families in this checkout (earlier studies, kept unchanged to reproduce earlier results):

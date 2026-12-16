@@ -65,7 +65,7 @@ def collect(ctx, metric="acc"):
     values, runs = {}, {}
     for t in tasks:
         if t["kind"] != "eval" or t["params"].get("curve") or t["params"].get("snapshot") \
-                or t["id"].endswith("/passk") or t["block"].startswith(("v7", "v8", "v9", "v10", "v11", "v12")):   # design v7-v12: their modules only
+                or t["id"].endswith("/passk") or t["block"].startswith(("v7", "v8", "v9", "v10", "v11", "v12", "v13")):   # design v7-v13: their modules only
             continue
         p = t["params"]
         if t["id"].startswith("start/"):
@@ -270,7 +270,9 @@ def train_series(rows):
         used += r.get("responses", 0)
         strict = r.get("strict_rewards") if r.get("strict_rewards") is not None else r.get("rewards")
         lenient = r.get("lenient")
-        first = (r.get("tries") or [{}])[0].get("rewards") if r.get("method") == "rl" else None
+        t0 = (r.get("tries") or [{}])[0]   # design v13 lenient-reward runs store the strict scores of a try apart
+        first = (t0.get("strict_rewards") if t0.get("strict_rewards") is not None else t0.get("rewards")) \
+            if r.get("method") == "rl" else None
         out.append({"update": k, "responses_cum": used,
                     "train_strict_reward": _mean(strict) if strict else None,
                     "train_lenient_reward": _mean(lenient) if lenient else None,

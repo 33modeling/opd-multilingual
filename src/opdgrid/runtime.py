@@ -167,8 +167,11 @@ class Runtime:
 
     # ------------------------------------------------------------ sampling
     @torch.no_grad()
-    def sample(self, network, prompts, seeds, *, max_new, greedy=False, batch_seqs=32):
-        """One response per (prompt, seed). Returns [{response_ids, truncated}] in input order."""
+    def sample(self, network, prompts, seeds, *, max_new, greedy=False, batch_seqs=32, stats=False):
+        """One response per (prompt, seed). Returns [{response_ids, truncated}] in input order.
+        stats (design v13 probe): every row also carries entropy (mean entropy in nats of the next-token
+        distribution at the produced positions), logprob (mean log-probability of the produced tokens) and top1
+        (mean probability of the most likely token); the produced tokens are the same with and without stats."""
         from transformers import DynamicCache
 
         if len(prompts) != len(seeds):
@@ -201,6 +204,7 @@ class Runtime:
             responses = [[] for _ in chunk]
             truncated = [False] * len(chunk)
             following = position[:, -1] + 1
+            sums = [[0., 0., 0.] for _ in chunk] if stats else None
             for _ in range(max_new):
                 if not torch.isfinite(logits).all():
                     raise RuntimeError("nonfinite logits during sampling")
@@ -212,6 +216,16 @@ class Runtime:
                     exponential = -torch.log(noise.clamp_min(1e-20))
                     gumbel = -torch.log(exponential.clamp_min(1e-20))
                     token = (logits.log_softmax(-1) + gumbel).argmax(-1)
+                if stats:
+                    logp = logits.double().log_softmax(-1)
+                    prob = logp.exp()
+                    entropy = (-(prob * logp).sum(-1)).tolist()
+                    chosen = logp.gather(-1, token[:, None])[:, 0].tolist()
+                    top = prob.max(-1).values.tolist()
+                    for k, r in enumerate(alive):
+                        sums[r][0] += entropy[k]
+                        sums[r][1] += chosen[k]
+                        sums[r][2] += top[k]
                 keep = []
                 for k, (r, t) in enumerate(zip(alive, token.tolist())):
                     responses[r].append(t)
@@ -235,6 +249,9 @@ class Runtime:
             del cache, logits
             for k, i in enumerate(chunk):
                 out[i] = {"response_ids": responses[k], "truncated": truncated[k]}
+                if stats:
+                    n = max(1, len(responses[k]))
+                    out[i].update(entropy=sums[k][0] / n, logprob=sums[k][1] / n, top1=sums[k][2] / n)
             if getattr(self, "on_batch", None) is not None:
                 self.on_batch(start + len(chunk), len(order))
         return out

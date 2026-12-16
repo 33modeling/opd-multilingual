@@ -1,0 +1,165 @@
+{
+ "name": "prereg-v13",
+ "date": "2026-12-16",
+ "design": "docs/DESIGN-v13-causes-2026-12-16.md (paper repository opd-multilingual-acl2027)",
+ "registered_before_any_run": true,
+ "after": "the v3-v12 designs are registered and their task ids, plans and analyses are fixed (code 0f1407c); the grid (v3-v5) is finished and its results by task and domain are known (report 2026-12-15); the limitations of the manuscript and its consistency audit of 2026-12-15 list what the grid cannot answer; no v13 task has run",
+ "question": "seven open points of the manuscript: where the reasoning goes when RLVR moves it out of the question language; whether that move is caused by the 512-token rollout limit; how the grid teachers themselves answer on the evaluation sets; whether the language measure r is valid; whether the answer-line result in math depends on the format requirement of the reward; the power of the design v12 relay tests; and what causes the accuracy loss of forward-KL OPD",
+ "blocks": {
+  "v13-teacher": "teacher/<T>/<cond>/<unit>: the frozen teacher on the full E_u with the final-evaluation seeds, 4 samples and token caps; the five grid teachers on the nine units with the student's prompt (T-def) and 30B-A3B on mgsm-de/ja/bn with the T-en prompt: 48 evaluations, no training, no dependency",
+  "v13-probe": "<run>/probe and start/S/s<seed>/<unit>/probe: a finished adapter (start, fkl, rkl_sample, rl; OPD teacher 30B-A3B) on the full E_u, one response per item, decoded greedily and sampled at temperature 1 with the seed of sample 0 of the final evaluation; mean next-token entropy (nats), mean log-probability and mean top-1 probability per response; students 0.6B, 1.7B, 4B, nine units, seeds 87-127: 432 evaluations, each waits for its finished run",
+  "v13-reward": "rl+lenient/S/u/s<seed>: the v3 RLVR plan with the last-number (lenient) score as the reward; five students, gsm8k, algebra, number_theory, seeds 87-127: 60 runs with evaluation and curve; control rl/S/u/s<seed>",
+  "v13-long": "rollout cap 2048 tokens instead of 512, evaluation and curve at the grid caps: rl+len2048/S/u/s<seed> for five students on mgsm-de/ja/bn (seeds 87-127, on mgsm-bn also 501-531): 80 runs; opd/S/30b-a3b/T-def+rkl_sample+len2048/u/s<seed> and opd/S/30b-a3b/T-def+fkl+len2048/u/s<seed> for 0.6B and 1.7B: 48 runs; controls = the finished runs of the same student, unit and seed with the grid cap",
+  "v13-relay": "the design v12 stage-2 runs (same ids, start = the final adapter of the finished stage-1 run, cycle_offset 1, relay params) for the 1.7B student on mgsm-de/ja/bn, gsm8k, algebra, number_theory, four sequences, seeds 87-127: 96 runs, no tail evaluation",
+  "stored (no task)": "analyses of stored final-evaluation responses, CPU, cached by rows sha256: (1) letters of the reasoning split into question language / English / other Latin-script language / other script on 360 grid evaluations of mgsm-de/ja/bn (start and rl: five students x seeds 87-127 and 501-531; fkl and rkl_sample with the 30B-A3B teacher: five students x seeds 87-127), checked first on the evaluation questions; (2) the language measure r on text of known language and against GlotLID on the same responses, and the sheet for the human check (50 responses per language, text and empty label apart from the automatic key); (3) the stored design v7 runs with a 768-token rollout cap on mgsm-bn against their controls"
+ },
+ "queue": "the v13 tasks sit after the last v12 task and before the first v11 task (grid.build_queue), in the order teacher, probe, reward, long, relay; the v11 and v12 tasks are built from the same ids as before and are unchanged; workers take the first ready task of the list. Finished and running tasks are identified by id and are not affected",
+ "recording": "v6 rule for every v13 training run (adapters every 25 updates, curve on the first 64 E_u items x 4 samples at update 0, every kept adapter and the end); runs-grid/analysis/v13-records.jsonl keeps train_batch (training-batch rewards) and heldout_eval / heldout_eval_full (held-out values) as separate series, missing points without values, r in every measured held-out point of an MGSM run; the lenient-reward runs record the reward the update trained on (train_reward) next to the strict score of the same responses; the evaluation-only tasks are the series teacher_eval, probe_greedy and probe_sampled. The export is checked (every update, kept adapters with sha256, curve points, plan reward and rollout cap as registered, relay start = stage-1 final adapter)",
+ "tests": {
+  "common": "a pair = (student, unit, seed), both end points from the same handoff start; values in pp of the full-E_u evaluation (acc = last-number scoring, strict_acc = answer-line scoring, format = share of responses with the answer line, r = target-language ratio; entropy in nats x 100); paired t; Holm within each family, alpha 0.05; a family has verdicts only when every registered pair of its tests is present (missing pairs are counted, never filled); sensitivity: exact sign-flip test on (student, seed) cluster means; the measured pair SD and the smallest detectable difference are printed next to each verdict",
+  "length limit": {
+   "L1": "r(rl+len2048) - r(rl) > 0, mgsm-bn, seeds 87-127 and 501-531, 40 pairs",
+   "L2": "the same, mgsm-de/ja/bn, seeds 87-127, 60 pairs",
+   "L3": "r(rl+len2048) - r(start) < 0, mgsm-bn, 40 pairs"
+  },
+  "length limit, OPD": {
+   "L4a": "r(rkl_sample+len2048) - r(rkl_sample), two-sided, 24 pairs",
+   "L4b": "r(fkl+len2048) - r(fkl), two-sided, 24 pairs"
+  },
+  "length limit, accuracy": {
+   "L5a": "acc(rl+len2048) - acc(rl), two-sided, mgsm-de/ja/bn, seeds 87-127, 60 pairs",
+   "L5b": "the same for strict_acc"
+  },
+  "length limit, stored": {
+   "S1": "r(rl+lenE) - r(rl) > 0, mgsm-bn, the stored design v7 runs, 12 pairs",
+   "S2": "r(rkl_sample+lenE) - r(rkl_sample), two-sided, 12 pairs"
+  },
+  "reward format": {
+   "W1": "format(rl+lenient) - format(rl) < 0, math units, 60 pairs",
+   "W2": "format(rl+lenient) - format(start), two-sided",
+   "W3": "acc(rl+lenient) - acc(rl), two-sided"
+  },
+  "reward format, OPD": {
+   "W4": "strict_acc(rkl_sample, 30B-A3B teacher) - strict_acc(rl+lenient), two-sided, 60 pairs",
+   "W5": "the same for format"
+  },
+  "decoding": {
+   "E1": "[acc_greedy(fkl) - acc_greedy(rl)] - [acc_T1(fkl) - acc_T1(rl)] > 0, all units, 108 pairs; acc_T1 = the stored final evaluation",
+   "E2": "the same against rkl_sample",
+   "E3": "entropy(fkl) - entropy(start) > 0, sampled pass",
+   "E4": "entropy(rkl_sample) - entropy(start) < 0"
+  },
+  "teacher": {
+   "T1": "pooled within-(student, unit) correlation of the teacher's own r and the student's r after fkl OPD > 0, mgsm-de/ja/bn; cells (student, teacher, unit) of the students with at least two teachers, student value = mean over seeds 87-127, 42 cells; one-sided permutation p (teachers of a student exchanged within the unit, 20,000 permutations, seed 0)",
+   "T2": "the same after rkl_sample OPD",
+   "T3": "the same for the answer-line share on the math units, fkl",
+   "T4": "the same, rkl_sample",
+   "no_verdict": "when the mean within-student SD of the teacher values is below 2 pp the test is left out of the family"
+  },
+  "relay pooled": {
+   "P1": "R1 of design v12 over the 0.6B, 1.7B and 4B students, 36 pairs",
+   "P2a": "R2a, 36 pairs",
+   "P2b": "R2b, 36 pairs",
+   "note": "the design v12 tests and verdicts are not changed"
+  },
+  "destination": {
+   "D1": "English share of the reasoning letters (rl) - (start) > 0, mgsm-bn, 40 pairs",
+   "D2": "the same, mgsm-de/ja/bn, 120 pairs",
+   "no_verdict": "when the labelling is below 0.9 on the evaluation questions (question-language questions labelled as that language, English questions labelled English)"
+  }
+ },
+ "feasibility": {
+  "expected": "length limit: the Bengali drift is 24 pp (94.4 -> 70.4), Bengali responses are 388 tokens against 136-146 elsewhere, so a partial cause is expected (L1 positive, L3 negative). Reward format: RLVR adds 9.7 pp of answer-line share (83.8 -> 93.5); W1 between -5 and -10 if the requirement is the cause. Decoding: fkl - rl at temperature 1 is -1.36 (language), -8.07 (math), -4.00 (code), about -4.2 over the nine units; E1 about +2 if the entropy explains half. Relay pooled: as design v12 (P1 about -13, P2 4-6). Destination: D1 about +20 if most of the lost share goes to English",
+  "falsifies": "limit as the cause: L1 not supported and L3 supported. Reward teaches what it checks: W1 not supported. Entropy account: E3 not supported, or E3 supported and E1 not supported. Student follows the teacher: teacher spread sufficient and T1-T4 not supported. Reasoning goes to English: D1 not supported",
+  "power": "smallest detectable difference at power 0.8 with the Holm share of alpha, stand-in pair SDs from the finished grid (opdgrid.stats.mde): L1/L3 18.0 pp (SD 37.2, 40 pairs); L2 10.3 (SD 26.3, 60); S1 33.1 (SD 37.2, 12); W1 5.3 (SD 13.6, 60); W3 2.0 (SD 4.7, 60); E1/E2 2.1-3.0 (SD 7.0-10.0, 108); P1 13.5 (SD 26.3, 36; design v12 alone 16.8); P2 7.0 (SD 13.6, 36; alone 8.7); D1 16.9 (SD 37.2, 40); D2 6.8 (SD 26.3, 120). The L1 stand-in is the SD of r(rkl_sample) - r(rl) on mgsm-bn, not of two RLVR runs; S1 gives the first such SD. The teacher family has no stand-in SD",
+  "conclusion": "run: teacher evaluations, decoding probe, reward format (cheap, expected sizes within reach). Run with a partial answer expected: length limit (L1 is supported only if the limit explains about three quarters of the drift; L3 detects a drift that stays). Run at borderline power: relay pooled. Analysis only: destination, validation of r, the stored 768-token runs"
+ },
+ "dropped": {
+  "re-evaluation at a 2048-token evaluation cap": "the grid evaluation cap (768) is already above the training cap (512); the controls would have to be evaluated again as well",
+  "14B and 8B OPD runs with the long cap": "two GPUs each with the 30B-A3B teacher; the registered length test is on RLVR, the OPD arms are a symmetry check (0.6B and 1.7B)",
+  "probe of the 8B and 14B students": "the dry run adds about 180 GPU-hours; three students give 108 pairs",
+  "temperature sweep": "greedy against temperature 1 answers the entropy account; intermediate temperatures only refine the size",
+  "relay for the 1.7B student on all nine units with the tail": "the pooled tests read the non-English MGSM units and the math units only",
+  "reward that accepts only a boxed answer": "Chang et al. (arXiv 2609.36587) already switch the convention; the open question is a reward without any convention",
+  "thinking-mode variants": "design v11",
+  "code-comment ablation": "no reward or loss term names comments; an ablation needs a new objective and is left out",
+  "human annotation itself": "needs a person; v13 produces the sheet and the automatic checks"
+ },
+ "cost": "1332 tasks; planning estimate from the dry run (not a measurement): 820.8 GPU-hours: teacher 43.8, probe 91.5, reward 152.1, long 413.8 (the rollout-cap ratio of 4 is applied to the training hours as an upper bound), relay 119.5; every task needs one GPU. At the measured/planned ratio of the earlier designs (v3 0.24, v4 0.27, v5 0.26) about 200-220 GPU-hours",
+ "versions": "no change: torch 2.7.1, transformers 5.14.1",
+ "also_changed": "new optional task params, present only on v13 tasks: reward (RLVR runs: the score used as the reward; train.py reads plan['reward'], default strict, and records the strict scores of the same responses apart), role 'teacher' with condition (teacher-only evaluation: grid.run_teacher_eval), probe (grid.run_probe); runtime.sample(stats=True) and measure.generate / evaluate(greedy, stats, condition) are optional arguments whose defaults leave every earlier call as it was (a test checks that stats change no produced token). v6.train_series reads the strict scores of the first try from 'strict_rewards' when a try carries it (only v13 lenient-reward runs do). status: every task of v13-teacher and v13-probe is one experiment of its own block. v3-v12 tasks carry none of the new keys; their task.json, plans and analyses are unchanged (v12_unchanged)",
+ "sha256": {
+  "docs/DESIGN-v13-causes-2026-12-16.md": "bb410f04f464ed7c375c82821e8167d61d9073f27f4a91c8beb2a6e3064fb8a8",
+  "configs/v13.json": "438b47460c2a7dec86d7085c5519d323e63b5b6f7cd50b7402c11daf30ea1670",
+  "configs/grid-h100.json": "e29ba50a75e67c3ae93fb78736c5b6eb67bc231b2a7f812e02a1bf692280a635",
+  "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
+  "configs/v4.json": "ff1217df5cc940ba0c0eefa4d30597afe5f0c4b126c184ed4078b217155bc556",
+  "configs/v5.json": "74c6ba03763299d9d0a1dffa4fa5ce12cd230c16ec26f93d1ba1c7a6b53715ec",
+  "configs/v6.json": "75fb93572f7596b8a60a05833cd34da08592432d78807b450ee821ce3e72d455",
+  "configs/v7.json": "7d9b02d0a455c0adc9cace4775f1c9e7f4ab0e0a5a4340dcd8a681f3bd50f12e",
+  "configs/v8.json": "a6113a624d9bc3f3a0f6806085a93670638b6640584500eb6d4b9030230095bc",
+  "configs/v9.json": "08e93cfc0bc72228cd457b8c017c2bd3778f5a98dcdd1cf2a4f6968d20b5f8ce",
+  "configs/v10.json": "df109f0e7c62a08da6a7b29f0c6490f1419c8f23a91e859c7232c9c37557cec4",
+  "configs/v11.json": "5c9cf009c1acfddaad9bdd826a70c8dc5957adf311799cc56af7bdd41b398907",
+  "configs/v12.json": "cde88821001da6ef2ba92adb0c677f77c4e72e59f64504f8ff2540c66088861a",
+  "src/opdgrid/v13.py": "77ee43c48e43bc306b5bb0614a6847cf8df6e8ef8504008cba7c9fb0a7fa2c8c",
+  "src/opdgrid/grid.py": "ab7264bdca3faf1c04c85a81ecdefff4b7d2756dbc2bb5c6f69a92a48596233e",
+  "src/opdgrid/train.py": "d457bda02a8e73f38007016feaeb752118e8e06d1d76bdedec334245bc1acc87",
+  "src/opdgrid/runtime.py": "a7f7ec5c7c6760cb9bc6c5472642825bbba347cb38e7f4eda863d0d90e0ca14c",
+  "src/opdgrid/measure.py": "6b1d58d68c31564571b90684d63c5ba1eb001ba4095a0aa84f49a28e3fc06b14",
+  "src/opdgrid/records.py": "01c754801bee580591aac5a4c201db46fd890e673a859b8f3fa462ba85962fc2",
+  "src/opdgrid/domains.py": "191d53aac244532f572e6dd3b0809d5bfed37a4e4895a52f1f23cd11054c9f71",
+  "src/opdgrid/v6.py": "2a2fe6bdcfb33fdae43ba69357c853e6310599504f17f258dbaac5589055e7b3",
+  "src/opdgrid/v8.py": "980c13e0dc2bceb27be6c8c6bc18975642a7563abe2bbd9220f9ac560f24ade0",
+  "src/opdgrid/v9.py": "15c9123dbddc05ccba530b3ccf6d32d0fb8242239c8758717a80fba6ca9f8582",
+  "src/opdgrid/v12.py": "b6d229744a48fd6001fdfad499a517ae06b1e58252db245682b44013207a66ed",
+  "src/opdgrid/stats.py": "3c34df3109aa19937eb08e26c98f8ad164167a4b86d9dbbdf7abcb293a5f4d0b",
+  "src/opdgrid/status.py": "c1eaf6cefcff032e79b1c137ce44b508f4ca402b3cbb5178070af20688658dce",
+  "src/opdgrid/cli.py": "0f6e3727a6155e180d71b0c7071d2c40a74523d979380bdb5a338f7567758eb6",
+  "src/opdgrid/tasks/langid.py": "2fff27134afeeb05bd111104672318339bb4738bf7b9c631b6e36e03348993e9",
+  "src/opdgrid/tasks/mc_scoring.py": "08894c185abb31df037e9fa5a59b61ae6cbaf22e4d1a4c3e334b98cd0f4eef81",
+  "scripts/grid/run.sh": "6639b01677ae3c48ae6699d9e5d74e05224ffc2fedeaddad78682cec79bf7d0e"
+ },
+ "sha256_note": "the design document hash is the file in the paper repository when this registration was written; src/opdgrid and scripts hashes are of the registered code",
+ "v12_unchanged": {
+  "changed_files": [
+   "scripts/grid/run.sh",
+   "src/opdgrid/analysis.py",
+   "src/opdgrid/cli.py",
+   "src/opdgrid/diagnose.py",
+   "src/opdgrid/grid.py",
+   "src/opdgrid/measure.py",
+   "src/opdgrid/runtime.py",
+   "src/opdgrid/status.py",
+   "src/opdgrid/train.py",
+   "src/opdgrid/v13.py (new)",
+   "src/opdgrid/v4.py",
+   "src/opdgrid/v5.py",
+   "src/opdgrid/v6.py",
+   "src/opdgrid/v7.py",
+   "src/opdgrid/v8.py"
+  ],
+  "note": "files changed since 0f1407c: v13 runs and tasks, the queue position of v13, the reward / role / probe task params and their executors (grid.py), the reward key of the RLVR step (train.py), optional entropy record of sampling (runtime.py, measure.py), v13 analysis and records (v13.py, cli.py), v13 blocks on the status screens (status.py), v13 blocks left out of the v3-v8 analyses (analysis.py, v4-v8.py, diagnose.py), strict scores of a try in the training series (v6.py), run.sh (v13 config, analysis, records and report sections). Fingerprint of the v3-v12 queue (the v13 tasks taken out, order kept), plans (the v12 relay plans included; the faked stage-1 adapters under /a/ count as present) and registered analyses (v3-v12, both scorings; the v12 curve table, which is measured-only and needs curve points, left out) computed with the code of 0f1407c and configs v4-v12. tests_grid test_prereg_fingerprint_designs_3_to_12_unchanged_with_v13 gets the same digests with the v13 code and configs v4-v13 (v13 tasks and their synthetic records present).",
+  "fingerprint": {
+   "tasks": 14341,
+   "queue": "accd11900fb2903ba27215f2a6a4049aa67f7a8a048ee5708d5279fe233bc05e",
+   "plans": "ba042295728cf867ab47ac9e70fc86af47fd3f63459d5d34a47c4a79f11e0524",
+   "n_plans": 4532,
+   "analyses": {
+    "v3": "ad8e798b03dca70ca283a1f4a8ddee885a644d7fe554c915ca55aedb27e2b2b1",
+    "v4": "4550478e2016c613a6fcf5eb54855e0af3d98cbdec9edc9bb71a8021e0a5df31",
+    "v4s": "df434dbbbaf785b748fddb07be86def25362db8126c27648e384c6f076eb1c18",
+    "v5": "fac61c0fce2329ffa7eb39568e2ec5938c35f7ef31095c5272e59b450d2b9151",
+    "v5s": "bc3470f8389682185655feceda563c1380d1a8dc20c99917edf7f99e752c74ec",
+    "v6": "b8652b57dc80c45ce24ac460e6fce7b8e2e0b66f2d342cd549b67675ccc6c783",
+    "v6s": "25a95fce066a5b64e8561087877a9eb04fa7201295a5c58abae49d091a8dad0c",
+    "v7": "3c37a4e5d74549b16d8c599af0b660c30bb5875880dc91ab2bfdfc53f42b5ea7",
+    "v8": "195d3185774c8df0495e037aee4757c70d029db3837de01dafb061c2f0689296",
+    "v9": "c343dfdb69e6b5646f953084bd75a75515098391ed080053347f2424bcdaf5a7",
+    "v10": "d570dbf02361d6fbf38b737a6f2f5db0954ff85bf8ae6bb9023b9d9456942ca3",
+    "v11": "e29dbad7e12fa57eef1185d64b470a32f2e69ee93cea9f82829f7cb9329a3ed5",
+    "v12": "2d7cbe02667c9bdae2a5bf6085d8a4200e8994cfcb8d4f4a905dd2f32a467705"
+   }
+  }
+ }
+}
