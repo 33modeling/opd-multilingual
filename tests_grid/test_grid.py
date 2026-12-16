@@ -1200,7 +1200,8 @@ def test_prereg_fingerprint_designs_3_to_7_unchanged_with_v8(tmp_path):
 
 def test_default_screen_short_with_50_nodes_and_400_running_tasks(tmp_path, capsys):
     """50 nodes x 8 GPUs, 400 running tasks, 60 STOPPED/restarting, 3 idle and 1 silent node, every block of the
-    queue: the default screen stays within 30 lines, ends with the summary box, and the table total equals the box."""
+    queue: the default screen (compact) keeps one line per node for at most status_box.NODES_MAX nodes and the rest
+    within 30 lines, ends with the summary box, and its table total equals the box."""
     import time
     from opdgrid import status as st
     now = time.time()
@@ -1222,17 +1223,26 @@ def test_default_screen_short_with_50_nodes_and_400_running_tasks(tmp_path, caps
     model = {"now": now, "runs": tmp_path, "records": records, "workers": workers, "measured": [{"t": now - 60}],
              "overall": (1., 1.2, 10), "speed": {}, "eta": {"low": 3600., "high": 7200., "slots": 403, "gpus": 403,
              "low_ends": {r["id"]: 3600. for r in records}, "high_ends": {r["id"]: 7200. for r in records}}}
-    text = "\n".join(st.summary_screen(model, root=tmp_path))
+    from opdgrid.status_box import NODES_MAX
+    text = st.render(model, root=tmp_path)            # the default screen
+    assert text == st.compact(model, root=tmp_path)
     lines = text.splitlines()
     print(text)
-    assert len(lines) <= 30, len(lines)
-    assert lines[-2] == "┃ LEFT 1,260 of 2,400   RUNNING 400   DONE 1,140   FAILED 60   WAITING 800", lines[-2]
-    assert "· 53 nodes, 403 GPUs working" in lines[-1]
-    assert lines[-3].split()[:5] == ["total", "1,140/2,400", "400", "1,260", "60"]
+    assert len(lines) <= 30 + NODES_MAX + 1, len(lines)
+    exps, prep = st.experiments(records)
+    n = {s: sum(x["state"] == s for x in exps) for s in ("done", "running", "failed")}
+    left = len(exps) - n["done"]
+    prun = sum(r["state"] == "running" for r in prep)
+    assert lines[-2] == (f"┃ LEFT {left} of {len(exps)}   RUNNING {n['running']} + {prun} preparation tasks   "
+                         f"DONE {n['done']}   FAILED {n['failed']}   WAITING {left - n['running'] - n['failed']}"), lines[-2]
+    assert "· 50 nodes, 400 GPUs working" in lines[-1]
+    total = next(l for l in lines if l.startswith(" total"))
+    assert total.split()[:5] == ["total", f"{n['done']}/{len(exps)}", str(n["running"]), str(left), str(n["failed"])]
     assert " nodes 50 working · 3 idle (n61, n62, n63) · 1 silent >30 min (n70)" in lines
-    assert any(l.startswith("   40× STOPPED: torch.OutOfMemoryError: CUDA out of memory") for l in lines)
-    assert any(l.startswith("   20× restarting: OSError: disk quota") for l in lines)
-    assert any("hung? no progress record" in l for l in lines) and "self-check" not in text
+    assert sum("8 tasks running: " in l for l in lines) == NODES_MAX and "   +30 more nodes (status --full)" in lines
+    assert any(l.startswith("   40 tasks STOPPED · torch.OutOfMemoryError: CUDA out of memory") for l in lines)
+    assert any(l.startswith("   20 tasks restarting · OSError: disk quota") for l in lines)
+    assert any("hung? no progress record" in l for l in lines) and "self-check" not in text and "×" not in text
 
 
 # ================================================================ design v8 (docs/DESIGN-v8-stage-order-language-2026-12-05.md)
