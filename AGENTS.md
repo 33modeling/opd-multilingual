@@ -300,3 +300,48 @@ for you:      <what needs a human, one line each; or "nothing">
 
 Keep your own table of checks (time and box numbers) in your notes or in the reports themselves, never in a file
 below the work directory.
+
+## 9. Results report (you run it and send the numbers)
+
+The human does not log in to read results. Producing the report file and sending its content is your task.
+
+When:
+- whenever the human asks for results or numbers;
+- at a check where a block moved into `finished (N stages)` since your last results report, at most once every
+  6 hours;
+- at `ALL DONE`, once.
+
+How (CPU only, starts nothing on GPUs, safe to repeat; never two at the same time; it may take several minutes):
+1. `bash scripts/grid/run.sh report`. It runs the registered analyses, the diagnosis, the tables by task and domain,
+   `status --full` and the record checks, rewrites `runs-grid/analysis/`, and writes a new file
+   `$OPD_WORK/logs/grid-report-<host>-<UTC time>.txt` (`grid-report-latest.txt` points to it). Do not set
+   `OPD_REPORT_TO` or any other variable.
+2. List its parts: `grep -n "^== " <file>`. Read the parts you send with `sed -n '<from>,<to>p' <file>`; do not
+   print the whole file.
+3. Send, in this order: the first line of the file (time, host, code); the box lines of its `== status` part; from
+   `== analysis` every registered hypothesis line with its estimate, interval or p-value and its verdict word, per
+   design (v3 to v13) that has finished runs; the tables by task and by domain only when asked (they are marked
+   exploratory in the file: keep that word).
+
+Rules for the results you send:
+- Copy numbers, test lines and verdict words exactly as the file prints them, with the file path next to them. Never
+  compute a mean, a difference or a percentage yourself, and never round.
+- A value the file prints as missing stays missing: write the word it prints (`incomplete`, `not run`, `-`). Do not fill it from the
+  status screen, from an older report or from a log.
+- Do not judge the outcome ("the method works", "the hypothesis failed"). The file states each registered test and
+  its verdict; you pass them on.
+- Say which runs the numbers cover: copy the done/total counts from the title or status part of the same file. A
+  table from a half-finished stage is labelled as such.
+- If the command fails or the file lacks the results part, copy the error lines and the command's last 20 lines.
+  Do not rerun it more than once, and change nothing to make it pass.
+
+What a results report looks like:
+
+```
+results <first line of the file> · file <path>
+covers:   <box line of the status part, as printed>
+<design>: <hypothesis line as printed, with its verdict>
+...
+missing:  <hypotheses printed as incomplete or not run, or "none">
+errors:   <"(analysis failed, rc N)" lines and the like, or "none">
+```
