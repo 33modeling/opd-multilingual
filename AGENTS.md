@@ -192,7 +192,7 @@ in section 6.
 | Status shows | Meaning | Do |
 |---|---|---|
 | `finish ... · N nodes, G GPUs working`, FAILED 0, no attention block (WAITING may be large) | running normally | nothing; report counts when asked |
-| attention: `restarting · ...` | failed once or node went silent; the next free worker resumes it from its last checkpoint | nothing; note it; check again later |
+| attention: `restarting · ...` | failed once or node went silent; the next free worker resumes it: a training from its last saved update, an evaluation or teacher sampling from its saved responses (section 8.1) | nothing; note it; check again later |
 | attention: `STOPPED · <error>` (FAILED ≥ 1) | failed 2 times; skipped by all workers; tasks that depend on it never start | read `runs-grid/.failures/<key>.json` and the worker log; apply the `retry-failed` rule of section 5, otherwise report |
 | attention: `hung? no progress record for over 30 min` | task is probably stuck | read the last lines of that node's worker log and report; do not kill the worker |
 | nodes: `silent >30 min (names)` | that node's workers are gone; its tasks are taken over by other workers after 15 minutes without a lease heartbeat | if it is this node, apply the start rule of section 5; otherwise report the node names |
@@ -220,14 +220,83 @@ Write short, in this order. Copy numbers and error text exactly as printed; give
 
 ## 8. Watching over hours (a monitor that checks again and again)
 
-Live workers do not mean the run advances (12-16: a monitor reported another experiment "normal" for 21 hours while
-one task was started over 30 times, and reported this kind of queue as stopped while preparation was advancing). At
-every check:
+Live workers do not mean the run advances. On 12-16 a monitor reported another experiment "normal" for 21 hours
+while one task was started over 30 times, and reported this kind of queue as stopped while preparation was
+advancing. In this repository the same weakness existed (bug board OPD-RESUME-001): an evaluation or a teacher
+sampling of several hours had no save point. Since commit `df79ca8` (2026-12-17) these tasks save and continue (8.1).
+The rules of 8.2 to 8.5 stay in force: they are how the next case of this kind is caught on the first day.
 
-1. Write down the time and the box numbers (DONE, RUNNING, FAILED) and compare them with the previous check.
-2. Read `needs attention` every time and report every line in it, also when nothing failed.
+### 8.1 What continues after a node stops
+
+| Task | What is saved, and when | Where (in `runs-grid/grid/<task id>/`) | Lost at a stop |
+|---|---|---|---|
+| training | the state after every update: `latest.next.json` first, then `latest.pt`, then `latest.json` | `latest.pt` + `latest.json` | the update that was running; a kill between the files loses nothing |
+| evaluation (every kind) | finished responses, about once an hour and at once on SIGTERM/SIGINT | `<name>.partial.jsonl` | nothing on a stop signal; up to one hour on a hard kill |
+| teacher-target sampling (preparation) | the same | `<name>.partial.jsonl` | the same |
+
+The partial file is removed by the task when its result is written, so a finished task has none. A start that
+continues prints `sampling continues: N of M responses were saved before the restart` in the worker log
+(`$OPD_WORK/logs/queue-<host>-gpu<ids>.log`). In `status --full` a running task shows `update N of M` or
+`answered N of M`; after a continued start `answered` begins at the saved number, not at 0. A stored response is
+used only when prompt, seed, sampler settings, network and adapter are the same, so a continued task gives the same
+rows as an uninterrupted one. `OPDGRID_SAVE_SECONDS` is the save interval (3600); do not set it.
+
+### 8.2 Before the first check
+
+1. `git merge-base --is-ancestor df79ca8 HEAD; echo $?` in the checkout prints `0` when this code has the
+   continue-after-stop change. Any other number: report "this checkout is older than df79ca8"; do not pull.
+2. `status --full` health: `runs code X, this checkout is Y` names nodes on another commit. A node on code older
+   than `df79ca8` starts a long evaluation or teacher sampling from its first response after every stop. Report those
+   nodes at once; updating them is the human's step.
+
+### 8.3 At every check
+
+Check every 30 to 60 minutes with `bash scripts/grid/run.sh status`; use `status --full` when a rule below asks for
+it. Read logs with `tail -n 50` or `grep`, never whole.
+
+1. Write down the time, the box numbers (DONE, RUNNING, FAILED, WAITING) and the preparation line (`N of M done`).
+   Compare them with the previous check. While preparation is unfinished, the preparation number is the one that
+   moves; DONE may stay where it is.
+2. Read `needs attention` every time and copy every line, also when nothing failed.
 3. Nothing rose for 2 hours while tasks are running: do not report "normal" and do not report "stopped". Run
-   `bash scripts/grid/run.sh status --full`, read the progress of the running tasks and the last 50 lines of one running node's worker log
-   (`$OPD_WORK/logs/queue-<host>-gpu<ids>.log`). `done  <id>` lines or rising progress: slow but working, say how far. The same task id after
-   `start` again and again without `done`: report it as restarting, with the task id and the count.
-4. A report says what changed since the last check, not only what the screen shows now.
+   `status --full`, read the progress of the running tasks and the last 50 lines of one running node's worker log.
+   `done  <id>` lines or rising `update` / `answered` numbers: verdict `slow`, say how far.
+4. Count restarts yourself; this screen has no line for them: `grep -h "start <task id> (" $OPD_WORK/logs/queue-*.log | wc -l`
+   for a task that is running at two checks in a row on different nodes. Started 3 times or more without a `done`
+   line: verdict `restarting`. Then look for `sampling continues: N of M` after its last `start`. N higher than at
+   the earlier start: it keeps its work, nodes are only short-lived. No such line although the earlier start ran for
+   over an hour, or the same N twice: the task does not keep its work. Report it as a finding with the task id, the
+   start count and the log lines.
+5. A training that restarts is normal when its `update N` rises between checks. The same update after two more
+   starts: finding.
+6. A report says what changed since the previous check, not only what the screen shows now.
+
+### 8.4 The verdict of a check: one word, with its evidence
+
+| Verdict | Evidence you must have read in this session |
+|---|---|
+| `advancing` | DONE (or the preparation number, or the saved responses of every restarted task) is higher than at the previous check |
+| `slow` | DONE is the same for 2 hours or more, and the progress text of a running task rose; say from what to what |
+| `restarting` | the same task id started again since the previous check; say how often and whether its saved amount rose |
+| `stopped` | no node is working, or everything left is STOPPED or waits for a STOPPED task |
+| `not checked` | you could not read the screen, the log or the file; say which |
+
+Never write "normal", "fine" or "no problem" without the numbers of two checks next to it. One screen alone proves
+nothing: the 12-16 screen looked the same at every check.
+
+### 8.5 What a check report looks like
+
+```
+check <n> · <time KST> · code <commit> · previous check <time KST>
+box now:      <first box line as printed>
+box before:   DONE <n> RUNNING <n> FAILED <n> · preparation <n of m>
+verdict:      <one word of 8.4> · <the evidence, with numbers>
+attention:    <every line as printed, or "none">
+restarts:     <task id · starts since the previous check · saved before -> now, or "none">
+nodes:        <working / idle / silent names; nodes on another code version>
+done by me:   <command, node, time; or "nothing">
+for you:      <what needs a human, one line each; or "nothing">
+```
+
+Keep your own table of checks (time and box numbers) in your notes or in the reports themselves, never in a file
+below the work directory.
