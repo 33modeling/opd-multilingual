@@ -1883,7 +1883,7 @@ def v13_tasks(ctx, have=()):
 
 # ================================================================ design v14 (docs/DESIGN-v14-prescription-2026-12-18.md)
 V14_CLASSES = ("low", "high", "math", "code")
-V14_SOLO = ("v14-teacher",)    # evaluation-only block: every task is its own experiment (status)
+V14_SOLO = ("v14-teacher", "v14-temp")    # evaluation-only blocks: every task is its own experiment (status)
 V14_FIRST = ("rkl_sample", "rl+gpu")
 V14_SECOND = ("rkl_sample", "rl")
 V14_BUDGET = ("rkl_sample", "rkl_sample")   # the relay whose stage-2 GPU-seconds the RLVR stage 2 runs stop at
@@ -1912,7 +1912,11 @@ def v14_teacher_evals(cfg):
     V = cfg.get("v14")
     if not V:
         return []
-    return [{"teacher": V["teacher"], "condition": "T-def", "unit": u} for u in v14_units(cfg)]
+    out = [{"teacher": V["teacher"], "condition": "T-def", "unit": u} for u in v14_units(cfg)]
+    E = V.get("teacher_language")   # addition E: the teacher with the English-reasoning prompt (manipulation check)
+    if E:
+        out += [{"teacher": V["teacher"], "condition": E["condition"], "unit": u} for u in E["units"]]
+    return out
 
 
 def v14_relay_id(second, student, teacher, unit, seed, first):
@@ -1968,8 +1972,9 @@ def v14_runs(cfg):
 
     def add(block, arm, group, s, u, seed, **extra):
         opd = extra.pop("opd_run", False)
+        condition = extra.pop("condition", "T-def")
         out.append({"block": block, "arm": arm, "method": "opd" if opd else "rl",
-                    "objective": "rkl_sample" if opd else None, "condition": "T-def" if opd else None,
+                    "objective": "rkl_sample" if opd else None, "condition": condition if opd else None,
                     "student": s, "teacher": T if opd else None, "unit": u, "seed": seed,
                     "language": u.startswith("mgsm-"), "group": group, **extra})
 
@@ -2006,12 +2011,43 @@ def v14_runs(cfg):
                         add("v14-relay", f"{first}>{second}", "main", s, u, seed, opd_run=second != "rl",
                             start=v14_run_id(stage1), variant=f"+after-{first}", first=first, second=second,
                             sequence=f"{first}>{second}", **extra)
+    E = V.get("teacher_language")   # addition E: the same reverse-KL OPD with the teacher reasoning in English
+    if E:
+        if E["condition"] != "T-en":
+            raise ValueError("v14.teacher_language.condition: only T-en (the English-reasoning teacher prompt)")
+        for s in E["students"]:
+            for u in E["units"]:
+                if u not in V["units"]["low"] + V["units"]["high"]:
+                    raise ValueError(f"v14.teacher_language: {u} is not a v14 MGSM unit")
+                for seed in E["seeds"]:
+                    if ("rkl_sample", s, u, seed) not in {(a["arm"], a["student"], a["unit"], a["seed"]) for a in out}:
+                        raise ValueError(f"v14.teacher_language: no v14 rkl control for {s} {u} s{seed}")
+                    add("v14-ten", "rkl_ten", "ten", s, u, seed, opd_run=True, condition=E["condition"],
+                        start=f"handoff/{tag(s)}/s{seed}", variant="",
+                        control=v4_arm_id("opd", s, T, u, seed, objective="rkl_sample"))
+    L = V.get("long")   # addition D: RLVR with the long rollout cap against the grid cap, new pairs on mgsm-bn
+    if L:
+        if not L.get("variant"):
+            raise ValueError("v14.long.variant is empty")
+        seen = set()
+        for G in L["groups"]:
+            for s in G["students"]:
+                for seed in G["seeds"]:
+                    if (s, seed) in seen:
+                        raise ValueError(f"v14.long: {s} at seed {seed} is listed twice")
+                    seen.add((s, seed))
+                    h = f"handoff/{tag(s)}/s{seed}"
+                    add("v14-long", "rl_cap", "long", s, L["unit"], seed, start=h, variant="")
+                    add("v14-long", "rl_len", "long", s, L["unit"], seed, start=h, variant=L["variant"],
+                        rollout_max_new=int(L["rollout_max_new"]), control=v4_arm_id("rl", s, None, L["unit"], seed))
     return out
 
 
 def v14_run_id(a):
     if a["block"] == "v14-relay":
         return v14_relay_id(a["second"], a["student"], a["teacher"], a["unit"], a["seed"], a["first"])
+    if a["method"] == "opd" and a["condition"] != "T-def":   # addition E: opd/S/T/T-en+rkl_sample/u/s<seed>
+        return f"opd/{tag(a['student'])}/{tag(a['teacher'])}/{a['condition']}+{a['objective']}/{a['unit']}/s{a['seed']}"
     return v4_arm_id(a["method"], a["student"], a["teacher"], a["unit"], a["seed"], objective=a["objective"],
                      variant=a["variant"])
 
@@ -2028,6 +2064,64 @@ def v14_start_evals(cfg):
             for u in V["units"][c]]
     if V.get("small"):
         out += [(s, seed, u) for s in V["small"]["students"] for seed in V["small"]["seeds"] for u in v14_units(cfg)]
+    N = V.get("new_seeds")   # addition A: mgsm-en at the new seeds, the reference of the resource check (D2)
+    if N:
+        out += [(s, seed, "mgsm-en") for s in V["students"] for seed in N["seeds"] if seed in V["seeds"]]
+    L = V.get("long")   # addition D: the start of every long-cap pair (its RLVR drift is measured against it)
+    if L:
+        out += [(s, seed, L["unit"]) for G in L["groups"] for s in G["students"] for seed in G["seeds"]]
+    return out
+
+
+def v14_seed_tasks(ctx, have):
+    """Addition A: the grid preparation at the new seeds of v14.new_seeds (as design v6): 30B-A3B targets on the F
+    items of the nine grid units and one handoff SFT per listed student (the grid handoff plan). Seeds already used
+    by any earlier design are refused."""
+    cfg = ctx.cfg
+    N = (cfg.get("v14") or {}).get("new_seeds")
+    if not N:
+        return []
+    g, T, e = cfg["grid"], cfg["teacher_targets"], cfg["estimates_hours"]
+    ht = g["handoff_teacher"]
+    taken = {int(x.split("/s")[-1]) for x in have if x.startswith("handoff/") and "/s" in x}
+    if set(N["seeds"]) & taken:
+        raise ValueError(f"v14.new_seeds {sorted(set(N['seeds']) & taken)} have a handoff already (not new seeds)")
+    out = []
+    for seed in N["seeds"]:
+        for u in g["units"]:
+            items = cfg["splits"]["mgsm" if u.startswith("mgsm-") else "mathcode"]["F"]
+            out.append(task(f"targets/{tag(ht)}/{u}/s{seed}", "v14-seed-setup", "teacher_targets",
+                            hours=e["teacher_per_1000_responses"] * items * T["samples"] / 1000 * size_factor(cfg, ht),
+                            teacher=ht, unit=u, seed=seed))
+        for s in N["students"]:
+            out.append(task(f"handoff/{tag(s)}/s{seed}", "v14-seed-setup", "train",
+                            deps=[f"targets/{tag(ht)}/{u}/s{seed}" for u in g["units"]],
+                            hours=e["sft_32x8"] * size_factor(cfg, s) * cfg["train"]["handoff"]["updates"] / 32,
+                            plan="handoff", student=s, seed=seed, units=g["units"]))
+    return out
+
+
+def v14_temp_probes(cfg):
+    """Addition C: [{arm, student, unit, seed, adapter, id, temperatures}] for the temperature probes of finished grid
+    adapters (forward KL = opd/S/T/T-def, reverse KL = opd/S/T/T-def+rkl_sample, RLVR = rl/S), id <adapter>/temp."""
+    P = (cfg.get("v14") or {}).get("temperature")
+    if not P:
+        return []
+    T, out = P["teacher"], []
+    for s in P["students"]:
+        if model_size(T) <= model_size(s):
+            raise ValueError(f"v14.temperature: teacher {T} is not larger than {s}")
+        for u in cfg["grid"]["units"]:
+            for seed in P["seeds"]:
+                for arm, temps in P["arms"].items():
+                    if not temps or any(not 0 < float(x) <= 1 for x in temps) or len(set(temps)) != len(temps):
+                        raise ValueError(f"v14.temperature.arms.{arm}: temperatures in (0, 1], each once")
+                    adapter = {"fkl": f"opd/{tag(s)}/{tag(T)}/T-def/{u}/s{seed}", "rl": v4_arm_id("rl", s, None, u, seed),
+                               "rkl_sample": v4_arm_id("opd", s, T, u, seed, objective="rkl_sample")}.get(arm)
+                    if adapter is None:
+                        raise ValueError(f"v14.temperature.arms: {arm!r}")
+                    out.append({"arm": arm, "student": s, "unit": u, "seed": seed, "adapter": adapter,
+                                "id": f"{adapter}/temp", "temperatures": [float(x) for x in temps]})
     return out
 
 
@@ -2070,6 +2164,9 @@ def v14_tasks(ctx, have=()):
     def lang(u):
         return {"language": True} if u.startswith("mgsm-") else {}
 
+    for t in v14_seed_tasks(ctx, ids):   # addition A: targets and handoffs of the new seeds
+        new(t["id"])
+        out.append(t)
     for s, seed, u in v14_start_evals(cfg):
         h, id = f"handoff/{tag(s)}/s{seed}", f"start/{tag(s)}/s{seed}/{u}"
         if h not in ids:
@@ -2085,6 +2182,15 @@ def v14_tasks(ctx, have=()):
                         teacher=x["teacher"], role="teacher", condition=x["condition"], unit=u, samples=E["samples"],
                         hours=eval_hours(cfg, x["teacher"], u, E["samples"],
                                          eval_items(ctx, u, E.get("limit_per_set"))), **lang(u)))
+    P = V.get("temperature")
+    for x in v14_temp_probes(cfg):   # addition C: finished grid adapters at several temperatures
+        s, u = x["student"], x["unit"]
+        if x["adapter"] not in ids:
+            raise ValueError(f"v14.temperature: {x['adapter']} is not in the queue (the probes read finished grid runs)")
+        n = int(P["samples"]) * len(x["temperatures"])
+        out.append(task(new(x["id"]), "v14-temp", "eval", deps=[x["adapter"]], student=s, adapter=x["adapter"],
+                        unit=u, probe=True, temperatures=x["temperatures"], samples=int(P["samples"]),
+                        hours=eval_hours(cfg, s, u, n, eval_items(ctx, u, E.get("limit_per_set"))), **lang(u)))
     opd_hours = lambda s: (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, T)) \
         * tr["opd"]["updates"] / 128  # noqa: E731
     for a in v14_runs(cfg):
@@ -2099,6 +2205,10 @@ def v14_tasks(ctx, have=()):
         if opd:
             hours = opd_hours(s)
             extra["objective"] = a["objective"]
+        elif a.get("rollout_max_new"):   # addition D: the grid RLVR plan with a longer rollout cap
+            hours = e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128 \
+                * a["rollout_max_new"] / cfg["lengths"]["rollout"]
+            extra["rollout_max_new"] = a["rollout_max_new"]
         elif a.get("gpu_source"):   # stops at the GPU-seconds of an OPD run: plan that run's estimate
             hours = opd_hours(s) * gpus_for(cfg, s, T) / gpus_for(cfg, s)
             extra["rollout_budget"] = None
@@ -2755,15 +2865,21 @@ def run_probe(ctx, t, out):
     load_adapter(complete["adapter"], runtime, sha256=complete["adapter_sha256"])
     problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
     passes = {}
-    for name in V13_PROBE_PASSES:
+    # design v14 addition C: one pass per temperature (p["samples"] responses per item, logits / T), named t<T>
+    plan = [(f"t{x:g}", None, float(x)) for x in p["temperatures"]] if p.get("temperatures") else \
+        [(name, name == "greedy", None) for name in V13_PROBE_PASSES]
+    samples = int(p.get("samples") or 1) if p.get("temperatures") else 1
+    for name, greedy, temperature in plan:
         file = f"probe-{name}"
         if not (out / f"{file}.json").exists():
-            evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=1,
+            more = {"temperature": temperature} if temperature is not None else {"greedy": greedy}
+            evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=samples,
                      max_new=task_max_new(cfg, "eval", p), out_dir=out, name=file, executor=ctx.executor,
                      identifier=ctx.identifier, batch_seqs=cfg["runtime"]["sample_batch"], ks=(1,),
-                     greedy=name == "greedy", stats=True,
+                     stats=True, **more,
                      meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"], "decoding": name,
-                           "policy_hash": complete["final_policy_hash"]})
+                           "policy_hash": complete["final_policy_hash"],
+                           **({"temperature": temperature} if temperature is not None else {})})
         c = _read(out / f"{file}.json")["combined"]
         rows = read_rows(out / f"{file}.rows.jsonl.gz")
         n = sum(r["tokens"] for r in rows)
@@ -2774,10 +2890,11 @@ def run_probe(ctx, t, out):
                         **{k: (sum(r[k] * r["tokens"] for r in rows) / n if n else None)
                            for k in ("entropy", "logprob", "top1")},
                         "entropy_per_response": sum(r["entropy"] for r in rows) / len(rows) if rows else None,
-                        "rows_sha256": sha256_file(out / f"{file}.rows.jsonl.gz")}
+                        "rows_sha256": sha256_file(out / f"{file}.rows.jsonl.gz"),
+                        **({"temperature": temperature} if temperature is not None else {})}
         if p.get("language"):
             passes[name]["language"] = rows_language(out / f"{file}.rows.jsonl.gz")
-    return {"probe": True, "passes": passes, "items": len(problems), "samples": 1, "adapter_task": p["adapter"],
+    return {"probe": True, "passes": passes, "items": len(problems), "samples": samples, "adapter_task": p["adapter"],
             "policy_hash": complete["final_policy_hash"]}
 
 

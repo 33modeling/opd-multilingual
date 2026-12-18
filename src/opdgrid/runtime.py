@@ -167,11 +167,15 @@ class Runtime:
 
     # ------------------------------------------------------------ sampling
     @torch.no_grad()
-    def sample(self, network, prompts, seeds, *, max_new, greedy=False, batch_seqs=32, stats=False):
+    def sample(self, network, prompts, seeds, *, max_new, greedy=False, batch_seqs=32, stats=False, temperature=None):
         """One response per (prompt, seed). Returns [{response_ids, truncated}] in input order.
         stats (design v13 probe): every row also carries entropy (mean entropy in nats of the next-token
         distribution at the produced positions), logprob (mean log-probability of the produced tokens) and top1
-        (mean probability of the most likely token); the produced tokens are the same with and without stats."""
+        (mean probability of the most likely token); the produced tokens are the same with and without stats.
+        temperature (design v14 temperature probe): the logits are divided by it before sampling, and the stats are
+        those of the distribution sampled from; None (every earlier call) leaves the logits as they are."""
+        if temperature is not None and not 0 < float(temperature):
+            raise ValueError("temperature must be positive")
         from transformers import DynamicCache
 
         if len(prompts) != len(seeds):
@@ -208,16 +212,17 @@ class Runtime:
             for _ in range(max_new):
                 if not torch.isfinite(logits).all():
                     raise RuntimeError("nonfinite logits during sampling")
+                drawn = logits if temperature is None else logits / float(temperature)
                 if greedy:
-                    token = logits.argmax(-1)
+                    token = drawn.argmax(-1)
                 else:
-                    noise = torch.stack([torch.rand(logits.shape[-1], generator=generators[r], device=device)
+                    noise = torch.stack([torch.rand(drawn.shape[-1], generator=generators[r], device=device)
                                          for r in alive])
                     exponential = -torch.log(noise.clamp_min(1e-20))
                     gumbel = -torch.log(exponential.clamp_min(1e-20))
-                    token = (logits.log_softmax(-1) + gumbel).argmax(-1)
+                    token = (drawn.log_softmax(-1) + gumbel).argmax(-1)
                 if stats:
-                    logp = logits.double().log_softmax(-1)
+                    logp = drawn.double().log_softmax(-1)
                     prob = logp.exp()
                     entropy = (-(prob * logp).sum(-1)).tolist()
                     chosen = logp.gather(-1, token[:, None])[:, 0].tolist()

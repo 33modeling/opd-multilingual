@@ -91,6 +91,7 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v13-long-curve", "v13 long cap curve", "held-out curves"),
           ("v13-relay", "v13 relay 1.7B", "tasks (training + its evaluation)"),
           ("v13-relay-curve", "v13 relay curve", "held-out curves"),
+          ("v14-seed-setup", "v14 new-seed setup", "tasks (30B-A3B targets, handoff SFT)"),
           ("v14-setup", "v14 new-unit starts", "evaluations"),
           ("v14-teacher", "v14 teacher eval", "evaluations"),
           ("v14-rkl", "v14 reverse-KL OPD", "tasks (training + its evaluation)"),
@@ -99,6 +100,9 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v14-gpu-curve", "v14 equal GPU-h curve", "held-out curves"),
           ("v14-relay", "v14 relay stage 2", "tasks (training + its evaluation)"),
           ("v14-relay-curve", "v14 relay curve", "held-out curves"),
+          ("v14-temp", "v14 temperature probe", "evaluations"),
+          ("v14-ten", "v14 rKL T-en teacher", "tasks (training + its evaluation)"),
+          ("v14-long", "v14 long cap bn", "tasks (training + its evaluation)"),
           ("v11-think-setup", "v11 thinking setup", "tasks (thinking-mode targets, handoff SFT, start evaluation)"),
           ("v11-family-setup", "v11 Qwen2.5 setup", "tasks (Qwen2.5 7B targets, handoff SFT, start evaluation)"),
           ("v11-small-setup", "v11 0.6B start", "evaluations"),
@@ -1178,7 +1182,7 @@ def experiments(recs):
 
 
 UNIT = "one experiment run"
-SOLO_BLOCKS = ("v13-teacher", "v13-probe", "v14-teacher")   # evaluation-only blocks (grid.V13_SOLO, V14_SOLO)
+SOLO_BLOCKS = ("v13-teacher", "v13-probe", "v14-teacher", "v14-temp")   # evaluation-only blocks (grid.V13_SOLO, V14_SOLO)
 
 
 def compact(model, *, root=None, width=None):

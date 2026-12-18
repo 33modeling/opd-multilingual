@@ -30,7 +30,7 @@ def network(runtime, role):
 
 
 def generate(runtime, problems, *, role, condition="T-def", samples, max_new, seed_fn, executor=None,
-             identifier=None, batch_seqs=32, keep_ids=False, greedy=False, stats=False, partial=None):
+             identifier=None, batch_seqs=32, keep_ids=False, greedy=False, stats=False, partial=None, temperature=None):
     """runtime.thinking (design v11, set per task by Context.runtime): prompts are rendered with thinking on and
     the answer part of each response is scored (records.response_rows).
     greedy / stats (design v13 probe): argmax decoding; entropy, logprob and top1 of runtime.sample in every row.
@@ -45,7 +45,8 @@ def generate(runtime, problems, *, role, condition="T-def", samples, max_new, se
             owners.append((problem, j))
     started = time.monotonic()
     with network(runtime, role) as model:
-        more = {**({"greedy": True} if greedy else {}), **({"stats": True} if stats else {})}
+        more = {**({"greedy": True} if greedy else {}), **({"stats": True} if stats else {}),
+                **({"temperature": float(temperature)} if temperature is not None else {})}
         if partial is None:
             outputs = runtime.sample(model, prompts, seeds, max_new=max_new, batch_seqs=batch_seqs, **more)
         else:
@@ -63,11 +64,12 @@ def generate(runtime, problems, *, role, condition="T-def", samples, max_new, se
 
 
 def evaluate(runtime, problems, *, role, eval_seed, samples, max_new, out_dir, name, executor=None, identifier=None,
-             batch_seqs=32, ks=(1,), meta=None, condition=None, greedy=False, stats=False):
+             batch_seqs=32, ks=(1,), meta=None, condition=None, greedy=False, stats=False, temperature=None):
     """condition (design v13 teacher evaluation, role "teacher"): the teacher prompt; greedy / stats: design v13
-    probe. Left out, the call is the one of every earlier design."""
+    probe; temperature: design v14 temperature probe (logits / temperature). Left out, the call is the one of every
+    earlier design."""
     more = {**({"condition": condition} if condition else {}), **({"greedy": True} if greedy else {}),
-            **({"stats": True} if stats else {})}
+            **({"stats": True} if stats else {}), **({"temperature": temperature} if temperature is not None else {})}
     partial = Path(out_dir) / f"{name}.partial.jsonl"
     rows, seconds = generate(runtime, problems, role=role, partial=partial, samples=samples, max_new=max_new, executor=executor,
                              identifier=identifier, batch_seqs=batch_seqs,

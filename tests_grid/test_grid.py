@@ -4005,8 +4005,10 @@ def test_v13_registered_tests_families_and_completeness_on_synthetic_records(tmp
 
 # ================================================================ design v14 (docs/DESIGN-v14-prescription-2026-12-18.md)
 V14_CONFIGS = V13_CONFIGS + ",configs/v14.json"
-V14_BLOCKS = {"v14-setup": 216, "v14-teacher": 9, "v14-rkl": 432, "v14-rkl-curve": 24, "v14-gpu": 432,
-              "v14-gpu-curve": 24, "v14-relay": 144, "v14-relay-curve": 72}
+V14_BLOCKS = {"v14-seed-setup": 112, "v14-setup": 496, "v14-teacher": 11, "v14-temp": 540, "v14-rkl": 864,
+              "v14-rkl-curve": 72, "v14-gpu": 864, "v14-gpu-curve": 72, "v14-relay": 432, "v14-relay-curve": 216,
+              "v14-ten": 144, "v14-long": 192}
+V14_NEW_SEEDS = (581, 591, 601, 611, 621, 631, 641, 651)
 V14_UNITS = ("mgsm-th", "mgsm-sw", "mgsm-es", "mgsm-zh", "prealgebra", "counting_and_probability", "geometry",
              "kc-leetcode", "kc-taco")
 
@@ -4070,33 +4072,72 @@ def test_v14_registered_queue_counts_ids_dependencies_and_plans(tmp_path):
     mine = [t for t in tasks if t["block"].startswith("v14")]
     assert dict(Counter(t["block"] for t in mine)) == V14_BLOCKS
     order = list(dict.fromkeys(t["block"].replace("-curve", "") for t in mine))
-    assert order == ["v14-setup", "v14-teacher", "v14-rkl", "v14-gpu", "v14-relay"]
+    assert order == ["v14-seed-setup", "v14-setup", "v14-teacher", "v14-temp", "v14-rkl", "v14-gpu", "v14-relay",
+                     "v14-ten", "v14-long"]
     assert tuple(v14_units(ctx.cfg)) == V14_UNITS
     older = {t["id"] for t in tasks if not t["block"].startswith(("v14", "v11"))}
     assert by["start/8b/s87/geometry"]["block"] == "v14-setup" and by["start/8b/s87/geometry"]["deps"] == ["handoff/8b/s87"]
     assert by["start/8b/s501/geometry"]["block"] == "v14-setup" and by["start/0.6b/s571/kc-taco"]["block"] == "v14-setup"
     assert "start/8b/s501/kc-taco" not in by and "start/0.6b/s501/mgsm-es" not in by
     T = v14_teacher_evals(ctx.cfg)
-    assert [x["unit"] for x in T] == list(V14_UNITS)
+    assert [x["unit"] for x in T] == list(V14_UNITS) + ["mgsm-th", "mgsm-sw"]
+    assert [x["condition"] for x in T][-2:] == ["T-en", "T-en"] and "teacher/30b-a3b/T-en/mgsm-sw" in by
     t = by["teacher/30b-a3b/T-def/mgsm-th"]
     assert t["kind"] == "eval" and t["deps"] == [] and t["params"]["role"] == "teacher" and t["params"]["language"]
     runs = v14_runs(ctx.cfg)
-    assert Counter(a["block"] for a in runs) == {"v14-rkl": 216, "v14-gpu": 216, "v14-relay": 72}
-    assert Counter(a["group"] for a in runs if a["block"] == "v14-rkl") == {"main": 144, "small": 72}
+    assert Counter(a["block"] for a in runs) == {"v14-rkl": 432, "v14-gpu": 432, "v14-relay": 216, "v14-ten": 72,
+                                                 "v14-long": 96}
+    assert Counter(a["group"] for a in runs if a["block"] == "v14-rkl") == {"main": 360, "small": 72}
     assert Counter(a["seed"] for a in runs if a["block"] == "v14-rkl" and a["group"] == "main") == {
-        87: 27, 97: 27, 117: 27, 127: 27, 501: 9, 511: 9, 521: 9, 531: 9}
+        **{s: 27 for s in (87, 97, 117, 127) + V14_NEW_SEEDS}, 501: 9, 511: 9, 521: 9, 531: 9}
+    # addition A: the new seeds are new (no earlier task used them) and get the grid preparation of design v6
+    older_seeds = {t["params"].get("seed") for t in tasks if not t["block"].startswith("v14")}
+    assert not older_seeds & set(V14_NEW_SEEDS)
+    setup = [t for t in mine if t["block"] == "v14-seed-setup"]
+    assert Counter(t["kind"] for t in setup) == {"teacher_targets": 72, "train": 40}
+    h = by["handoff/4b/s621"]
+    assert h["params"]["plan"] == "handoff" and h["deps"] == [f"targets/30b-a3b/{u}/s621" for u in
+                                                            ctx.cfg["grid"]["units"]]
+    assert by["start/4b/s621/geometry"]["deps"] == ["handoff/4b/s621"] and "handoff/14b/s651" in by
+    assert by["opd/8b/30b-a3b/T-def+rkl_sample/mgsm-sw/s651"]["deps"] == ["handoff/8b/s651"]
+    # addition E: the English-reasoning teacher, same plan as the rkl control
+    ten = by["opd/4b/30b-a3b/T-en+rkl_sample/mgsm-th/s631"]
+    ctl = by["opd/4b/30b-a3b/T-def+rkl_sample/mgsm-th/s631"]
+    assert ten["params"]["condition"] == "T-en" and ten["deps"] == ctl["deps"] and ten["gpus"] == ctl["gpus"]
+    assert {k: v for k, v in ten["params"].items() if k != "condition"} == \
+        {k: v for k, v in ctl["params"].items() if k != "condition"}
+    assert "opd/4b/30b-a3b/T-en+rkl_sample/mgsm-th/s631/curve" not in by
+    # addition D: long cap and grid cap on mgsm-bn, new pairs only
+    long_ = [a for a in runs if a["block"] == "v14-long"]
+    assert len({(a["student"], a["seed"]) for a in long_}) == 48 and {a["unit"] for a in long_} == {"mgsm-bn"}
+    assert not {(a["student"], a["seed"]) for a in long_} & {(s, seed) for s in ctx.cfg["v13"]["long"]["rl"]["students"]
+                                                            for seed in (87, 97, 117, 127, 501, 511, 521, 531)}
+    ln, cp = by["rl+len2048/14b/mgsm-bn/s581"], by["rl/14b/mgsm-bn/s581"]
+    assert ln["params"]["rollout_max_new"] == 2048 and "rollout_max_new" not in cp["params"]
+    assert ln["deps"] == cp["deps"] == ["handoff/14b/s581"] and by["rl/0.6b/mgsm-bn/s541"]["block"] == "v14-long"
+    assert by["start/0.6b/s541/mgsm-bn"]["block"] != "v14-setup"   # an earlier start evaluation is reused
+    # addition C: temperature probes of finished grid adapters
+    tp = by["opd/8b/30b-a3b/T-def/algebra/s97/temp"]
+    assert tp["block"] == "v14-temp" and tp["deps"] == ["opd/8b/30b-a3b/T-def/algebra/s97"]
+    assert tp["params"]["temperatures"] == [0.4, 0.6, 0.8, 1.0] and tp["params"]["samples"] == 2
+    assert by["rl/14b/mgsm-bn/s127/temp"]["params"]["temperatures"] == [1.0]
+    assert by["opd/0.6b/30b-a3b/T-def+rkl_sample/mbpp/s87/temp"]["kind"] == "eval"
     assert Counter(a["seed"] for a in runs if a["group"] == "small" and a["block"] == "v14-rkl") == {
         s: 9 for s in (87, 97, 117, 127, 541, 551, 561, 571)}
     # th and sw (trained by design v9 at seeds 501-531, students 0.6B-8B) run only at seeds no design used there
-    assert {a["seed"] for a in runs if a["unit"] in ("mgsm-th", "mgsm-sw")} == {87, 97, 117, 127, 541, 551, 561, 571}
+    assert {a["seed"] for a in runs if a["unit"] in ("mgsm-th", "mgsm-sw")} == \
+        {87, 97, 117, 127, 541, 551, 561, 571} | set(V14_NEW_SEEDS)
     assert not any(a["seed"] in (501, 511, 521, 531) and a["unit"] in ("mgsm-th", "mgsm-sw") for a in runs)
     assert not any(t["id"].startswith("rl+u128/") for t in mine)
     for a in runs:
         id = v14_run_id(a)
         t = by[id]
         assert t["params"]["snapshot_every"] == 25 and by[f"{id}/eval"]["deps"] == [id]
-        assert t["params"]["unit"] in V14_UNITS
+        assert t["params"]["unit"] in V14_UNITS or (a["block"] == "v14-long" and t["params"]["unit"] == "mgsm-bn")
         assert (f"{id}/curve" in by) == (a["group"] == "main" and a["unit"] in ("mgsm-th", "mgsm-sw"))
+        if a["block"] in ("v14-ten", "v14-long"):
+            assert t["deps"] == [a["start"]] and a["start"].startswith("handoff/")
+            continue
         assert bool(by[f"{id}/eval"]["params"].get("language")) == a["unit"].startswith("mgsm-")
         if a["block"] == "v14-gpu":
             assert t["deps"] == [a["start"], a["gpu_source"]] and t["params"]["rollout_budget"] is None
@@ -4115,14 +4156,17 @@ def test_v14_registered_queue_counts_ids_dependencies_and_plans(tmp_path):
             else:
                 assert t["deps"] == [a["start"]] and "gpu_budget" not in t["params"]
         else:
-            assert t["deps"] == [a["start"]] and a["start"].startswith("handoff/") and a["start"] in older
+            assert t["deps"] == [a["start"]] and a["start"].startswith("handoff/")
+            assert (a["start"] in older) == (a["seed"] not in V14_NEW_SEEDS)
+            assert a["seed"] not in V14_NEW_SEEDS or by[a["start"]]["block"] == "v14-seed-setup"
     assert by["opd/8b/30b-a3b/T-def+rkl_sample/mgsm-th/s87"]["gpus"] == 2
     assert by["opd/1.7b/30b-a3b/T-def+rkl_sample/geometry/s87"]["gpus"] == 1
     assert by["rl+gpu/8b/kc-taco/s127"]["gpus"] == 1
     assert "rl+after-rl+gpu/4b/mgsm-sw/s127" in by and "opd/1.7b/30b-a3b/T-def+rkl_sample+after-rkl_sample/mgsm-th/s87" in by
     assert by["rl+after-rkl_sample/8b/mgsm-th/s87"]["deps"] == [
         "opd/8b/30b-a3b/T-def+rkl_sample/mgsm-th/s87", "opd/8b/30b-a3b/T-def+rkl_sample+after-rkl_sample/mgsm-th/s87"]
-    assert not any(k in t["params"] for t in mine for k in ("reward", "probe", "thinking", "lr_select", "match_gpu"))
+    assert not any(k in t["params"] for t in mine for k in ("reward", "thinking", "lr_select", "match_gpu"))
+    assert all((t["block"] == "v14-temp") == bool(t["params"].get("probe")) for t in mine)
     # plans (finished runs faked): rl+gpu = the v6 RLVR plan with up to 512 steps and the GPU-time stop
     fake = lambda id: {"adapter": f"/a/{id}", "adapter_sha256": "0" * 64}  # noqa: E731
     ctx.complete = fake
@@ -4151,7 +4195,7 @@ def test_v14_registered_queue_counts_ids_dependencies_and_plans(tmp_path):
     assert "gpu_budget" not in o
     d = dry_run(Context(load_config(V14_CONFIGS, {"paths": {"runs": str(tmp_path / "d")}}), root="."))
     hours = sum(h for b, (n, h) in d["blocks"].items() if b.startswith("v14"))
-    assert 1100 < hours < 1200, hours
+    assert 3500 < hours < 3620, hours
 
 
 def test_v14_gpu_budget_reads_the_source_run_and_the_unit_stops_at_it(tmp_path):
@@ -4205,11 +4249,16 @@ def test_v14_gpu_budget_reads_the_source_run_and_the_unit_stops_at_it(tmp_path):
         train.start_adapter, train.save_adapter = real
 
 
+_EN_WORDS = {"the", "and", "is", "of", "to", "a", "in", "how", "many", "what", "does", "he", "she", "her", "his"}
+
+
 class _V14Identifier:
-    """Stub labels for the synthetic v14 responses: Swahili when the sentence carries 'habari', English when most
-    letters are ASCII, else another language."""
+    """Stub labels for the synthetic v14 responses and the E_u questions: among mostly-ASCII sentences, English when
+    the sentence carries a common English word and Swahili otherwise; another language for other scripts."""
     def predict(self, text):
-        if "habari" in text.lower():
+        words = set("".join(c if c.isalpha() else " " for c in text.lower()).split())
+        letters = [c for c in text if c.isalpha()]
+        if letters and sum(c.isascii() for c in letters) / len(letters) > 0.5 and not words & _EN_WORDS:
             return "sw"
         letters = [c for c in text if c.isalpha()]
         return "en" if letters and sum(c.isascii() for c in letters) / len(letters) > 0.5 else "xx"
@@ -4218,6 +4267,26 @@ class _V14Identifier:
 class _V14NoIdentifier:
     def predict(self, text):
         raise FileNotFoundError("lid.176.bin")
+
+
+class _V14Glot(_V14Identifier):
+    """Second identifier for the synthetic records: the same labels, except that it calls a Swahili sentence with
+    'mbili' English when `disagree` is set (so the two identifiers give different sw values)."""
+    def __init__(self, disagree=False):
+        self.disagree = disagree
+
+    def predict(self, text):
+        if self.disagree and "mbili" in text.lower():
+            return "en"
+        return super().predict(text)
+
+
+def _v14_ctx(over, glot=None, configs=None):
+    """A context on the registered configs with the synthetic second identifier (addition B)."""
+    from opdgrid.grid import Context, load_config
+    ctx = Context(load_config(configs or V14_CONFIGS, over), root=".")
+    ctx.__dict__["_v14_glot"] = (glot if glot is not None else _V14Glot(), {"status": "ok"})
+    return ctx
 
 
 def _v14_synthetic(ctx, tasks, rng, effects):
@@ -4229,16 +4298,20 @@ def _v14_synthetic(ctx, tasks, rng, effects):
     from opdgrid.v14 import ARM_POINT
     from opdgrid.util import write_json
     point_of = {f"{v14_run_id(a)}/eval": ARM_POINT[a["arm"]] for a in v14_runs(ctx.cfg)}
+    point_of_run = {k[:-len("/eval")] for k in point_of}
     cls = {u: c for c, us in ctx.cfg["v14"]["units"].items() if isinstance(us, list) for u in us}
-    teacher_items = {}
+    cls["mgsm-bn"] = "bn"
+    teacher_items, en_items = {}, {}
     for t in tasks:
         if t["kind"] != "eval" or t["params"].get("curve"):
             continue
         p = t["params"]
         u = p.get("unit")
         if t["block"] == "v14-teacher":
-            point = "teacher"
-        elif t["id"].startswith("start/") and (u in cls or u == "mgsm-en"):
+            point = "teacher_en" if "/T-en/" in t["id"] else "teacher"
+        elif t["id"].startswith("start/") and (u in cls or u in ("mgsm-en", "mgsm-bn")) and \
+                (u != "mgsm-bn" or t["block"].startswith("v14") or f"rl/{t['id'].split('/')[1]}/mgsm-bn/"
+                 f"{t['id'].split('/')[2]}" in point_of_run):
             point = "start"
         elif t["id"] in point_of:
             point = point_of[t["id"]]
@@ -4249,6 +4322,7 @@ def _v14_synthetic(ctx, tasks, rng, effects):
         items = [f"{u}:{k}" for k in range(32)]
         if u not in teacher_items:
             teacher_items[u] = {x: float(rng.random() < 0.6) for x in items}
+            en_items[u] = {x: rng.random() for x in items}   # how strongly the English-reasoning teacher moves an item
         rows = []
         for x in items:
             for sample in range(2):
@@ -4258,6 +4332,8 @@ def _v14_synthetic(ctx, tasks, rng, effects):
                     ok = float(rng.random() < e["acc"] / 100)
                 r = e.get("r")
                 english = r is not None and rng.random() * 100 > r
+                if r is not None and point in ("teacher_en", "rkl_ten") and e.get("follow", True):
+                    english = en_items[u][x] > (0.4 if point == "teacher_en" else 0.7)
                 if u == "mgsm-th":
                     text = ("The total is twelve apples." if english else "แอปเปิ้ล") + "\n#### 12"
                 elif u == "mgsm-sw":
@@ -4277,21 +4353,27 @@ def _v14_synthetic(ctx, tasks, rng, effects):
                                          "combined": {"acc": e["acc"] / 100, "strict_acc": e["strict"] / 100}})
 
 
-def _v14_effects_with(rlg_acc=-0.1, small_gap=5., relay_r_rlg=80., low_start_format=90.):
+def _v14_effects_with(rlg_acc=-0.1, small_gap=5., relay_r_rlg=80., low_start_format=90., long_gain=25., ten_shift=10.,
+                      ten_follow=True):
     """The written effects: rkl and rlg within a few tenths of a point on accuracy (rlg_acc = rlg - rkl), rkl
     small_gap pp higher for 0.6B, rlg lower r on the low units only and a higher answer-line share and strict
     accuracy on math; the relay keeps both (relay_r_rlg = r after RLVR twice on the low units); low_start_format =
     the start answer-line share on the low units."""
     def effects(point, cls, small, rng):
         n = lambda s=0.3: rng.gauss(0, s)  # noqa: E731
-        base = {"en": 80., "low": 60., "high": 75., "math": 70., "code": 55.}[cls]
-        acc = {"start": base, "teacher": 85., "rkl": base + 3, "rlg": base + 3 + rlg_acc,
-               "rkl>rl": base + 3.5, "rkl>rkl": base + 3.3, "rlg>rl": base + 3.2}[point] + n()
+        base = {"en": 80., "low": 60., "high": 75., "math": 70., "code": 55., "bn": 55.}[cls]
+        acc = {"start": base, "teacher": 85., "teacher_en": 85., "rkl": base + 3, "rlg": base + 3 + rlg_acc,
+               "rkl>rl": base + 3.5, "rkl>rkl": base + 3.3, "rlg>rl": base + 3.2, "rkl_ten": base + 3,
+               "rl_cap": base + 2, "rl_len": base + 2}[point] + n()
+        if cls == "bn":   # addition D: RLVR drifts with the grid cap, the long cap removes most of it
+            r = {"start": 95., "rl_cap": 65., "rl_len": 65. + long_gain}[point] + n(1.)
+            return {"acc": acc, "strict": acc - 1, "r": r, "format": 90.}
         if small and point == "rkl":
             acc += small_gap
         r = None
         if cls in ("low", "high"):
-            r = {"rkl": 98., "rkl>rkl": 98., "rkl>rl": 97.5, "teacher": 97.}.get(point, 96.)
+            r = {"rkl": 98., "rkl>rkl": 98., "rkl>rl": 97.5, "teacher": 97., "teacher_en": 40.,
+                 "rkl_ten": 98. - ten_shift}.get(point, 96.)
             if cls == "low" and point == "rlg":
                 r = 88.
             if cls == "low" and point == "rlg>rl":
@@ -4307,113 +4389,181 @@ def _v14_effects_with(rlg_acc=-0.1, small_gap=5., relay_r_rlg=80., low_start_for
         if cls == "low" and point == "start":
             fmt = low_start_format + n(1.)
         strict = acc - (0.2 if fmt > 95 else 1.5)
-        return {"acc": acc, "strict": strict, "r": r, "format": fmt}
+        return {"acc": acc, "strict": strict, "r": r, "format": fmt, "follow": ten_follow}
     return effects
+
+
+def _v14_synthetic_grid(ctx, rng, explains=True, low_rkl_entropy=None):
+    """Addition C and F records on the finished grid: the temperature probes (forward-KL entropy 30-90 nats x 100
+    from temperature 0.4 to 1; its accuracy at the RLVR entropy equals RLVR when `explains`, else 3 points below it
+    on the math units), the stored final evaluations they are compared with, and r of the relay pairs of v13 P1."""
+    from opdgrid.grid import PAIR, v14_temp_probes
+    from opdgrid.util import read_json, write_json
+    T = "30b-a3b"
+    math_units = ("gsm8k", "algebra", "number_theory")
+
+    def put(id, **rec):
+        d = ctx.runs / PAIR / id
+        d.mkdir(parents=True, exist_ok=True)
+        old = read_json(d / "COMPLETE.json") if (d / "COMPLETE.json").exists() else {}
+        write_json(d / "COMPLETE.json", {**old, "task": id, **rec})
+
+    for x in v14_temp_probes(ctx.cfg):
+        s, u, seed = x["student"].split("-")[-1].lower(), x["unit"], x["seed"]
+        base = 60. + rng.gauss(0, 1.)
+        passes = {}
+        if x["arm"] == "fkl":
+            put(f"opd/{s}/{T}/T-def/{u}/s{seed}/eval", acc=(base - 4) / 100, strict_acc=(base - 5) / 100)
+            for t in x["temperatures"]:
+                h = 30 + 100 * (t - 0.4)
+                a = base - 4 * (h - 45) / 45 if explains or u not in math_units else base - 3 - (h - 45) / 45
+                passes[f"t{t:g}"] = {"temperature": t, "entropy": h / 100, "acc": (a + rng.gauss(0, 0.2)) / 100}
+        else:
+            h = 45. if x["arm"] == "rl" else (low_rkl_entropy if low_rkl_entropy is not None and s == "0.6b" else 35.)
+            stored = base if x["arm"] == "rl" else base + 0.5
+            eid = f"rl/{s}/{u}/s{seed}/eval" if x["arm"] == "rl" else f"opd/{s}/{T}/T-def+rkl_sample/{u}/s{seed}/eval"
+            put(eid, acc=stored / 100, strict_acc=(stored - 1) / 100)
+            passes["t1"] = {"temperature": 1.0, "entropy": h / 100, "acc": stored / 100}
+        put(x["id"], probe=True, passes=passes, samples=2)
+    F = ctx.cfg["v14"]["relay_contrast"]
+    level = {"start": 96., "rl": 80., "rkl": 98.8, "rkl>rl": 98.4, "rkl>rkl": 98.8}
+    for st in F["students"]:
+        s = st.split("-")[-1].lower()
+        for u in F["units"]:
+            for seed in F["seeds"]:
+                for arm, id in (("start", f"start/{s}/s{seed}/{u}"), ("rl", f"rl/{s}/{u}/s{seed}/eval"),
+                                ("rkl", f"opd/{s}/{T}/T-def+rkl_sample/{u}/s{seed}/eval"),
+                                ("rkl>rl", f"rl+after-rkl_sample/{s}/{u}/s{seed}/eval"),
+                                ("rkl>rkl", f"opd/{s}/{T}/T-def+rkl_sample+after-rkl_sample/{u}/s{seed}/eval")):
+                    if (ctx.runs / PAIR / id / "eval.rows.jsonl.gz").exists():
+                        continue
+                    put(id, acc=0.6, strict_acc=0.59, language={"r": (level[arm] + rng.gauss(0, 0.3)) / 100})
 
 
 def test_v14_registered_tests_families_and_completeness_on_synthetic_records(tmp_path):
     """The registered config on synthetic finished evaluations: every family is complete with the registered number
-    of pairs and clusters, the verdicts follow the written effects (A1 equivalent, P1-P3 hold, D4-D6 supported, the
-    prescription confirmed as a whole), the registered p is the larger of the cluster t and the sign-flip p, the
-    intersection-union p is the largest component p, a missing pair removes the verdicts of its family only, the
-    exploratory D2 says when the resource classes do not hold, and the records of unfinished runs carry no values."""
+    of pairs and clusters, the verdicts follow the written effects (A1 equivalent, P1-P3 hold, D4-D6, E1-E2, C1-C3
+    and L1b supported, the prescription confirmed as a whole), the registered p is the larger of the cluster t and the
+    sign-flip p, the intersection-union p is the largest component p, a missing pair removes the verdicts of its
+    family only, the exploratory D2 says when the resource classes do not hold, and the records of unfinished runs
+    carry no values. sw enters the r components with both identifiers (addition B)."""
     import json
     import random
-    from opdgrid.grid import PAIR, Context, build_queue, load_config
+    from opdgrid.grid import PAIR, build_queue
     from opdgrid.tasks import register_identifier
     from opdgrid.v14 import FAMILIES, analyze, records, report
     register_identifier("v14stub", _V14Identifier())
     over = {"paths": {"runs": str(tmp_path / "r")}, "langid": {"backend": "v14stub"}}
-    ctx = Context(load_config(V14_CONFIGS, over), root=".")
+    ctx = _v14_ctx(over)
     tasks = build_queue(ctx)
     res = analyze(ctx)
     assert not any(f["complete"] for f in res["families"].values()) and res["success"] is None
     path, rows, check = records(ctx)
     assert check["ok"], check["problems"][:5]
-    assert check["runs"] == 504 and check["finished"] == 0 and check["missing"] == 504 and check["teacher_evals"] == 0
+    assert check["runs"] == 1248 and check["finished"] == 0 and check["missing"] == 1248 and check["teacher_evals"] == 0
     assert all(r["status"] == "missing" and r.get("acc") is None for r in rows)
     _v14_synthetic(ctx, tasks, random.Random(14), _v14_effects_with())
-    ctx = Context(load_config(V14_CONFIGS, over), root=".")
+    _v14_synthetic_grid(ctx, random.Random(41))
+    ctx = _v14_ctx(over)
     res = analyze(ctx)
     t = res["tests"]
     assert {k for names in FAMILIES.values() for k in names} == set(t)
     pairs = {k: (t[k]["pairs"], t[k]["pairs_expected"]) for k in t}
     kinds = t["D5"]["teacher_items"]   # units with fewer than 10 always-wrong or always-right items are not D5 pairs
-    five = sum(12 for u, k in kinds.items() if min(k) >= 10)
-    assert 0 < five <= 108 and set(kinds) == set(V14_UNITS)
-    assert pairs == {"A1": (108, 108), "A2": (108, 108), "P1": (36, 36), "P2": (144, 144), "P3": (120, 120),
-                     "D4": (108, 108), "D5": (five, five), "D6": (180, 180)}, pairs
+    five = sum(36 for u, k in kinds.items() if min(k) >= 10)
+    assert 0 < five <= 324 and set(kinds) == set(V14_UNITS)
+    assert pairs == {"A1": (324, 324), "A2": (324, 324), "P1": (144, 144), "P2": (288, 288), "P3": (432, 432),
+                     "D4": (324, 324), "D5": (five, five), "D6": (396, 396), "E1": (72, 72), "E2": (72, 72),
+                     "C1": (180, 180), "C2": (180, 180), "C3": (60, 60), "L1b": (48, 48)}, pairs
     clusters = {k: t[k]["clusters"] for k in t}
-    assert clusters == {"A1": 12, "A2": 12, "P1": 12, "P2": 24, "P3": 12, "D4": 12, "D5": 12, "D6": 20}, clusters
-    assert [c["clusters"] for c in t["P2"]["components"]] == [24, 24]
+    assert clusters == {"A1": 36, "A2": 36, "P1": 36, "P2": 48, "P3": 36, "D4": 36, "D5": 36, "D6": 44, "E1": 36,
+                        "E2": 36, "C1": 20, "C2": 20, "C3": 20, "L1b": 48}, clusters
+    assert [c["clusters"] for c in t["P2"]["components"]] == [48, 48]
     assert all(f["complete"] for f in res["families"].values()), res["families"]
     verdict = {k: t[k]["verdict"] for k in t}
     assert verdict["A1"] == "equivalent within +-1 pp", verdict["A1"]
     assert all(verdict[k] == "rule holds" for k in ("P1", "P2", "P3")), verdict
-    assert all(verdict[k] == "supported" for k in ("D4", "D5", "D6")), verdict
+    assert all(verdict[k] == "supported" for k in ("D4", "D5", "D6", "E1", "E2", "L1b")), verdict
+    assert all(verdict[k] == "non-inferior" for k in ("C1", "C2", "C3")), verdict
     assert res["success"] == {"confirmed": True, "held": ["A1", "P1", "P2", "P3"], "not_held": []}
     for k in ("P1", "P2", "P3"):
         assert t[k]["p"] == max(c["p"] for c in t[k]["components"])
         for c in t[k]["components"]:
             assert c["p"] == max(c["p_t"], c["p_signflip"])
-    for k in ("A1", "A2", "D4", "D5", "D6"):
+    for k in ("A1", "A2", "D4", "D5", "D6", "E1", "E2", "C1", "L1b"):
         assert t[k]["p"] == max(t[k]["p_t"], t[k]["p_signflip"])
-    assert t["P2"]["components"][0]["p_signflip"] is not None   # 24 clusters: Monte Carlo sign patterns
+    assert t["P2"]["components"][0]["p_signflip"] is not None   # 48 clusters: Monte Carlo sign patterns
     assert len(t["P3"]["components"]) == 6 and t["P3"]["format_room"]["room"] is True
-    assert set(t["P1"]["components"][1]["by_unit"]) == {"mgsm-th"} and t["P1"]["components"][1]["mean"] > 5
+    assert set(t["P1"]["components"][1]["by_unit"]) == {"mgsm-th", "mgsm-sw"} and t["P1"]["components"][1]["mean"] > 5
     assert set(t["P1"]["components"][0]["by_unit"]) == {"mgsm-th", "mgsm-sw"}
-    assert 4 < t["D6"]["mean"] < 6 and t["D6"]["clusters_small"] == 8 and t["D6"]["clusters_main"] == 12
-    assert all(t[k]["mde_pp"] is not None for k in ("A1", "A2", "D4", "D6"))
+    gate = t["P1"]["identifier_gate"]
+    assert gate["mgsm-th"]["passed"] is True and gate["mgsm-sw"]["passed"] is True, gate
+    assert set(gate["mgsm-sw"]["identifiers"]) == {"r", "glot"} and set(gate["mgsm-th"]["identifiers"]) == {"r"}
+    assert 4 < t["D6"]["mean"] < 6 and t["D6"]["clusters_small"] == 8 and t["D6"]["clusters_main"] == 36
+    assert all(t[k]["mde_pp"] is not None for k in ("A1", "A2", "D4", "D6", "E1", "C1", "L1b"))
     assert t["A1"]["rlvr_gain"] is not None and t["P2"]["rlvr_gain"] is not None
+    assert t["E1"]["manipulation"]["units"] == ["mgsm-th", "mgsm-sw"] and t["E1"]["mean"] > 10
+    assert t["C2"]["clamped"] == 0 and abs(t["C1"]["mean"]) < 0.5 and t["C1"]["gap_at_temperature_1"] < -3
+    assert 20 < t["L1b"]["mean"] < 30 and 0.7 < t["L1b"]["share_removed"] < 0.95 and t["L1b"]["drift"]["pairs"] == 48
     ex = res["exploratory"]
-    assert set(ex) == {"D2", "P1-sw", "P3-sw"} and all(r["verdict"] == "exploratory (no verdict)" for r in ex.values())
-    assert ex["D2"]["resource_check"]["holds"] is True and ex["P1-sw"]["pairs"] == 12
+    assert set(ex) == {"D2"} and all(r["verdict"] == "exploratory (no verdict)" for r in ex.values())
+    assert ex["D2"]["resource_check"]["holds"] is True
     m = res["measured"]["tests"]
-    assert m["English share rlg - rkl, mgsm-sw"]["pairs"] == 12 and m["English share rlg - rkl, mgsm-sw"]["mean"] > 0
-    assert m["A1 mgsm"]["pairs"] == 48 and m["A1 other"]["pairs"] == 60 and m["strict rlg - rkl, math"]["pairs"] == 72
+    assert m["English share rlg - rkl, mgsm-sw"]["pairs"] == 36 and m["English share rlg - rkl, mgsm-sw"]["mean"] > 0
+    assert m["A1 mgsm"]["pairs"] == 144 and m["A1 other"]["pairs"] == 180 and m["strict rlg - rkl, math"]["pairs"] == 144
+    rc = res["measured"]["relay_contrast"]["contrasts"]
+    assert all(v["pairs"] == v["pairs_expected"] == 36 for v in rc.values()), rc
+    assert -0.8 < rc["stage 2: r(rkl>rl) - r(rkl>rkl) [v13 P1]"]["mean"] < 0
+    assert 15 < rc["matched difference: [rkl>rl - rkl] - [rl - start]"]["mean"] < 16.2
     text = report(res)
     for part in ("== design v14", "A1 ", "A2 ", "P3 ", "r rkl>rl - rlg>rl", "D6 ", "resource check", "pair level",
                  "RLVR gain over the start", "answer-line room", "prescription as a whole", "CONFIRMED", "exploratory",
-                 "end points by unit class", "the teacher itself on the v14 units", "differences by unit"):
+                 "end points by unit class", "the teacher itself on the v14 units", "differences by unit",
+                 "identifier check on question text", "manipulation check", "clamped", "drift r(grid cap)",
+                 "relay on matching pairs", "-- teacher language", "-- entropy", "-- length", "T-en "):
         assert part in text, part
     assert text.isascii()
     # one missing pair: its families have no verdict, the prescription as a whole none either
     (ctx.runs / PAIR / "rl+gpu/4b/geometry/s97/eval" / "COMPLETE.json").unlink()
-    ctx = Context(load_config(V14_CONFIGS, over), root=".")
-    res = analyze(ctx)
+    res = analyze(_v14_ctx(over))
     t = res["tests"]
-    assert t["A1"]["pairs"] == 107 and t["A1"]["verdict"].startswith("partial (107/108")
+    assert t["A1"]["pairs"] == 323 and t["A1"]["verdict"].startswith("partial (323/324")
     assert t["P2"]["verdict"].startswith("partial") and not res["families"]["prescription"]["complete"]
     assert not res["families"]["directions"]["complete"] and res["success"] is None
+    assert res["families"]["entropy"]["complete"] and res["families"]["length"]["complete"]
     # resource classes that do not hold on the start evaluations: the exploratory D2 says so
-    for s in ("1.7b", "4b", "8b"):
-        for seed in (87, 97, 117, 127):
+    for s_ in ("1.7b", "4b", "8b"):
+        for seed in (87, 97, 117, 127) + V14_NEW_SEEDS:
             for u in ("mgsm-es", "mgsm-zh"):
-                f = ctx.runs / PAIR / f"start/{s}/s{seed}/{u}" / "COMPLETE.json"
+                f = ctx.runs / PAIR / f"start/{s_}/s{seed}/{u}" / "COMPLETE.json"
                 c = json.loads(f.read_text())
                 c["acc"] = 0.40
                 f.write_text(json.dumps(c))
-    res = analyze(Context(load_config(V14_CONFIGS, over), root="."))
+    res = analyze(_v14_ctx(over))
     assert res["exploratory"]["D2"]["resource_check"]["holds"] is False
 
 
 def test_v14_verdicts_when_parts_of_the_prescription_fail(tmp_path):
-    """Synthetic records written against the prescription: rlg 1.5 pp below rkl (A1 not shown equivalent, the P2
-    accuracy component fails so P2 is 'rule not shown'), RLVR twice keeps r on the low units (the P3 r component
-    fails), the 0.6B difference equal to the 1.7B-8B one (D6 not supported), a start answer-line share above the
-    room limit (the P3 answer-line components are dropped before the trained arms are read) and no language
-    identifier (the measured English share says why; no family loses its verdicts). The prescription is then not
+    """Synthetic records written against the prescription and the additions: rlg 1.5 pp below rkl (A1 not shown
+    equivalent, the P2 accuracy component fails so P2 is 'rule not shown'), RLVR twice keeps r on the low units (the
+    P3 r component fails), the 0.6B difference equal to the 1.7B-8B one (D6 not supported), a start answer-line share
+    above the room limit (the P3 answer-line components are dropped before the trained arms are read); the student
+    does not follow the English-reasoning teacher item by item and moves little (E1, E2 not supported); the
+    forward-KL deficit stays 3 points at matched entropy in math (C3 fails) and some reverse-KL entropies lie below
+    the forward-KL range (clamped); the long cap removes nothing (L1b not supported). The prescription is then not
     confirmed as a whole and the report names the parts."""
     import random
-    from opdgrid.grid import Context, build_queue, load_config
+    from opdgrid.grid import build_queue
     from opdgrid.tasks import register_identifier
     from opdgrid.v14 import analyze, report
-    register_identifier("v14none", _V14NoIdentifier())
-    over = {"paths": {"runs": str(tmp_path / "r")}, "langid": {"backend": "v14none"}}
-    ctx = Context(load_config(V14_CONFIGS, over), root=".")
+    register_identifier("v14stub", _V14Identifier())
+    over = {"paths": {"runs": str(tmp_path / "r")}, "langid": {"backend": "v14stub"}}
+    ctx = _v14_ctx(over)
     _v14_synthetic(ctx, build_queue(ctx), random.Random(15),
-                   _v14_effects_with(rlg_acc=-1.5, small_gap=0., relay_r_rlg=97.5, low_start_format=97.))
-    res = analyze(Context(load_config(V14_CONFIGS, over), root="."))
+                   _v14_effects_with(rlg_acc=-1.5, small_gap=0., relay_r_rlg=97.5, low_start_format=97.,
+                                     long_gain=0., ten_shift=0., ten_follow=False))
+    _v14_synthetic_grid(ctx, random.Random(51), explains=False, low_rkl_entropy=20.)
+    res = analyze(_v14_ctx(over))
     t = res["tests"]
     assert all(f["complete"] for f in res["families"].values()), res["families"]
     assert t["A1"]["verdict"].startswith("not shown equivalent (mean +1.") and 1.3 < t["A1"]["mean"] < 1.7
@@ -4423,11 +4573,115 @@ def test_v14_verdicts_when_parts_of_the_prescription_fail(tmp_path):
     assert t["P3"]["format_room"]["room"] is False and "format_dropped" in t["P3"]
     assert t["P3"]["components"][3]["name"] == "r rkl>rl - rlg>rl" and t["P3"]["components"][3]["p"] > 0.05
     assert t["D6"]["verdict"] == "not supported" and abs(t["D6"]["mean"]) < 1
+    assert t["E1"]["verdict"] == "not supported" and t["E2"]["verdict"] == "not supported"
+    assert t["C3"]["verdict"] == "non-inferiority not shown" and t["C3"]["mean"] < -2.5
+    assert t["C2"]["clamped"] == 36   # 0.6B: the reverse-KL entropy lies below every forward-KL temperature
+    assert t["L1b"]["verdict"] == "not supported" and abs(t["L1b"]["mean"]) < 2
     assert res["success"] == {"confirmed": False, "held": ["P1"], "not_held": ["A1", "P2", "P3"]}
-    m = res["measured"]["tests"]["English share rlg - rkl, mgsm-th"]
-    assert m["mean"] is None and "could not run" in m["reason"]
     text = report(res)
     assert "NOT confirmed as a whole; held: P1; not held: A1, P2, P3" in text and "components DROPPED" in text
+
+
+def test_v14_language_identifiers_gate_and_missing_tools(tmp_path):
+    """Addition B, boundary cases. (1) The identifiers disagree on sw: a sw pair enters with the smaller value.
+    (2) The second identifier fails the check on sw question text: sw leaves the r components before any trained arm
+    is read (P1 then reads th only and sw is printed as exploratory). (3) No lid.176: the identifier check of sw cannot
+    run, so the prescription family has no verdict (never a dropped unit) and the English share says why. (4) The
+    teacher with the English-reasoning prompt moves r by less than the registered 30 pp: E1 and E2 are not run."""
+    import json
+    import random
+    from opdgrid.grid import PAIR, build_queue
+    from opdgrid.tasks import register_identifier
+    from opdgrid.v14 import analyze, glot_r, layout, r_combo, value
+    register_identifier("v14stub", _V14Identifier())
+    over = {"paths": {"runs": str(tmp_path / "r")}, "langid": {"backend": "v14stub"}}
+    ctx = _v14_ctx(over)
+    _v14_synthetic(ctx, build_queue(ctx), random.Random(16), _v14_effects_with())
+    _v14_synthetic_grid(ctx, random.Random(61))
+    # (1) disagreement: GlotLID calls the Swahili sentence English, so its sw r is lower and the pair takes it
+    ctx = _v14_ctx(over, glot=_V14Glot(disagree=True))
+    L = layout(ctx.cfg)
+    key = ("Qwen/Qwen3-4B", "mgsm-sw", 97)
+    a, b = value(ctx, L, "rkl", key, "r"), value(ctx, L, "rkl", key, "r_glot")
+    assert a > 90 and b < 10 and glot_r(ctx, "start/4b/s97/mgsm-sw")["r"] < 10
+    got = r_combo(ctx, L, [(1., "rkl"), (-1., "rlg")], [key])[0][1]
+    lid = value(ctx, L, "rkl", key, "r") - value(ctx, L, "rlg", key, "r")
+    glot = value(ctx, L, "rkl", key, "r_glot") - value(ctx, L, "rlg", key, "r_glot")
+    assert got == min(lid, glot)
+    th = ("Qwen/Qwen3-4B", "mgsm-th", 97)   # th: one identifier (the evaluation's r)
+    assert r_combo(ctx, L, [(1., "rkl"), (-1., "rlg")], [th])[0][1] == value(ctx, L, "rkl", th, "r") - \
+        value(ctx, L, "rlg", th, "r")
+    # (2) a second identifier that does not recognise Swahili fails the question-text check
+    class Blind:
+        def predict(self, text):
+            return "en"
+    res = analyze(_v14_ctx(over, glot=Blind()))
+    t = res["tests"]
+    assert t["P1"]["identifier_gate"]["mgsm-sw"]["passed"] is False and t["P1"]["components"][1]["pairs"] == 36
+    assert set(t["P1"]["components"][1]["by_unit"]) == {"mgsm-th"} and res["families"]["prescription"]["complete"]
+    assert "P1-sw" in res["exploratory"] and res["exploratory"]["P1-sw"]["pairs"] == 36
+    assert t["E1"]["manipulation"]["units"] == ["mgsm-th"] and t["E1"]["pairs_expected"] == 36
+    # (3) no lid.176: no verdict in the prescription family, never a dropped unit
+    register_identifier("v14none", _V14NoIdentifier())
+    res = analyze(_v14_ctx({**over, "langid": {"backend": "v14none"}}))
+    t = res["tests"]
+    assert t["P1"]["identifier_gate"]["mgsm-sw"]["passed"] is None and "identifier_open" in t["P1"]
+    assert not res["families"]["prescription"]["complete"] and res["success"] is None
+    assert t["P1"]["verdict"].startswith("partial") and t["E1"]["verdict"].startswith("partial")
+    assert "could not run" in res["measured"]["tests"]["English share rlg - rkl, mgsm-th"]["reason"]
+    assert res["families"]["accuracy"]["complete"] and res["families"]["entropy"]["complete"]
+    # (4) a weak manipulation: the English-reasoning teacher keeps its r on both units
+    for u in ("mgsm-th", "mgsm-sw"):
+        f = ctx.runs / PAIR / f"teacher/30b-a3b/T-en/{u}" / "eval.rows.jsonl.gz"
+        g = ctx.runs / PAIR / f"teacher/30b-a3b/T-def/{u}" / "eval.rows.jsonl.gz"
+        f.write_bytes(g.read_bytes())
+    res = analyze(_v14_ctx(over))
+    t = res["tests"]
+    assert t["E1"]["manipulation"]["units"] == [] and t["E1"]["verdict"].startswith("no teacher_language unit")
+    assert t["E2"]["verdict"] == t["E1"]["verdict"] and res["families"]["teacher language"]["complete"]
+    assert json.dumps(t["E1"]["manipulation"]["shift_pp"])
+
+
+def test_v14_matched_entropy_interpolation_and_follow_boundaries():
+    """at_entropy interpolates linearly between the bracketing entropies (in any temperature order) and clamps
+    outside the measured range; _follow_corr gives 0 when either change has no spread and None with fewer than 3
+    common items; the temperature, long-cap, teacher-language and new-seed settings refuse wrong values."""
+    import pytest
+    from opdgrid.grid import load_config, v14_runs, v14_seed_tasks, v14_temp_probes
+    from opdgrid.v14 import _follow_corr, at_entropy
+    pts = [(90., 50.), (30., 60.), (60., 55.)]
+    assert at_entropy(pts, 45.) == (57.5, False) and at_entropy(pts, 60.) == (55., False)
+    assert at_entropy(pts, 20.) == (60., True) and at_entropy(pts, 95.) == (50., True)
+    assert at_entropy([(40., 1.), (40., 3.)], 40.) == (1., False)
+    assert _follow_corr({"a": 1, "b": 2, "c": 3}, {"a": 0, "b": 0, "c": 0}) == 0.
+    assert _follow_corr({"a": 1, "b": 2}, {"a": 1, "b": 2}) is None
+    assert abs(_follow_corr({"a": 1, "b": 2, "c": 3}, {"a": 2, "b": 4, "c": 6.5}) - 99.83) < 0.1
+    cfg = load_config(V14_CONFIGS, {"paths": {"runs": "/tmp/none"}})
+    bad = json_copy(cfg)
+    bad["v14"]["temperature"]["arms"]["fkl"] = [0.4, 1.2]
+    with pytest.raises(ValueError):
+        v14_temp_probes(bad)
+    bad = json_copy(cfg)
+    bad["v14"]["long"]["groups"][1]["seeds"] = [581]
+    bad["v14"]["long"]["groups"][1]["students"] = ["Qwen/Qwen3-8B"]
+    with pytest.raises(ValueError):
+        v14_runs(bad)
+    bad = json_copy(cfg)
+    bad["v14"]["teacher_language"]["condition"] = "T-priv"
+    with pytest.raises(ValueError):
+        v14_runs(bad)
+
+    class C:
+        def __init__(self, cfg):
+            self.cfg = cfg
+    with pytest.raises(ValueError):   # a "new" seed that already has a handoff
+        v14_seed_tasks(C(cfg), {"handoff/4b/s581"})
+    assert len(v14_seed_tasks(C(cfg), {"handoff/4b/s87"})) == 112
+
+
+def json_copy(x):
+    import json
+    return json.loads(json.dumps(x))
 
 
 def test_v14_cluster_tests_and_permutation_boundaries():
@@ -4479,6 +4733,132 @@ def _v14_overrides(env, runs):
         "where": {"min_latin_letters": 3},
         "signflip": {"exact_max": 20, "draws": 1000, "seed": 1}}
     return cfg
+
+
+def _v14_additions_overrides(env, runs):
+    m = env["models"]
+    S, M, T = m["Qwen3-0.6B"], m["Qwen3-1.7B"], m["Qwen3-30B-A3B"]
+    cfg = _v14_overrides(env, runs)
+    V = cfg["v14"]
+    V.update(seeds=[1, 3], new_seeds={"seeds": [3], "students": [M]},
+             teacher_language={"condition": "T-en", "units": ["mgsm-zh"], "students": [M], "seeds": [1, 3],
+                               "min_teacher_shift_pp": -100.0},
+             temperature={"teacher": T, "students": [S], "seeds": [1], "arms": {"fkl": [0.5, 1.0], "rl": [1.0]},
+                          "samples": 1, "margin_pp": 1.0},
+             long={"unit": "mgsm-ru", "rollout_max_new": 12, "variant": "+len2048", "groups": [
+                 {"students": [M], "seeds": [3]}], "alpha": 0.05, "target_pp": 14.76},
+             relay_contrast={"students": [S], "teacher": T, "units": ["mgsm-en"], "seeds": [1]})
+    return cfg
+
+
+def test_v14_additions_end_to_end_new_seed_temperature_teacher_language_long_cap(grid_env, tmp_path, capsys):
+    """Tiny models, every task type of the additions: the grid preparation at a new seed (targets, handoff SFT,
+    starts) and the v14 arms on it; temperature probes of finished grid adapters (one pass per temperature with the
+    entropy of the distribution sampled from; a lower temperature gives a lower entropy); reverse-KL OPD with the
+    English-reasoning teacher (same plan as its control except the teacher prompt); RLVR with the longer rollout cap
+    against the grid cap at the new seed. Records, analysis, report and status work; the older analyses and the
+    grid runs do not change; no task of an earlier design runs again."""
+    from opdgrid import status as st
+    from opdgrid.grid import (Context, build_queue, format_status, load_config, next_task, run_queue, status,
+                              v14_run_id, v14_runs)
+    from opdgrid.util import read_json, sha256_file
+    from opdgrid.v14 import analyze, records, report
+    over = _v14_additions_overrides(grid_env, tmp_path / "runs")
+    without = load_config(overrides={k: v for k, v in over.items() if k != "v14"})
+    base_tasks = build_queue(Context(without, root=tmp_path))
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    tasks = build_queue(ctx)
+    assert base_tasks == [t for t in tasks if not t["block"].startswith("v14")]
+    base_ctx = Context(without, root=tmp_path)
+    assert run_queue(base_ctx, log=lambda m: None, gpus=2) == len(base_tasks)
+    before = {t["id"]: sha256_file(ctx.runs / "grid" / t["id"] / "adapter.pt") for t in base_tasks
+              if t["kind"] == "train"}
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    assert run_queue(ctx, log=lambda m: None, gpus=2) == len(tasks) - len(base_tasks)
+    assert next_task(ctx, build_queue(ctx), gpus=2) is None
+    assert before == {id: sha256_file(ctx.runs / "grid" / id / "adapter.pt") for id in before}
+    g = lambda id: read_json(ctx.runs / "grid" / id / "plan.json")  # noqa: E731
+    # addition A: the new seed has its own targets and handoff, and the v14 arms start from it
+    assert ctx.complete("targets/30b-a3b/mgsm-en/s3") is not None and ctx.complete("handoff/1.7b/s3") is not None
+    assert g("opd/1.7b/30b-a3b/T-def+rkl_sample/mgsm-zh/s3")["start"]["task"] == "handoff/1.7b/s3"
+    # addition C: one pass per temperature, entropy of the sampled distribution
+    for arm_id in ("opd/0.6b/30b-a3b/T-def/mgsm-en/s1", "rl/0.6b/mgsm-en/s1"):
+        c = ctx.complete(f"{arm_id}/temp")
+        assert c["probe"] and set(c["passes"]) == ({"t0.5", "t1"} if arm_id.startswith("opd") else {"t1"})
+        for p in c["passes"].values():
+            assert p["temperature"] in (0.5, 1.0) and p["entropy"] is not None and p["acc"] is not None
+    c = ctx.complete("opd/0.6b/30b-a3b/T-def/mgsm-en/s1/temp")["passes"]
+    assert c["t0.5"]["entropy"] < c["t1"]["entropy"]
+    # addition E: the English-reasoning teacher, everything else as the control
+    ten, ctl = g("opd/1.7b/30b-a3b/T-en+rkl_sample/mgsm-zh/s1"), g("opd/1.7b/30b-a3b/T-def+rkl_sample/mgsm-zh/s1")
+    assert {x["condition"] for x in ten["steps"]} == {"T-en"} and {x["condition"] for x in ctl["steps"]} == {"T-def"}
+    strip = lambda plan: {**plan, "steps": [{k: v for k, v in x.items() if k != "condition"}  # noqa: E731
+                                            for x in plan["steps"]]}
+    assert strip(ten) == strip(ctl)
+    assert ctx.complete("teacher/30b-a3b/T-en/mgsm-zh")["role"] == "teacher"
+    # addition D: the long cap is the only difference to its grid-cap control
+    ln, cp = g("rl+len2048/1.7b/mgsm-ru/s3"), g("rl/1.7b/mgsm-ru/s3")
+    assert ln["rollout"]["max_new"] == 12 and cp["rollout"]["max_new"] == 6 and ln["steps"] == cp["steps"]
+    assert {**ln, "rollout": {**ln["rollout"], "max_new": 6}} == cp
+    path, rows, check = records(ctx)
+    assert check["ok"], check["problems"]
+    n = len(v14_runs(ctx.cfg))
+    assert check["finished"] == check["runs"] == n
+    res = analyze(ctx)
+    t = res["tests"]
+    assert {"E1", "E2", "C1", "L1b"} <= set(t) and "C2" not in t and "C3" not in t
+    assert t["C1"]["pairs"] == t["C1"]["pairs_expected"] == 1 and t["L1b"]["pairs"] == 1 and t["E1"]["pairs"] == 2
+    text = report(dict(res, records=check))
+    assert "-- entropy" in text and "-- length" in text and "-- teacher language" in text and text.isascii()
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
+    for part in ("v14 temperature probe", "v14 rKL T-en teacher", "v14 long cap bn"):
+        assert part in screen, part
+    assert "screen counts disagree" not in screen, screen
+    exps, _ = st.experiments(st.task_model(ctx)["records"])
+    mine = [x for x in exps if x["block"].startswith("v14")]
+    assert len(mine) == n + sum(t_["block"] in ("v14-teacher", "v14-temp") for t_ in tasks)
+    assert all(x["state"] == "done" for x in exps)
+    assert all(v14_run_id(a) in {t_["id"] for t_ in tasks} for a in v14_runs(ctx.cfg))
+    # the sampler: temperature None (every earlier call) and 1.0 draw the same tokens; 0 or below is refused;
+    # a lower temperature lowers the entropy of the distribution sampled from
+    import pytest
+    runtime = ctx.runtime(student=grid_env["models"]["Qwen3-0.6B"])
+    problems = ctx.dataset.eval_problems("gsm8k", limit=None)[:3]
+    prompts = [runtime.student_prompt(q) for q in problems]
+    plain = runtime.sample(runtime.student, prompts, [5, 6, 7], max_new=6, stats=True)
+    one = runtime.sample(runtime.student, prompts, [5, 6, 7], max_new=6, stats=True, temperature=1.0)
+    cold = runtime.sample(runtime.student, prompts, [5, 6, 7], max_new=6, stats=True, temperature=0.3)
+    assert plain == one and sum(o["entropy"] for o in cold) < sum(o["entropy"] for o in plain)
+    with pytest.raises(ValueError):
+        runtime.sample(runtime.student, prompts, [5, 6, 7], max_new=6, temperature=0.)
+    # a temperature probe killed after its first pass redoes only the missing pass
+    d = ctx.runs / "grid" / "opd/0.6b/30b-a3b/T-def/mgsm-en/s1/temp"
+    kept = sha256_file(d / "probe-t0.5.rows.jsonl.gz")
+    for name in ("COMPLETE.json", "probe-t1.json", "probe-t1.rows.jsonl.gz"):
+        (d / name).unlink()
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    assert run_queue(ctx, log=lambda m: None, gpus=2) == 1
+    assert sha256_file(d / "probe-t0.5.rows.jsonl.gz") == kept and set(ctx.complete(
+        "opd/0.6b/30b-a3b/T-def/mgsm-en/s1/temp")["passes"]) == {"t0.5", "t1"}
+
+
+def test_prereg_v13_stored_response_analysis_unchanged_with_v14(tmp_path):
+    """Addition G: the design v13 analysis of stored responses (where the reasoning goes, D1 and D2, and the check of
+    the language measure), which needs lid.176 and so is left out of the registration fingerprint, runs here with stub
+    identifiers on synthetic rows: the v14 code with configs v4-v14 gives the digest of the code of 71666fa with
+    configs v4-v13 (configs/prereg-v14.json "v13_stored_unchanged"), and a change of the v13 letter split changes it."""
+    import json
+    from opdgrid import v13
+    from v13_stored_fingerprint import stored_fingerprint
+    reg = json.load(open("configs/prereg-v14.json"))["v13_stored_unchanged"]["fingerprint"]
+    got = stored_fingerprint(V14_CONFIGS, tmp_path / "a")
+    assert got == reg and got["evaluations"] == 360
+    real = v13.split_letters
+    v13.split_letters = lambda *a, **k: [x + (1 if i == 1 else 0) for i, x in enumerate(real(*a, **k))]
+    try:
+        assert stored_fingerprint(V14_CONFIGS, tmp_path / "b")["analysis"] != reg["analysis"]
+    finally:
+        v13.split_letters = real
 
 
 def test_v14_end_to_end_runs_records_analysis_status(grid_env, tmp_path, capsys):

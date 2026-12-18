@@ -63,7 +63,8 @@ from pathlib import Path
 import random
 
 from .domains import eval_record
-from .grid import (PAIR, build_queue, tag, v13_teacher_id, v14_run_id, v14_runs, v14_teacher_evals, v14_units)
+from .grid import (PAIR, build_queue, tag, v4_arm_id, v13_teacher_id, v14_relay_id, v14_run_id, v14_runs,
+                   v14_teacher_evals, v14_temp_probes, v14_units)
 from .stats import holm, mde, noninferiority, normal_cdf, paired_t, pearson, t_sf
 from .util import model_size, read_json, write_json
 from .v5 import tost
@@ -75,11 +76,15 @@ ALPHA = 0.05
 FIELDS = ("acc", "strict_acc", "format", "c", "truncated", "tokens", "r")
 FAMILIES = {"accuracy": ("A1", "A2"),
             "prescription": ("P1", "P2", "P3"),
-            "directions": ("D4", "D5", "D6")}
+            "directions": ("D4", "D5", "D6"),
+            "teacher language": ("E1", "E2"),     # addition E
+            "entropy": ("C1", "C2", "C3"),         # addition C
+            "length": ("L1b",)}                    # addition D
 EXPLORATORY = ("D2", "P1-sw", "P3-sw")
 POINTS = ("start", "rkl", "rlg", "rkl>rl", "rkl>rkl", "rlg>rl")
 ARM_POINT = {"rkl_sample": "rkl", "rl+gpu": "rlg", "rkl_sample>rl": "rkl>rl",
-             "rkl_sample>rkl_sample": "rkl>rkl", "rl+gpu>rl": "rlg>rl"}
+             "rkl_sample>rkl_sample": "rkl>rkl", "rl+gpu>rl": "rlg>rl",
+             "rkl_ten": "rkl_ten", "rl_cap": "rl_cap", "rl_len": "rl_len"}   # additions E and D
 
 
 # ================================================================ layout and values
@@ -91,13 +96,18 @@ def layout(cfg):
     keys = {"main": sorted({(a["student"], a["unit"], a["seed"]) for a in runs.values() if a["group"] == "main"
                             and a["block"] != "v14-relay"}, key=_order(cfg)),
             "small": sorted({(a["student"], a["unit"], a["seed"]) for a in runs.values() if a["group"] == "small"},
-                            key=_order(cfg))}
+                            key=_order(cfg)),
+            "ten": sorted({(a["student"], a["unit"], a["seed"]) for a in runs.values() if a["group"] == "ten"},
+                          key=_order(cfg)),
+            "long": sorted({(a["student"], a["unit"], a["seed"]) for a in runs.values() if a["group"] == "long"},
+                           key=lambda k: (model_size(k[0]), k[2]))}
     U = {c: list(V["units"].get(c, [])) for c in ("low", "high", "math", "code")}
     U["all"] = v14_units(cfg)
     U["mgsm"] = U["low"] + U["high"]
     U["other"] = U["math"] + U["code"]
     U["r"] = list((V.get("confirm") or {}).get("r_units") or U["low"])
     U["r_explore"] = [u for u in U["low"] if u not in U["r"]]
+    U["two"] = list((V.get("confirm") or {}).get("two_identifiers") or [])
     return {"runs": runs, "keys": keys, "units": U, "seeds": list(V["seeds"]),
             "classes": {u: c for c in ("low", "high", "math", "code") for u in U[c]}}
 
@@ -115,10 +125,14 @@ def eval_id(L, point, s, u, seed):
 
 
 def value(ctx, L, point, key, field):
-    """One property of one end point (pp; tokens as a count), None when its evaluation is not finished."""
+    """One property of one end point (pp; tokens as a count), None when its evaluation is not finished. field
+    "r_glot": r of the same responses with the second identifier (GlotLID; addition B)."""
     id = eval_id(L, point, *key)
     if id is None:
         return None
+    if field == "r_glot":
+        got = glot_r(ctx, id)
+        return None if got is None else got["r"]
     cache = ctx.__dict__.setdefault("_v14_records", {})
     if id not in cache:
         cache[id] = eval_record(ctx, id)
@@ -134,6 +148,19 @@ def combo(ctx, L, terms, keys, field):
         vals = [value(ctx, L, p, key, field) for _, p in terms]
         if all(v is not None for v in vals):
             out.append(((tag(key[0]), key[1], key[2]), sum(w * v for (w, _), v in zip(terms, vals))))
+    return out
+
+
+def r_combo(ctx, L, terms, keys):
+    """combo() of r, where a unit of confirm.two_identifiers enters with the smaller of its lid.176 and GlotLID
+    values (addition B) and is missing when either is missing."""
+    out = []
+    for key in keys:
+        got = combo(ctx, L, terms, [key], "r")
+        if key[1] in L["units"]["two"] and got:
+            other = combo(ctx, L, terms, [key], "r_glot")
+            got = [(got[0][0], min(got[0][1], other[0][1]))] if other else []
+        out += got
     return out
 
 
@@ -397,9 +424,12 @@ def registered_tests(ctx, L):
     M = V["margins_pp"]
     m_acc, keep = float(M["acc"]), float(M["keep_share"])
     U, seeds = L["units"], L["seeds"]
+    gate = identifier_gate(ctx, L)
+    r_units = [u for u in U["r"] if gate[u]["passed"]]
+    r_open = any(v["passed"] is None for v in gate.values())   # a unit whose identifier check could not run
     conf = keys_in(L, "main", U["all"], seeds)
     low = keys_in(L, "main", U["low"], seeds)
-    low_r = keys_in(L, "main", U["r"], seeds)
+    low_r = keys_in(L, "main", r_units, seeds)
     math_k = keys_in(L, "main", U["math"])
     t = {}
     for name, field in (("A1", "acc"), ("A2", "strict_acc")):
@@ -412,11 +442,11 @@ def registered_tests(ctx, L):
     # P1 language kept
     c = [_component("acc rkl - rlg", clustered(*contrast(ctx, L, "rkl", "rlg", low, "acc"), "noninf", m_acc, S),
                     "noninf", m_acc),
-         _component("r rkl - rlg", clustered(*contrast(ctx, L, "rkl", "rlg", low_r, "r"), "greater", None, S),
-                    "greater")]
+         _component("r rkl - rlg", clustered(r_combo(ctx, L, [(1., "rkl"), (-1., "rlg")], low_r), len(low_r),
+                                             "greater", None, S), "greater")]
     t["P1"] = _iut(c, f"language kept: rkl over rlg on the low-resource units (last-number accuracy non-inferior on "
-                      f"{', '.join(U['low'])}; r higher on {', '.join(U['r'])})", "acc, r",
-                   {"rlvr_gain": gain(ctx, L, low, "acc")})
+                      f"{', '.join(U['low'])}; r higher on {', '.join(r_units) or 'no unit'})", "acc, r",
+                   {"rlvr_gain": gain(ctx, L, low, "acc"), "identifier_gate": gate})
     # P2 answer line kept
     c = [_component("acc rlg - rkl", clustered(*contrast(ctx, L, "rlg", "rkl", math_k, "acc"), "noninf", m_acc, S),
                     "noninf", m_acc),
@@ -426,17 +456,17 @@ def registered_tests(ctx, L):
                       "answer-line share higher)", "acc, format", {"rlvr_gain": gain(ctx, L, math_k, "acc")})
     # P3 both kept
     relay = [k for k in low if (("rkl>rl",) + k) in L["runs"]]
-    relay_r = [k for k in relay if k[1] in U["r"]]
+    relay_r = [k for k in relay if k[1] in r_units]
     room = format_room(ctx, L, relay)
     c = [_component("acc rkl>rl - rkl>rkl", clustered(*contrast(ctx, L, "rkl>rl", "rkl>rkl", relay, "acc"), "noninf",
                                                       m_acc, S), "noninf", m_acc),
          _component("acc rkl>rl - rlg>rl", clustered(*contrast(ctx, L, "rkl>rl", "rlg>rl", relay, "acc"), "noninf",
                                                      m_acc, S), "noninf", m_acc),
          _component(f"r rkl>rl - rkl>rkl + {keep:g}(rkl - rlg)",
-                    clustered(combo(ctx, L, [(1., "rkl>rl"), (-1., "rkl>rkl"), (keep, "rkl"), (-keep, "rlg")],
-                                    relay_r, "r"), len(relay_r), "greater", None, S), "greater"),
-         _component("r rkl>rl - rlg>rl", clustered(*contrast(ctx, L, "rkl>rl", "rlg>rl", relay_r, "r"), "greater",
-                                                   None, S), "greater")]
+                    clustered(r_combo(ctx, L, [(1., "rkl>rl"), (-1., "rkl>rkl"), (keep, "rkl"), (-keep, "rlg")],
+                                      relay_r), len(relay_r), "greater", None, S), "greater"),
+         _component("r rkl>rl - rlg>rl", clustered(r_combo(ctx, L, [(1., "rkl>rl"), (-1., "rlg>rl")], relay_r),
+                                                   len(relay_r), "greater", None, S), "greater")]
     if room["room"] is not False:   # undecided (None) keeps them, so the test waits for the starts
         c += [_component("format rkl>rl - rkl>rkl", clustered(*contrast(ctx, L, "rkl>rl", "rkl>rkl", relay, "format"),
                                                               "greater", None, S), "greater"),
@@ -444,10 +474,14 @@ def registered_tests(ctx, L):
                          clustered(combo(ctx, L, [(1., "rkl>rl"), (-1., "rlg>rl"), (keep, "rlg"), (-keep, "rkl")],
                                          relay, "format"), len(relay), "greater", None, S), "greater")]
     t["P3"] = _iut(c, f"both kept: OPD then RLVR over OPD twice and RLVR twice (stage 2 at equal GPU-seconds), "
-                      f"{', '.join(U['low'])}: last-number accuracy not below either by {m_acc:g} pp; r ({', '.join(U['r'])}) "
+                      f"{', '.join(U['low'])}: last-number accuracy not below either by {m_acc:g} pp; r ({', '.join(r_units)}) "
                       f"above RLVR twice and keeping {keep:g} of rkl's r advantage against OPD twice; answer line "
                       f"above OPD twice and keeping {keep:g} of rlg's advantage against RLVR twice (only if the start "
                       f"share leaves room)", "acc, r, format", {"format_room": room})
+    if r_open:   # the identifier check of an r unit could not run (a missing tool): no verdict, never a dropped unit
+        for k in ("P1", "P3"):
+            t[k]["complete"] = False
+            t[k]["identifier_open"] = "the identifier check of an r unit could not run; no verdict until it can"
     if room["room"] is None:
         t["P3"]["complete"] = False
     elif room["room"] is False:
@@ -455,6 +489,9 @@ def registered_tests(ctx, L):
                                      f"the relay units: the answer-line components were left out before the trained "
                                      f"arms were read; the 'both' rule is tested on language and accuracy only")
     t.update(direction_tests(ctx, L))
+    t.update(teacher_language_tests(ctx, L, r_units, r_open))
+    t.update(entropy_tests(ctx))
+    t.update(length_tests(ctx, L))
     return t
 
 
@@ -528,7 +565,10 @@ def exploratory_tests(ctx, L):
     t["D2"] = {**clustered(d, n, "less", None, S), "metric": "r",
                "estimand": "[r(rlg) - r(rkl)] on the low-resource units minus on the high-resource units, per "
                            "(student, seed)", "resource_check": resource_check(ctx, L)}
-    if U["r_explore"]:
+    gate = identifier_gate(ctx, L)
+    explore = U["r_explore"] + [u for u in U["r"] if gate[u]["passed"] is False]
+    if explore:
+        U = dict(U, r_explore=explore)
         ex = keys_in(L, "main", U["r_explore"], seeds)
         t["P1-sw"] = {**clustered(*contrast(ctx, L, "rkl", "rlg", ex, "r"), "greater", None, S), "metric": "r",
                       "estimand": f"r(rkl) - r(rlg) on {', '.join(U['r_explore'])} (lid.176; the identifiers disagree there)"}
@@ -563,6 +603,345 @@ def resource_check(ctx, L):
     mean = _mean(gaps)
     holds = None if len(gaps) < n or not n else mean >= need
     return {"mean": mean, "pairs": len(gaps), "pairs_expected": n, "min_gap_pp": need, "holds": holds}
+
+
+# ================================================================ addition B: the language identifiers
+GLOT_VERSION = 1
+
+
+def second_identifier(ctx):
+    """(GlotLID identifier or None, status) - the pinned file of design v9, found once per context."""
+    if "_v14_glot" not in ctx.__dict__:
+        from .v13 import second_identifier as find
+        ctx.__dict__["_v14_glot"] = find(ctx)
+    return ctx.__dict__["_v14_glot"]
+
+
+def _rows(ctx, id):
+    from .records import read_rows
+    path = ctx.runs / PAIR / id / "eval.rows.jsonl.gz"
+    if ctx.complete(id) is None or not path.exists():
+        return None, None
+    return path, read_rows(path)
+
+
+def item_r(ctx, id):
+    """{item id: mean r over its samples (pp)} from the stored rows (the r of the evaluation: script letters for
+    th and bn, lid.176 for sw), None while the evaluation runs."""
+    cache = ctx.__dict__.setdefault("_v14_item_r", {})
+    if id not in cache:
+        _, rows = _rows(ctx, id)
+        if rows is None:
+            return None
+        per = {}
+        for r in rows:
+            if r.get("r") is not None:
+                per.setdefault(r["id"], []).append(100 * float(r["r"]))
+        cache[id] = {k: sum(v) / len(v) for k, v in per.items()}
+    return cache[id]
+
+
+def glot_r(ctx, id):
+    """r of one finished MGSM evaluation with GlotLID: {"r": pp (per set, then the mean of the sets, as the
+    evaluation's r), "items": {item: pp}}; the same text cleaning as design v13's second-identifier check. Cached
+    under runs-grid/analysis/v14-glot by the sha256 of the rows file. None while the evaluation runs or when GlotLID
+    or fastText is missing."""
+    import hashlib
+    from .tasks.langid import body_text, clean, lid_ratio
+    from .util import language_of, sha256_file
+    cache = ctx.__dict__.setdefault("_v14_glot_r", {})
+    if id in cache:
+        return cache[id]
+    glot, _ = second_identifier(ctx)
+    path, rows = _rows(ctx, id) if glot is not None else (None, None)
+    if rows is None:
+        return None
+    sha = sha256_file(path)
+    disk = ctx.runs / "analysis" / "v14-glot" / (hashlib.sha256(id.encode()).hexdigest()[:24] + ".json")
+    got = read_json(disk) if disk.exists() else None
+    if not got or got.get("rows_sha256") != sha or got.get("version") != GLOT_VERSION:
+        lang = language_of(rows[0]["unit"])
+        got = {"rows_sha256": sha, "version": GLOT_VERSION, "lang": lang,
+               "rows": [[r["id"], str(r.get("set")), lid_ratio(clean(body_text(r["text"])), lang, glot)] for r in rows]}
+        write_json(disk, got)
+    sets, items = {}, {}
+    for item, part, v in got["rows"]:
+        if v is not None:
+            sets.setdefault(part, []).append(100 * v)
+            items.setdefault(item, []).append(100 * v)
+    cache[id] = {"r": sum(sum(v) / len(v) for v in sets.values()) / len(sets) if sets else None,
+                 "items": {k: sum(v) / len(v) for k, v in items.items()}}
+    return cache[id]
+
+
+def identifier_gate(ctx, L):
+    """Addition B, decided on question text only (before any trained arm is read): for each r unit and each
+    identifier it is read with (the evaluation's own r; GlotLID too on confirm.two_identifiers), the share of the
+    first known_items E_u questions with r >= 0.5 must be at least known_min_accuracy and the share of the English
+    questions (mgsm-en) at most 1 - known_min_accuracy. {unit: {"identifiers": {...}, "passed": True / False /
+    None (an identifier could not run)}}."""
+    from .tasks.langid import language_metrics
+    from .util import language_of
+    if "_v14_gate" in ctx.__dict__:
+        return ctx.__dict__["_v14_gate"]
+    C = ctx.cfg["v14"].get("confirm") or {}
+    K, need = int(C.get("known_items", 250)), float(C.get("known_min_accuracy", 0.9))
+    try:
+        english = [p["question"] for p in ctx.dataset.eval_problems("mgsm-en", limit=K)]
+    except (RuntimeError, KeyError):
+        english = []
+    out = {}
+    for u in L["units"]["r"]:
+        lang = language_of(u)
+        own = [p["question"] for p in ctx.dataset.eval_problems(u, limit=K)]
+        per = {}
+        names = [("r", None)] + ([("glot", "glot")] if u in L["units"]["two"] else [])
+        for name, which in names:
+            try:
+                ident = ctx.identifier if which is None else second_identifier(ctx)[0]
+                if ident is None:
+                    raise RuntimeError(second_identifier(ctx)[1].get("reason") or "GlotLID missing")
+                hit = lambda qs: (sum((language_metrics(q, lang, identifier=ident)["r"] or 0) >= 0.5 for q in qs)  # noqa: E731
+                                  / len(qs)) if qs else None
+                a, b = hit(own), hit(english)
+            except Exception as error:   # noqa: BLE001 (lid.176, GlotLID or fastText missing on this machine)
+                per[name] = {"status": "missing", "reason": f"{type(error).__name__}: {error}"}
+                continue
+            per[name] = {"status": "ok", "question_language": a, "english": b,
+                         "passed": a is not None and a >= need and (b is None or b <= 1 - need)}
+        passed = None if any(v["status"] != "ok" for v in per.values()) else all(v["passed"] for v in per.values())
+        out[u] = {"identifiers": per, "passed": passed, "min_accuracy": need, "items": len(own)}
+    ctx.__dict__["_v14_gate"] = out
+    return out
+
+
+# ================================================================ addition E: the teacher's reasoning language
+def teacher_shift(ctx, L, u):
+    """r(teacher T-def) - r(teacher T-en) on unit u (pp; the smaller of the two identifiers on a two-identifier
+    unit), None while either teacher evaluation runs (or GlotLID is missing there)."""
+    V = ctx.cfg["v14"]
+    a, b = (v13_teacher_id(V["teacher"], c, u) for c in ("T-def", V["teacher_language"]["condition"]))
+    ra, rb = (eval_record(ctx, a) or {}).get("r"), (eval_record(ctx, b) or {}).get("r")
+    if ra is None or rb is None:
+        return None
+    d = ra - rb
+    if u in L["units"]["two"]:
+        ga, gb = glot_r(ctx, a), glot_r(ctx, b)
+        if ga is None or gb is None or ga["r"] is None or gb["r"] is None:
+            return None
+        d = min(d, ga["r"] - gb["r"])
+    return d
+
+
+def _follow_corr(teacher, student):
+    """100 x Pearson correlation over the items of the teacher's and the student's per-item change; 0 when either
+    change has no spread (registered: no co-movement), None with fewer than 3 common items."""
+    items = [k for k in teacher if k in student]
+    if len(items) < 3:
+        return None
+    xs, ys = [teacher[k] for k in items], [student[k] for k in items]
+    if len(set(xs)) < 2 or len(set(ys)) < 2:
+        return 0.
+    return 100 * pearson(xs, ys)
+
+
+def item_follow(ctx, L, key):
+    """E2 value of one pair: correlation over the E_u items of [teacher T-def - teacher T-en] per-item r with
+    [rkl - rkl T-en] per-item r; on a two-identifier unit the smaller of the two identifiers' values."""
+    V = ctx.cfg["v14"]
+    s, u, seed = key
+    ids = [v13_teacher_id(V["teacher"], c, u) for c in ("T-def", V["teacher_language"]["condition"])] + \
+        [eval_id(L, "rkl", s, u, seed), eval_id(L, "rkl_ten", s, u, seed)]
+    if None in ids:
+        return None
+    values = []
+    for get in [item_r] + ([lambda c, i: (glot_r(c, i) or {}).get("items")] if u in L["units"]["two"] else []):
+        got = [get(ctx, i) for i in ids]
+        if any(x is None for x in got):
+            return None
+        ta, tb, sa, sb = got
+        values.append(_follow_corr({k: ta[k] - tb[k] for k in ta if k in tb},
+                                   {k: sa[k] - sb[k] for k in sa if k in sb}))
+    return None if any(v is None for v in values) else min(values)
+
+
+def teacher_language_tests(ctx, L, r_units, r_open):
+    """E1: r(rkl) - r(rkl T-en) > 0; E2: item-level co-movement of the student's r change with the teacher's r change
+    > 0; on the teacher_language units that are r units (addition B) and pass the manipulation check."""
+    V = ctx.cfg["v14"]
+    E = V.get("teacher_language")
+    if not E:
+        return {}
+    S = V.get("signflip") or {}
+    need = float(E["min_teacher_shift_pp"])
+    shift = {u: teacher_shift(ctx, L, u) for u in E["units"]}
+    decided = not r_open and all(v is not None for v in shift.values())
+    units = [u for u in E["units"] if u in r_units and shift[u] is not None and shift[u] >= need]
+    keys = [k for k in L["keys"]["ten"] if k[1] in units]
+    e1 = r_combo(ctx, L, [(1., "rkl"), (-1., "rkl_ten")], keys)
+    e2 = []
+    for key in keys:
+        v = item_follow(ctx, L, key)
+        if v is not None:
+            e2.append(((tag(key[0]), key[1], key[2]), v))
+    check = {"min_teacher_shift_pp": need, "shift_pp": shift, "units": units}
+    t = {"E1": {**clustered(e1, len(keys), "greater", None, S), "metric": "r", "manipulation": check,
+                "estimand": "r after reverse-KL OPD with the default teacher prompt minus with the English-reasoning "
+                            "teacher prompt (same student, start, items, plan and budget), " + (", ".join(units) or "no unit")},
+         "E2": {**clustered(e2, len(keys), "greater", None, S), "metric": "corr x100",
+                "estimand": "item-level correlation of the teacher's per-item r change [T-def - T-en] with the "
+                            "student's per-item r change [rkl - rkl T-en] (x100; 0 when either has no spread)"}}
+    for r in t.values():
+        if not decided:
+            r["complete"] = False
+        elif not units:
+            r["not_run"] = (f"no teacher_language unit passed the manipulation check (teacher r shift >= {need:g} pp) "
+                            "and the identifier check")
+    return t
+
+
+# ================================================================ addition C: entropy at matched level
+def at_entropy(points, target):
+    """(accuracy interpolated linearly in entropy at `target`, clamped?) over [(entropy, accuracy)]; a target
+    outside the measured entropies takes the accuracy of the nearest one (clamped = True)."""
+    pts = sorted(points)
+    if target <= pts[0][0]:
+        return pts[0][1], target < pts[0][0]
+    if target >= pts[-1][0]:
+        return pts[-1][1], target > pts[-1][0]
+    for (h0, a0), (h1, a1) in zip(pts, pts[1:]):
+        if h0 <= target <= h1:
+            return (a0 if h1 == h0 else a0 + (a1 - a0) * (target - h0) / (h1 - h0)), False
+    return None, False
+
+
+def temp_curve(ctx, x):
+    """[(temperature, entropy nats x 100, accuracy pp)] of a finished temperature probe, None while it runs."""
+    c = ctx.complete(x["id"])
+    if c is None:
+        return None
+    return sorted((p["temperature"], 100 * p["entropy"], 100 * p["acc"]) for p in c["passes"].values()
+                  if p.get("temperature") is not None and p.get("entropy") is not None)
+
+
+def entropy_tests(ctx):
+    """C1 / C2: forward-KL accuracy at the RLVR / reverse-KL entropy (temperature 1) minus RLVR / reverse-KL
+    accuracy (stored final evaluation) > -margin; C3: C1 on the math units. Pairs (student, grid unit, seed)."""
+    from .domains import domain_units
+    V = ctx.cfg["v14"]
+    P = V.get("temperature")
+    if not P:
+        return {}
+    S, margin = V.get("signflip") or {}, float(P["margin_pp"])
+    probes = {(x["arm"], x["student"], x["unit"], x["seed"]): x for x in v14_temp_probes(ctx.cfg)}
+    keys = sorted({k[1:] for k in probes}, key=lambda k: (model_size(k[0]), k[1], k[2]))
+    math_units = set(domain_units(ctx.cfg).get("math", []))
+    T = P["teacher"]
+    stored = {"rl": lambda s, u, seed: v4_arm_id("rl", s, None, u, seed) + "/eval",
+              "rkl_sample": lambda s, u, seed: v4_arm_id("opd", s, T, u, seed, objective="rkl_sample") + "/eval",
+              "fkl": lambda s, u, seed: f"opd/{tag(s)}/{tag(T)}/T-def/{u}/s{seed}/eval"}
+    arms = [a for a in ("rl", "rkl_sample") if a in P["arms"]]
+    if "fkl" not in P["arms"]:
+        raise ValueError("v14.temperature.arms needs fkl (the arm whose temperature is varied)")
+    gaps, clamped, at_t1 = {a: [] for a in arms}, {a: 0 for a in arms}, {a: [] for a in arms}
+    for key in keys:
+        f = temp_curve(ctx, probes[("fkl",) + key])
+        k = (tag(key[0]), key[1], key[2])
+        acc_f = (eval_record(ctx, stored["fkl"](*key)) or {}).get("acc")
+        for arm in arms:
+            other = temp_curve(ctx, probes[(arm,) + key])
+            acc = (eval_record(ctx, stored[arm](*key)) or {}).get("acc")
+            if f is None or other is None or acc is None:
+                continue
+            h = next((e for t, e, _ in other if t == 1.0), None)
+            if h is None or not f:
+                continue
+            value, cut = at_entropy([(e, a) for _, e, a in f], h)
+            if value is None:
+                continue
+            gaps[arm].append((k, value - acc))
+            clamped[arm] += cut
+            if acc_f is not None:
+                at_t1[arm].append((k, acc_f - acc))
+    n = len(keys)
+    nm = sum(k[1] in math_units for k in keys)
+    t = {}
+    if "rl" in arms:
+        t["C1"] = {**clustered(gaps["rl"], n, "noninf", margin, S), "metric": "acc", "clamped": clamped["rl"],
+                   "estimand": "forward-KL accuracy at the RLVR run's entropy (temperature 1) minus RLVR accuracy, "
+                               "grid units"}
+        if nm:
+            t["C3"] = {**clustered([x for x in gaps["rl"] if x[0][1] in math_units], nm, "noninf", margin, S),
+                       "metric": "acc", "estimand": "C1 on the math units (the 2.49-point greedy residual of v13)"}
+    if "rkl_sample" in arms:
+        t["C2"] = {**clustered(gaps["rkl_sample"], n, "noninf", margin, S), "metric": "acc",
+                   "clamped": clamped["rkl_sample"],
+                   "estimand": "forward-KL accuracy at the reverse-KL run's entropy minus reverse-KL accuracy, grid "
+                               "units"}
+    for name, arm in (("C1", "rl"), ("C2", "rkl_sample")):
+        if name not in t:
+            continue
+        cl, _ = clusters_of(at_t1[arm])
+        t[name]["gap_at_temperature_1"] = _mean([sum(v) / len(v) for v in cl.values()])
+    return t
+
+
+# ================================================================ addition D: the rollout cap, new pairs
+def length_tests(ctx, L):
+    """L1b: r(rl, 2048-token rollout cap) - r(rl, grid cap) > 0 on the new mgsm-bn pairs; next to it the drift
+    r(rl, grid cap) - r(start) on the same pairs and the share of it the long cap removes (measured)."""
+    V = ctx.cfg["v14"]
+    if not V.get("long"):
+        return {}
+    S = V.get("signflip") or {}
+    keys = L["keys"]["long"]
+    d, n = contrast(ctx, L, "rl_len", "rl_cap", keys, "r")
+    drift, _ = contrast(ctx, L, "rl_cap", "start", keys, "r")
+    r = {**clustered(d, n, "greater", None, S), "metric": "r", "target_pp": V["long"].get("target_pp"),
+         "estimand": f"r after RLVR with a {V['long']['rollout_max_new']}-token rollout cap minus with the grid cap, "
+                     f"{V['long']['unit']}, new (student, seed) pairs"}
+    dm = _mean([x for _, x in drift])
+    r["drift"] = {"mean": dm, "pairs": len(drift)}
+    r["share_removed"] = (r["mean"] / -dm) if r.get("mean") is not None and dm and dm < 0 else None
+    return {"L1b": r}
+
+
+# ================================================================ addition F: the relay on matching pairs
+def relay_contrast(ctx):
+    """Measured after the results (no verdict): on the pairs of v13 P1 (relay_contrast students, units, seeds), the
+    stage-1 contrasts that match the stage-2 ones, with their per-pair difference."""
+    V = ctx.cfg["v14"]
+    F = V.get("relay_contrast")
+    if not F:
+        return None
+    S, T = V.get("signflip") or {}, F["teacher"]
+    ids = {"start": lambda s, u, seed: f"start/{tag(s)}/s{seed}/{u}",
+           "rl": lambda s, u, seed: v4_arm_id("rl", s, None, u, seed) + "/eval",
+           "rkl": lambda s, u, seed: v4_arm_id("opd", s, T, u, seed, objective="rkl_sample") + "/eval",
+           "rkl>rl": lambda s, u, seed: v14_relay_id("rl", s, T, u, seed, "rkl_sample") + "/eval",
+           "rkl>rkl": lambda s, u, seed: v14_relay_id("rkl_sample", s, T, u, seed, "rkl_sample") + "/eval"}
+    keys = [(s, u, seed) for s in F["students"] for u in F["units"] for seed in F["seeds"]]
+    rows = {}
+    for key in keys:
+        v = {k: (eval_record(ctx, f(*key)) or {}).get("r") for k, f in ids.items()}
+        rows[(tag(key[0]), key[1], key[2])] = v
+    out = {}
+    for name, a, b, c, d in (("stage 2: r(rkl>rl) - r(rkl>rkl) [v13 P1]", "rkl>rl", "rkl>rkl", None, None),
+                             ("stage 1: r(rl) - r(rkl)", "rl", "rkl", None, None),
+                             ("matched difference: [rkl>rl - rkl>rkl] - [rl - rkl]", "rkl>rl", "rkl>rkl", "rl", "rkl"),
+                             ("RLVR after OPD: r(rkl>rl) - r(rkl)", "rkl>rl", "rkl", None, None),
+                             ("RLVR after SFT: r(rl) - r(start)", "rl", "start", None, None),
+                             ("matched difference: [rkl>rl - rkl] - [rl - start]", "rkl>rl", "rkl", "rl", "start")):
+        diffs = []
+        for k, v in rows.items():
+            parts = [v[x] for x in (a, b, c, d) if x is not None]
+            if any(x is None for x in parts):
+                continue
+            diffs.append((k, v[a] - v[b] - ((v[c] - v[d]) if c else 0.)))
+        r = clustered(diffs, len(keys), "two-sided", None, S)
+        out[name] = {k: r.get(k) for k in ("mean", "sd", "se", "p_t", "p_signflip", "clusters", "pairs",
+                                           "pairs_expected")}
+    return {"note": F.get("note"), "contrasts": out}
 
 
 # ================================================================ measured
@@ -673,7 +1052,8 @@ def teacher_table(ctx, L):
     rows = []
     for x in v14_teacher_evals(ctx.cfg):
         rec = eval_record(ctx, v13_teacher_id(x["teacher"], x["condition"], x["unit"]))
-        rows.append({"teacher": tag(x["teacher"]), "unit": x["unit"], "class": L["classes"][x["unit"]],
+        rows.append({"teacher": tag(x["teacher"]), "condition": x["condition"], "unit": x["unit"],
+                     "class": L["classes"][x["unit"]],
                      "finished": rec is not None, **({k: rec.get(k) for k in FIELDS} if rec else {})})
     return rows
 
@@ -686,6 +1066,8 @@ def analyze(ctx):
     families = {}
     for fam, names in FAMILIES.items():
         names = [k for k in names if k in tests]
+        if not names:   # an addition that is not in this config
+            continue
         live = [k for k in names if not tests[k].get("not_run")]
         # a test left out by a registered design rule (D5: the teacher evaluation gives no unit) leaves the family;
         # anything else that stops a test (an unfinished evaluation, a missing tool) leaves the family without verdicts
@@ -718,7 +1100,8 @@ def analyze(ctx):
     measured = {"tests": measured_tests(ctx, L), "levels": levels(ctx, L, seeds=L["seeds"]),
                 "levels_per_student": {tag(s): levels(ctx, L, students=[s], seeds=L["seeds"]) for s in students},
                 "levels_small": levels(ctx, L, group="small"),
-                "by_unit": by_unit(ctx, L), "gpu_match": gpu_match(ctx, L), "teacher": teacher_table(ctx, L)}
+                "by_unit": by_unit(ctx, L), "gpu_match": gpu_match(ctx, L), "teacher": teacher_table(ctx, L),
+                "relay_contrast": relay_contrast(ctx)}
     return {"design": V.get("design"), "units": {c: L["units"][c] for c in ("low", "high", "math", "code")},
             "r_units": L["units"]["r"], "seeds": L["seeds"],
             "margins_pp": {k: v for k, v in V["margins_pp"].items() if k != "note"},
@@ -866,6 +1249,26 @@ def report(result):
             out.append(f"      answer-line room (start share on the relay units, read before the trained arms): "
                        f"{g(fr['mean'], 1)} (limit {fr['max_start_format']:g}; {fr['starts']}/{fr['starts_expected']}): "
                        + {True: "components kept", False: "components DROPPED", None: "not decided yet"}[fr["room"]])
+        if r.get("identifier_gate"):
+            out.append("      identifier check on question text (r >= 0.5 on the unit's questions / on English "
+                       "questions): " + "; ".join(
+                           f"{u} " + ", ".join(f"{n} {g(v.get('question_language'))}/{g(v.get('english'))}"
+                                               if v["status"] == "ok" else f"{n} missing ({v['reason']})"
+                                               for n, v in e["identifiers"].items())
+                           + {True: " passed", False: " FAILED (left out of the r components)",
+                              None: " not decided"}[e["passed"]] for u, e in r["identifier_gate"].items()))
+        if r.get("manipulation"):
+            m = r["manipulation"]
+            out.append(f"      manipulation check (teacher r T-def - T-en >= {m['min_teacher_shift_pp']:g} pp): "
+                       + "; ".join(f"{u} {f(v)}" for u, v in m["shift_pp"].items())
+                       + f"; units in the test: {', '.join(m['units']) or 'none'}")
+        if "clamped" in r:
+            out.append(f"      pairs whose target entropy lay outside the forward-KL temperatures (clamped): "
+                       f"{r['clamped']}; the same gap at temperature 1 (stored evaluations): "
+                       f"{f(r.get('gap_at_temperature_1'))}")
+        if r.get("drift"):
+            out.append(f"      drift r(grid cap) - r(start) on these pairs {f(r['drift']['mean'])} ({r['drift']['pairs']}); "
+                       f"share the long cap removes {g(r.get('share_removed'))}; registered target {g(r.get('target_pp'))} pp")
         if r.get("resource_check"):
             rc = r["resource_check"]
             out.append(f"      resource check (start gap to mgsm-en, low minus high): {f(rc['mean'])} pp, "
@@ -921,10 +1324,17 @@ def report(result):
                          f"{k} updates median {e['median_updates']} ({e['min_updates']}-{e['max_updates']}), capped "
                          f"{e['capped']}, GPU-s spent/target median {g(e['median_spent_over_target'])} (runs {e['runs']})"
                          for k, e in M["gpu_match"].items()))
-    lines.append("-- the teacher itself on the v14 units (T-def; pp; tokens as a count)")
+    lines.append("-- the teacher itself on the v14 units (pp; tokens as a count)")
     for row in M["teacher"]:
         cells = " ".join(f"{x} {g(row.get(x), 1)}" for x in FIELDS) if row["finished"] else "(not finished)"
-        lines.append(f"   {row['teacher']:<8s} {row['unit']:<25s} {row['class']:<5s} {cells}")
+        lines.append(f"   {row['teacher']:<8s} {row.get('condition', 'T-def'):<5s} {row['unit']:<25s} {row['class']:<5s} {cells}")
+    rc = M.get("relay_contrast")
+    if rc:
+        lines.append("-- relay on matching pairs (measured after the results were seen; no verdict; r, pp; existing "
+                     "v3-v13 runs)")
+        for name, v in rc["contrasts"].items():
+            lines.append(f"   {name:<52s} {f(v['mean'])} SE {g(v['se'])} (t p {g(v['p_t'], 4)}, sign-flip "
+                         f"{g(v['p_signflip'], 4)}) clusters {v['clusters']} pairs {v['pairs']}/{v['pairs_expected']}")
     if result.get("dropped"):
         lines.append("-- left out of v14 (recorded, not run): " + "; ".join(
             f"{k}: {v}" for k, v in result["dropped"].items()))
