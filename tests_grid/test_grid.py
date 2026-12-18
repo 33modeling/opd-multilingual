@@ -1133,8 +1133,12 @@ def registration_fingerprint(configs, runs, root=".", exclude=("v7",), later=())
         a, s = 0.3 + d[0] / 400, 0.25 + d[1] / 400
         p = ctx.runs / PAIR / t["id"]
         p.mkdir(parents=True, exist_ok=True)
-        write_json(p / "COMPLETE.json", {"acc": a, "strict_acc": s, "task": t["id"],
-                                         "combined": {"acc": a, "strict_acc": s, "truncated": 0.1, "mean_tokens": 300}})
+        rec = {"acc": a, "strict_acc": s, "task": t["id"],
+               "combined": {"acc": a, "strict_acc": s, "truncated": 0.1, "mean_tokens": 300}}
+        if t["params"].get("probe"):   # design v14: the v13 decoding probes get both passes (read by the v13 hash)
+            rec["passes"] = {name: {"acc": a + k / 100, "strict_acc": s, "entropy": 0.2 + d[2 + k] / 1000,
+                                    "truncated": 0.1, "mean_tokens": 300} for k, name in enumerate(("greedy", "sampled"))}
+        write_json(p / "COMPLETE.json", rec)
     ctx = Context(cfg, root=root)
     res = {}
     for name, f in (("v3", lambda: analysis.analyze(ctx)), ("v4", lambda: v4.analyze(ctx, "acc")),
@@ -1173,6 +1177,17 @@ def _later(ctx, names):
             finally:
                 v12.curves = real
         yield "v12", relay
+    if "v13" in names:   # design v14: the v13 registered analysis is hashed too (configs/prereg-v14.json "v13_unchanged")
+        from opdgrid import v13
+
+        def causes():   # the stored-response analyses need the lid.176 model and rows files; synthetic records have
+            real = v13.stored_responses   # neither, so that measured part is left out
+            v13.stored_responses = lambda ctx, tasks, glot="auto": ({}, None)
+            try:
+                return v13.analyze(ctx, glot=None)
+            finally:
+                v13.stored_responses = real
+        yield "v13", causes
 
 
 def test_prereg_fingerprint_designs_3_to_6_unchanged(tmp_path):
@@ -3986,3 +4001,422 @@ def test_v13_registered_tests_families_and_completeness_on_synthetic_records(tmp
     assert t["W1"]["pairs"] == 59 and t["W1"]["verdict"].startswith("partial (59/60")
     assert not res["families"]["reward format"]["complete"] and res["families"]["length limit"]["complete"]
     assert t["L1"]["verdict"] == "supported" and t["W4"]["verdict"].startswith("partial")
+
+
+# ================================================================ design v14 (docs/DESIGN-v14-prescription-2026-12-18.md)
+V14_CONFIGS = V13_CONFIGS + ",configs/v14.json"
+V14_BLOCKS = {"v14-setup": 180, "v14-teacher": 9, "v14-rkl": 408, "v14-rkl-curve": 204, "v14-u128": 408,
+              "v14-u128-curve": 204, "v14-gpu": 408, "v14-gpu-curve": 204, "v14-relay": 288, "v14-relay-curve": 144}
+V14_UNITS = ("mgsm-th", "mgsm-sw", "mgsm-es", "mgsm-zh", "prealgebra", "counting_and_probability", "geometry",
+             "kc-leetcode", "kc-taco")
+
+
+def test_prereg_fingerprint_designs_3_to_13_unchanged_with_v14(tmp_path):
+    """The code changed for design v14 still builds the same v3-v13 queue (the v14 tasks taken out, order kept) and
+    plans and gives the same v3-v13 analyses as the code before v14 (71666fa, configs v4-v13), with the v14 tasks
+    and their synthetic records present."""
+    import json
+    reg = json.load(open("configs/prereg-v14.json"))["v13_unchanged"]["fingerprint"]
+    got = registration_fingerprint(V14_CONFIGS, tmp_path / "a", exclude=("v14",),
+                                   later=("v7", "v8", "v9", "v10", "v11", "v12", "v13"))
+    assert got == reg
+
+
+def test_v14_leaves_the_v3_to_v13_queue_unchanged_and_runs_after_v13_before_v11(tmp_path):
+    """Adding configs/v14.json changes no v3-v13 task (ids, params, deps, hours, GPUs and order are the same with the
+    v14 tasks taken out), the v14 tasks form one stretch after the last v13 task and before the first v11 task, and
+    the plans of older training runs are the same with and without v14."""
+    import json
+    from opdgrid.grid import Context, build_plan, build_queue, load_config
+    over = {"paths": {"runs": str(tmp_path / "r")}}
+    old_ctx = Context(load_config(V13_CONFIGS, over), root=".")
+    new_ctx = Context(load_config(V14_CONFIGS, over), root=".")
+    old, tasks = build_queue(old_ctx), build_queue(new_ctx)
+    rest = [t for t in tasks if not t["block"].startswith("v14")]
+    assert json.dumps(rest, sort_keys=True) == json.dumps(old, sort_keys=True)
+    where = [i for i, t in enumerate(tasks) if t["block"].startswith("v14")]
+    assert where == list(range(where[0], where[-1] + 1)) and len(where) == len(tasks) - len(old)
+    assert tasks[where[0] - 1]["block"].startswith("v13") and tasks[where[-1] + 1]["block"].startswith("v11")
+    without = build_queue(Context(load_config(V14_CONFIGS, {**over, "v14": None}), root="."))
+    assert json.dumps(without, sort_keys=True) == json.dumps(old, sort_keys=True)
+    by_old, by_new = {t["id"]: t for t in old}, {t["id"]: t for t in tasks}
+    fake = lambda id: {"adapter": f"/a/{id}", "adapter_sha256": "0" * 64}  # noqa: E731
+    old_ctx.complete = new_ctx.complete = fake
+    for id in ("rl/0.6b/mgsm-bn/s87", "rl/4b/mgsm-th/s501", "opd/1.7b/30b-a3b/T-def+rkl_sample/gsm8k/s127",
+               "rl+u128/8b/algebra/s97", "rl+lenient/4b/algebra/s87"):
+        assert by_old[id] == by_new[id]
+        plan = build_plan(new_ctx, by_new[id])
+        assert json.dumps(build_plan(old_ctx, by_old[id]), sort_keys=True) == json.dumps(plan, sort_keys=True)
+    # the v14 units are units no earlier design trained on (v9 trained plain RLVR on th and sw at seeds 501-531)
+    trained = {t["params"]["unit"] for t in old if t["kind"] == "train" and t["params"].get("unit")}
+    assert not (set(V14_UNITS) - {"mgsm-th", "mgsm-sw"}) & trained and trained & set(V14_UNITS) == {"mgsm-th", "mgsm-sw"}
+    assert all(t["params"]["seed"] in (501, 511, 521, 531) for t in old if t["kind"] == "train"
+               and t["params"].get("unit") in ("mgsm-th", "mgsm-sw"))
+
+
+def test_v14_registered_queue_counts_ids_dependencies_and_plans(tmp_path):
+    """The registered v14 queue: task counts per block, ids, what every task waits for, GPUs, adapters kept every 25
+    updates; rl+gpu has the rl+u128 plan with the updates read from the reverse-KL run's GPU-seconds; a relay starts
+    from its v14 stage-1 run; the dry-run total."""
+    from collections import Counter
+    from opdgrid import grid
+    from opdgrid.grid import (Context, build_plan, build_queue, dry_run, load_config, v14_run_id, v14_runs,
+                              v14_teacher_evals, v14_units)
+    ctx = Context(load_config(V14_CONFIGS, {"paths": {"runs": str(tmp_path / "r")}}), root=".")
+    tasks = build_queue(ctx)
+    by = {t["id"]: t for t in tasks}
+    mine = [t for t in tasks if t["block"].startswith("v14")]
+    assert dict(Counter(t["block"] for t in mine)) == V14_BLOCKS
+    order = list(dict.fromkeys(t["block"].replace("-curve", "") for t in mine))
+    assert order == ["v14-setup", "v14-teacher", "v14-rkl", "v14-u128", "v14-gpu", "v14-relay"]
+    assert tuple(v14_units(ctx.cfg)) == V14_UNITS
+    older = {t["id"] for t in tasks if not t["block"].startswith(("v14", "v11"))}
+    # starts: the v9 starts of th and sw at seeds 501-531 are reused, every other one is new
+    assert "start/4b/s501/mgsm-th" in older and by["start/4b/s501/mgsm-th"]["block"] == "v9-lowres-setup"
+    assert by["start/8b/s87/geometry"]["block"] == "v14-setup" and by["start/8b/s87/geometry"]["deps"] == ["handoff/8b/s87"]
+    assert by["start/8b/s501/geometry"]["block"] == "v14-setup" and by["start/0.6b/s127/kc-taco"]["block"] == "v14-setup"
+    assert "start/8b/s501/kc-taco" not in by and "start/0.6b/s501/mgsm-es" not in by
+    T = v14_teacher_evals(ctx.cfg)
+    assert [x["unit"] for x in T] == list(V14_UNITS)
+    t = by["teacher/30b-a3b/T-def/mgsm-th"]
+    assert t["kind"] == "eval" and t["deps"] == [] and t["params"]["role"] == "teacher" and t["params"]["language"]
+    runs = v14_runs(ctx.cfg)
+    assert Counter(a["block"] for a in runs) == {"v14-rkl": 204, "v14-u128": 204, "v14-gpu": 204, "v14-relay": 144}
+    assert Counter(a["group"] for a in runs if a["block"] == "v14-rkl") == {"main": 168, "small": 36}
+    assert Counter(a["seed"] for a in runs if a["block"] == "v14-rkl" and a["group"] == "main") == {
+        87: 27, 97: 27, 117: 27, 127: 27, 501: 15, 511: 15, 521: 15, 531: 15}
+    for a in runs:
+        id = v14_run_id(a)
+        t = by[id]
+        assert t["params"]["snapshot_every"] == 25 and by[f"{id}/eval"]["deps"] == [id]
+        assert by[f"{id}/curve"]["params"]["curve"] is True and t["params"]["unit"] in V14_UNITS
+        assert bool(by[f"{id}/eval"]["params"].get("language")) == a["unit"].startswith("mgsm-")
+        if a["block"] == "v14-gpu":
+            assert t["deps"] == [a["start"], a["opd"], a["rl_source"]] and t["params"]["rollout_budget"] is None
+            assert t["params"]["match_gpu"]["opd"] == a["opd"] and by[a["opd"]]["block"] == "v14-rkl"
+            assert by[a["rl_source"]]["block"] == "v14-u128"
+        elif a["block"] == "v14-relay":
+            assert t["deps"] == [a["start"]] and by[a["start"]]["block"] in ("v14-rkl", "v14-gpu")
+            assert t["params"]["cycle_offset"] == 1 and t["params"]["relay"]["first"] == a["first"]
+            assert a["unit"] in ("mgsm-th", "mgsm-sw")
+        else:
+            assert t["deps"] == [a["start"]] and a["start"].startswith("handoff/") and a["start"] in older
+    assert by["opd/8b/30b-a3b/T-def+rkl_sample/mgsm-th/s501"]["gpus"] == 2
+    assert by["opd/1.7b/30b-a3b/T-def+rkl_sample/geometry/s87"]["gpus"] == 1
+    assert by["rl+gpu/8b/kc-taco/s127"]["gpus"] == 1 and by["rl+u128/4b/mgsm-es/s97"]["params"]["updates"] == 128
+    assert "rl+after-rl+gpu/4b/mgsm-sw/s531" in by and "opd/1.7b/30b-a3b/T-def+rkl_sample+after-rkl_sample/mgsm-th/s87" in by
+    assert by["rl+after-rkl_sample/8b/mgsm-th/s87"]["deps"] == ["opd/8b/30b-a3b/T-def+rkl_sample/mgsm-th/s87"]
+    assert not any(k in t["params"] for t in mine for k in ("reward", "probe", "thinking", "lr_select"))
+    # plans (finished runs faked): rl+gpu = the rl+u128 plan cut at the matched update; relays start from stage 1
+    fake = lambda id: {"adapter": f"/a/{id}", "adapter_sha256": "0" * 64}  # noqa: E731
+    ctx.complete = fake
+    real = grid.v10_match
+    grid.v10_match = lambda ctx_, m: {**m, "updates": 77, "extended": False, "capped": False}
+    try:
+        g, u = build_plan(ctx, by["rl+gpu/4b/geometry/s97"]), build_plan(ctx, by["rl+u128/4b/geometry/s97"])
+    finally:
+        grid.v10_match = real
+    assert len(g["steps"]) == 77 and len(u["steps"]) == 128 and g["steps"] == u["steps"][:77]
+    assert g["rollout_budget"] is None is u["rollout_budget"] and g["start"] == u["start"]
+    assert g.pop("match_gpu")["rl"] == "rl+u128/4b/geometry/s97"
+    g.pop("steps"), u.pop("steps")
+    assert g == u
+    k = build_plan(ctx, by["opd/4b/30b-a3b/T-def+rkl_sample/geometry/s97"])
+    assert k["objective"] == "rkl_sample" and k["start"] == u["start"] and len(k["steps"]) == 128
+    import pathlib
+    real_exists = pathlib.Path.exists
+    pathlib.Path.exists = lambda self, *a, **kw: True if str(self).startswith("/a/") else real_exists(self, *a, **kw)
+    try:
+        r = build_plan(ctx, by["rl+after-rl+gpu/1.7b/mgsm-th/s87"])
+    finally:
+        pathlib.Path.exists = real_exists
+    assert r["start"]["task"] == "rl+gpu/1.7b/mgsm-th/s87" and r["relay"]["first"] == "rl+gpu"
+    assert {s["cycle"] for s in r["steps"]} == {1} and r["rollout_budget"] == ctx.cfg["train"]["rollout_budget"]
+    d = dry_run(Context(load_config(V14_CONFIGS, {"paths": {"runs": str(tmp_path / "d")}}), root="."))
+    hours = sum(h for b, (n, h) in d["blocks"].items() if b.startswith("v14"))
+    assert 2100 < hours < 2250, hours
+
+
+class _V14Identifier:
+    """Stub labels for the synthetic v14 responses: Swahili when the sentence carries 'habari', English when most
+    letters are ASCII, else another language."""
+    def predict(self, text):
+        if "habari" in text.lower():
+            return "sw"
+        letters = [c for c in text if c.isalpha()]
+        return "en" if letters and sum(c.isascii() for c in letters) / len(letters) > 0.5 else "xx"
+
+
+def _v14_synthetic(ctx, tasks, rng, effects):
+    """Finished-evaluation records for every v14 evaluation and the grid starts it reads: acc / strict_acc in the
+    COMPLETE record and rows with lenient, format, r and text (32 items x 2 samples)."""
+    import gzip
+    import json
+    from opdgrid.grid import PAIR, v14_runs, v14_run_id
+    from opdgrid.v14 import ARM_POINT
+    from opdgrid.util import write_json
+    point_of = {f"{v14_run_id(a)}/eval": ARM_POINT[a["arm"]] for a in v14_runs(ctx.cfg)}
+    cls = {u: c for c, us in ctx.cfg["v14"]["units"].items() if isinstance(us, list) for u in us}
+    teacher_items = {}
+    for t in tasks:
+        if t["kind"] != "eval" or t["params"].get("curve"):
+            continue
+        p = t["params"]
+        u = p.get("unit")
+        if t["block"] == "v14-teacher":
+            point = "teacher"
+        elif t["id"].startswith("start/") and (u in cls or u == "mgsm-en"):
+            point = "start"
+        elif t["id"] in point_of:
+            point = point_of[t["id"]]
+        else:
+            continue
+        small = "0.6b" in t["id"]
+        e = effects(point, cls.get(u, "en"), small, rng)
+        items = [f"{u}:{k}" for k in range(32)]
+        if u not in teacher_items:
+            teacher_items[u] = {x: float(rng.random() < 0.6) for x in items}
+        rows = []
+        for x in items:
+            for sample in range(2):
+                if point == "teacher" or (point in ("rkl", "rkl>rkl") and rng.random() < 0.9):
+                    ok = teacher_items[u][x]
+                else:
+                    ok = float(rng.random() < e["acc"] / 100)
+                r = e.get("r")
+                english = r is not None and rng.random() * 100 > r
+                if u == "mgsm-th":
+                    text = ("The total is twelve apples." if english else "แอปเปิ้ล") + "\n#### 12"
+                elif u == "mgsm-sw":
+                    text = ("The total is twelve apples." if english else "habari tunda kumi na mbili") + "\n#### 12"
+                else:
+                    text = "x\n#### 12"
+                rows.append({"id": x, "unit": u, "set": "mgsm" if u.startswith("mgsm-") else u, "sample": sample,
+                             "text": text, "tokens": 50, "truncated": 0, "lenient": ok, "strict": ok,
+                             "format": float(rng.random() * 100 < e["format"]),
+                             **({"r": 0.0 if english else 1.0} if r is not None else {})})
+        d = ctx.runs / PAIR / t["id"]
+        d.mkdir(parents=True, exist_ok=True)
+        with gzip.open(d / "eval.rows.jsonl.gz", "wt", encoding="utf-8") as h:
+            for row in rows:
+                h.write(json.dumps(row, ensure_ascii=False) + "\n")
+        write_json(d / "COMPLETE.json", {"task": t["id"], "acc": e["acc"] / 100, "strict_acc": e["strict"] / 100,
+                                         "combined": {"acc": e["acc"] / 100, "strict_acc": e["strict"] / 100}})
+
+
+def _v14_effects(point, cls, small, rng):
+    """The written effects: rkl and rlg within a few tenths of a point on accuracy (rkl 5 pp higher for 0.6B), rlg
+    lower r on the low units only and a higher answer-line share and strict accuracy on math; the relay keeps both."""
+    n = lambda s=0.3: rng.gauss(0, s)  # noqa: E731
+    base = {"en": 80., "low": 60., "high": 75., "math": 70., "code": 55.}[cls]
+    acc = {"start": base, "teacher": 85., "rkl": base + 3, "u128": base + 2, "rlg": base + 2.9,
+           "rkl>rl": base + 3.5, "rkl>rkl": base + 3.3, "rlg>rl": base + 3.2}[point] + n()
+    if small and point == "rkl":
+        acc += 5
+    r = None
+    if cls in ("low", "high"):
+        r = {"rkl": 98., "rkl>rkl": 98., "rkl>rl": 97.5, "teacher": 97.}.get(point, 96.)
+        if cls == "low" and point in ("rlg", "u128"):
+            r = 88.
+        if cls == "low" and point == "rlg>rl":
+            r = 80.
+        r += n(1.)
+    fmt = 90. + n(1.)
+    if cls == "math" and point in ("rlg", "u128", "rlg>rl"):
+        fmt = 97. + n(1.)
+    if cls == "low" and point in ("rkl>rl", "rlg>rl"):
+        fmt = 96. + n(1.)
+    strict = acc - (0.2 if fmt > 95 else 1.5)
+    return {"acc": acc, "strict": strict, "r": r, "format": fmt}
+
+
+def test_v14_registered_tests_families_and_completeness_on_synthetic_records(tmp_path):
+    """The registered config on synthetic finished evaluations: every family is complete with the registered number
+    of pairs, the verdicts follow the written effects (A1 equivalent, P1-P3 hold, D1-D6 supported), the
+    intersection-union p is the largest component p, a missing pair removes the verdicts of its family only, D2
+    gives no verdict when the resource classes do not hold on the start evaluations, and the records of unfinished
+    runs carry no values."""
+    import json
+    import random
+    from opdgrid.grid import PAIR, Context, build_queue, load_config
+    from opdgrid.tasks import register_identifier
+    from opdgrid.v14 import FAMILIES, analyze, records, report
+    register_identifier("v14stub", _V14Identifier())
+    over = {"paths": {"runs": str(tmp_path / "r")}, "langid": {"backend": "v14stub"}}
+    ctx = Context(load_config(V14_CONFIGS, over), root=".")
+    tasks = build_queue(ctx)
+    res = analyze(ctx)
+    assert not any(f["complete"] for f in res["families"].values())
+    path, rows, check = records(ctx)
+    assert check["ok"], check["problems"][:5]
+    assert check["runs"] == 756 and check["finished"] == 0 and check["missing"] == 756 and check["teacher_evals"] == 0
+    assert all(r["status"] == "missing" and r.get("acc") is None for r in rows)
+    _v14_synthetic(ctx, tasks, random.Random(14), _v14_effects)
+    ctx = Context(load_config(V14_CONFIGS, over), root=".")
+    res = analyze(ctx)
+    t = res["tests"]
+    assert {k for names in FAMILIES.values() for k in names} == set(t)
+    pairs = {k: (t[k]["pairs"], t[k]["pairs_expected"]) for k in t}
+    fails = t["D5"]["teacher_failed_items"]   # units with fewer than 10 always-failed teacher items are not D5 pairs
+    eight = ("mgsm-th", "mgsm-sw", "prealgebra", "counting_and_probability", "geometry")   # seeds 87-127 and 501-531
+    five = sum((24 if u in eight else 12) for u, k in fails.items() if k >= 10)
+    assert 0 < five <= 168 and set(fails) == set(V14_UNITS)
+    assert pairs == {"A1": (168, 168), "P1": (48, 48), "P2": (72, 72), "P3": (48, 48), "D1": (48, 48),
+                     "D2": (12, 12), "D3": (72, 72), "D4": (168, 168), "D5": (five, five), "D6": (36, 36)}, pairs
+    assert all(f["complete"] for f in res["families"].values()), res["families"]
+    verdict = {k: t[k]["verdict"] for k in t}
+    assert verdict["A1"] == "equivalent within +-1 pp", verdict["A1"]
+    assert all(verdict[k] == "rule holds" for k in ("P1", "P2", "P3")), verdict
+    assert all(verdict[k] == "supported" for k in ("D1", "D2", "D3", "D4", "D5", "D6")), verdict
+    for k in ("P1", "P2", "P3"):
+        assert t[k]["p"] == max(c["p"] for c in t[k]["components"])
+    assert len(t["P3"]["components"]) == 6 and t["P1"]["components"][1]["mean"] > 5
+    assert t["D2"]["resource_check"]["holds"] is True and 4 < t["D6"]["mean"] < 6
+    assert all(t[k]["mde_pp"] is not None for k in ("A1", "D1", "D3", "D6"))
+    text = report(res)
+    for part in ("== design v14", "A1 ", "P3 ", "r rkl>rl - rlg>rl", "D6 ", "resource check", "end points by unit class",
+                 "the teacher itself on the v14 units", "differences by unit"):
+        assert part in text, part
+    assert text.isascii()
+    # one missing pair: its family has no verdict, the others keep theirs
+    (ctx.runs / PAIR / "rl+gpu/4b/geometry/s97/eval" / "COMPLETE.json").unlink()
+    ctx = Context(load_config(V14_CONFIGS, over), root=".")
+    res = analyze(ctx)
+    t = res["tests"]
+    assert t["A1"]["pairs"] == 167 and t["A1"]["verdict"].startswith("partial (167/168")
+    assert t["P2"]["verdict"].startswith("partial") and not res["families"]["prescription"]["complete"]
+    assert not res["families"]["directions"]["complete"]
+    # resource classes that do not hold on the start evaluations: D2 leaves the family with no verdict
+    for s in ("1.7b", "4b", "8b"):
+        for seed in (87, 97, 117, 127):
+            for u in ("mgsm-es", "mgsm-zh"):
+                f = ctx.runs / PAIR / f"start/{s}/s{seed}/{u}" / "COMPLETE.json"
+                c = json.loads(f.read_text())
+                c["acc"] = 0.40
+                f.write_text(json.dumps(c))
+    res = analyze(Context(load_config(V14_CONFIGS, over), root="."))
+    assert res["tests"]["D2"]["resource_check"]["holds"] is False and "not confirmed" in res["tests"]["D2"]["verdict"]
+
+
+def _v14_overrides(env, runs):
+    m = env["models"]
+    S, M, T = m["Qwen3-0.6B"], m["Qwen3-1.7B"], m["Qwen3-30B-A3B"]
+    cfg = _grid_overrides_v4_base(env, runs)
+    cfg["grid"].update(students=[S, M], teachers=[M, T], units=["mgsm-en"], seeds=[1, 2], t_en=None)
+    cfg["eval"]["passk"] = None
+    cfg["v14"] = {
+        "design": "docs/DESIGN-v14-prescription-2026-12-18.md", "alpha": 0.05,
+        "record": {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2},
+        "teacher": T, "students": [M], "seeds": [1], "small": {"students": [S], "seeds": [1]},
+        "more_seeds": {"seeds": [2], "classes": ["low"]},
+        "units": {"low": ["mgsm-zh"], "high": ["mgsm-ru"], "math": ["gsm8k"], "code": ["mbpp"]},
+        "gpu": {"source_variant": "+u128", "source_updates": 4, "variant": "+gpu", "max_updates": 8,
+                "plan_responses_factor": 3.2},
+        "relay": {"students": [M], "seeds": [1, 2], "units": "low",
+                  "sequences": [["rkl_sample", "rl"], ["rkl_sample", "rkl_sample"], ["rl+gpu", "rl"]]},
+        "margins_pp": {"acc": 1.0, "r": 5.0, "format": 5.0},
+        "resource_check": {"min_gap_pp": -100.0},
+        "follow": {"min_failed_items": 1},
+        "where": {"min_latin_letters": 3}}
+    return cfg
+
+
+def test_v14_end_to_end_runs_records_analysis_status(grid_env, tmp_path, capsys):
+    """Tiny models: the grid runs finish first and are not trained again; then every v14 task type runs on units
+    the grid did not train on: new-unit starts, the teacher alone on E_u, reverse-KL OPD, RLVR with the source
+    number of updates, RLVR stopped at the reverse-KL run's measured training GPU-seconds (its steps are the first
+    steps of the source run) and the three relays from those runs. Records keep the series apart with adapters every
+    record gap; analysis, report, CLI and the status screens work; older analyses do not change."""
+    import json
+    from opdgrid import analysis
+    from opdgrid import status as st
+    from opdgrid.cli import main
+    from opdgrid.grid import (Context, build_queue, format_status, load_config, next_task, run_queue, status,
+                              v14_run_id, v14_runs, v14_teacher_evals)
+    from opdgrid.util import read_json, read_jsonl, sha256_file
+    from opdgrid.v14 import analyze, records, report
+    over = _v14_overrides(grid_env, tmp_path / "runs")
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    tasks = build_queue(ctx)
+    without = load_config(overrides={k: v for k, v in over.items() if k != "v14"})
+    base_tasks = build_queue(Context(without, root=tmp_path))
+    assert base_tasks == [t for t in tasks if not t["block"].startswith("v14")]
+    runs = v14_runs(ctx.cfg)
+    n = len(runs)
+    assert n == 3 * 5 + 3 * 4 + 6
+    base_ctx = Context(without, root=tmp_path)
+    assert run_queue(base_ctx, log=lambda m: None, gpus=2) == len(base_tasks)
+    old_trains = [t["id"] for t in base_tasks if t["kind"] == "train"]
+    before = {id: sha256_file(ctx.runs / "grid" / id / "adapter.pt") for id in old_trains}
+    old_exps = len(st.experiments(st.task_model(base_ctx)["records"])[0])
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    assert run_queue(ctx, log=lambda m: None, gpus=2) == len(tasks) - len(base_tasks)   # only the v14 tasks ran
+    assert next_task(ctx, build_queue(ctx), gpus=2) is None
+    assert before == {id: sha256_file(ctx.runs / "grid" / id / "adapter.pt") for id in old_trains}
+    g = lambda id: read_json(ctx.runs / "grid" / id / "plan.json")  # noqa: E731
+    for x in v14_teacher_evals(ctx.cfg):
+        c = ctx.complete(f"teacher/30b-a3b/T-def/{x['unit']}")
+        assert c["role"] == "teacher" and c["acc"] is not None
+        assert (c.get("language") is not None) == x["unit"].startswith("mgsm-")
+    for a in runs:
+        id = v14_run_id(a)
+        c, plan = ctx.complete(id), g(id)
+        assert len(read_jsonl(ctx.runs / "grid" / id / "updates.jsonl")) == c["updates"] >= 1
+        assert plan["snapshot_every"] == 2 and ctx.complete(f"{id}/eval")["acc"] is not None
+        if a["arm"] == "rl+gpu":
+            m, src = plan["match_gpu"], g(a["rl_source"])
+            assert m["opd"] == a["opd"] and m["rl"] == a["rl_source"] and 1 <= m["updates"] <= 8
+            k = min(4, m["updates"])
+            assert m["target_gpu_seconds"] > 0 and len(plan["steps"]) == m["updates"]
+            assert plan["steps"][:k] == src["steps"][:k] and plan["start"] == src["start"]
+        elif a["arm"] == "rl+u128":
+            assert len(plan["steps"]) == 4 and plan["rollout_budget"] is None
+        elif a.get("sequence"):
+            s1 = ctx.complete(a["start"])
+            assert plan["start"] == {"task": a["start"], "adapter": s1["adapter"], "sha256": s1["adapter_sha256"]}
+            assert c["start_policy_hash"] == s1["final_policy_hash"] and {s["cycle"] for s in plan["steps"]} == {1}
+    path, rows, check = records(ctx)
+    assert check["ok"], check["problems"]
+    assert check["finished"] == check["runs"] == check["curves"] == n and check["teacher_evals"] == 4
+    assert {r["series"] for r in rows} == {"train_batch", "heldout_eval", "heldout_eval_full", "teacher_eval"}
+    for a in runs:
+        if a["language"]:
+            assert all(r["r"] is not None for r in rows if r["run"] == v14_run_id(a)
+                       and r["series"] in ("heldout_eval", "heldout_eval_full"))
+    res = analyze(ctx)
+    t = res["tests"]
+    pairs = {k: (t[k]["pairs"], t[k]["pairs_expected"]) for k in t}
+    assert pairs == {"A1": (5, 5), "P1": (2, 2), "P2": (1, 1), "P3": (2, 2), "D1": (2, 2), "D2": (1, 1),
+                     "D3": (1, 1), "D4": pairs["D4"], "D5": pairs["D5"], "D6": (4, 4)}, pairs
+    assert t["D4"]["pairs_expected"] == 5 and res["families"]["accuracy"]["complete"]
+    assert len(res["measured"]["teacher"]) == 4 and all(r["finished"] for r in res["measured"]["teacher"])
+    assert res["measured"]["gpu_match"]["1.7b"]["runs"] == 5
+    text = report(dict(res, records=check))
+    assert "== design v14" in text and "rl+gpu against its target" in text and text.isascii()
+    # the older analyses read no v14 evaluation
+    for t_ in tasks:
+        if t_["block"].startswith("v14") and t_["kind"] == "eval" and not t_["params"].get("curve"):
+            f = ctx.runs / "grid" / t_["id"] / "COMPLETE.json"
+            c = read_json(f)
+            c.update(acc=0.987, strict_acc=0.876)
+            c.setdefault("combined", {}).update(acc=0.987, strict_acc=0.876)
+            f.write_text(json.dumps(c))
+    norm = lambda x: json.loads(json.dumps(x, default=str))  # noqa: E731
+    new, base = Context(load_config(overrides=over), root=tmp_path), Context(without, root=tmp_path)
+    assert norm(analysis.analyze(new)) == norm(analysis.analyze(base))
+    conf = tmp_path / "v14.json"
+    conf.write_text(json.dumps(over))
+    main(["--config", str(conf), "--root", str(tmp_path), "v14", "--records"])
+    main(["--config", str(conf), "--root", str(tmp_path), "v14"])
+    out = capsys.readouterr().out
+    assert "v14 records:" in out and "PROBLEM" not in out and "design v14" in out and "4 teacher evaluations" in out
+    screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
+    for part in ("v14 teacher eval", "v14 reverse-KL OPD", "v14 RLVR equal GPU-h", "v14 relay stage 2",
+                 "v14 teachers evaluated on E_u"):
+        assert part in screen, part
+    assert "screen counts disagree" not in screen, screen
+    exps, prep = st.experiments(st.task_model(ctx)["records"])
+    assert len([x for x in exps if x["block"].startswith("v14")]) == n + 4
+    assert len([x for x in exps if not x["block"].startswith("v14")]) == old_exps
+    assert all(x["state"] == "done" for x in exps)
+    assert all(label.isascii() for b, label, _ in st.BLOCKS if b.startswith("v14"))

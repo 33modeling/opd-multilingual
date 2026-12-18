@@ -26,6 +26,10 @@ Design v13 adds evaluation-only tasks next to its training runs: teacher/T/<cond
 "teacher": the frozen teacher itself on E_u, no adapter) and <run>/probe (kind eval, params probe: a finished
 adapter decoded greedily and sampled once per item with the next-token entropy recorded); its RLVR runs may carry
 reward "lenient" (last-number reward). Its tasks sit after the v12 tasks and before the v11 tasks.
+Design v14 adds the out-of-sample test of the prescription: on nine units no earlier design trained on, start
+evaluations, the teacher itself on E_u, reverse-KL OPD, RLVR with 128 updates and RLVR at the reverse-KL run's
+training GPU-seconds (the v10 rule), and relays from those runs. Its tasks sit after the v13 tasks and before the
+v11 tasks; they carry no new task param.
 
 GPUs: a task needs 2 GPUs when 2 bytes x (student + teacher parameters) exceeds runtime.one_gpu_limit_gb (training
 only); its worker must see two devices (student on the first, teacher on the second). A worker takes tasks that fit
@@ -338,7 +342,13 @@ def build_queue(ctx):
     both = {t["id"] for t in v13} & {t["id"] for t in v11}
     if both:
         raise ValueError(f"v13 and v11 both add {sorted(both)[:3]}")
-    return out + v12 + v13 + v11
+    # design v14 sits right after v13 and before v11 (it needs only the finished grid handoffs); v11-v13 are built
+    # from the same ids as before v14 existed, so their tasks are unchanged
+    v14 = v14_tasks(ctx, have | {t["id"] for t in v12} | {t["id"] for t in v13})
+    both = {t["id"] for t in v14} & {t["id"] for t in v11}
+    if both:
+        raise ValueError(f"v14 and v11 both add {sorted(both)[:3]}")
+    return out + v12 + v13 + v14 + v11
 
 
 # ================================================================ design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md)
@@ -1866,6 +1876,228 @@ def v13_tasks(ctx, have=()):
                         curve=True, samples=int(R["curve_samples"]), limit=int(R["curve_items"]),
                         hours=points * eval_hours(cfg, s, u, int(R["curve_samples"]),
                                                   eval_items(ctx, u, int(R["curve_items"]))), **ev))
+    return out
+
+
+# ================================================================ design v14 (docs/DESIGN-v14-prescription-2026-12-18.md)
+V14_CLASSES = ("low", "high", "math", "code")
+V14_SOLO = ("v14-teacher",)    # evaluation-only block: every task is its own experiment (status)
+V14_FIRST = ("rkl_sample", "rl+gpu")
+V14_SECOND = ("rkl_sample", "rl")
+
+
+def v14_units(cfg):
+    """The v14 units in registered order (low, high, math, code); none may be a grid unit (they are the conditions
+    no earlier design trained on) and none may appear twice."""
+    U = cfg["v14"]["units"]
+    out = [u for c in V14_CLASSES for u in U.get(c, [])]
+    if len(set(out)) != len(out):
+        raise ValueError("v14.units: a unit is listed twice")
+    grid = set(cfg["grid"]["units"])
+    if grid & set(out):
+        raise ValueError(f"v14.units: {sorted(grid & set(out))} are grid units (v14 uses units no design trained on)")
+    return out
+
+
+def v14_teacher_evals(cfg):
+    """Teacher-only evaluations of design v14: the v14 teacher on every v14 unit with the student's prompt (T-def,
+    the prompt it reads when it scores OPD responses), the final-evaluation seeds, samples and caps."""
+    V = cfg.get("v14")
+    if not V:
+        return []
+    return [{"teacher": V["teacher"], "condition": "T-def", "unit": u} for u in v14_units(cfg)]
+
+
+def v14_relay_id(second, student, teacher, unit, seed, first):
+    """Stage-2 id of a v14 relay: rl+after-<first>/S/u/s<seed> or opd/S/T/T-def+rkl_sample+after-<first>/u/s<seed>
+    (the design v12 pattern; first = rkl_sample or rl+gpu)."""
+    if second == "rl":
+        return v4_arm_id("rl", student, None, unit, seed, variant=f"+after-{first}")
+    return v4_arm_id("opd", student, teacher, unit, seed, objective=second, variant=f"+after-{first}")
+
+
+def v14_runs(cfg):
+    """Every training run of design v14 as a dict (block, arm, method, objective, condition, student, teacher, unit,
+    seed, start, language, group, plus updates / rollout_budget / opd / rl_source / first / second / sequence).
+    Queue order: rkl, u128, gpu, relay.
+      v14-rkl    opd/S/T/T-def+rkl_sample/u/s<seed>     the v4/v5 reverse-KL plan (teacher = v14.teacher)
+      v14-u128   rl+u128/S/u/s<seed>                     RLVR, 128 updates, no response cap (the v6 updates plan)
+      v14-gpu    rl+gpu/S/u/s<seed>                      the rl+u128 plan stopped at the reverse-KL run's training
+                                                         GPU-seconds (design v10 rule, grid.v10_match)
+      v14-relay  rl+after-<first>/S/u/s<seed>, opd/S/T/T-def+rkl_sample+after-<first>/u/s<seed>: stage 2 of
+                 the registered sequences, stage 1 = the v14 run of the first arm (its final adapter)
+    group "main" = v14.students x v14.seeds, "small" = v14.small (the exception of the prescription)."""
+    V = cfg.get("v14")
+    if not V:
+        return []
+    T, G = V["teacher"], V["gpu"]
+    units = v14_units(cfg)
+    groups = [("main", V["students"], V["seeds"])]
+    if V.get("small"):
+        groups.append(("small", V["small"]["students"], V["small"]["seeds"]))
+    seen = set()
+    for _, students, seeds in groups:
+        for s in students:
+            for seed in seeds:
+                if (s, seed) in seen:
+                    raise ValueError(f"v14: {s} at seed {seed} is listed in two groups")
+                seen.add((s, seed))
+            if model_size(T) <= model_size(s):
+                raise ValueError(f"v14: teacher {T} is not larger than {s}")
+    more = list((V.get("more_seeds") or {}).get("seeds", []))
+    more_units = {u for c in (V.get("more_seeds") or {}).get("classes", []) for u in V["units"][c]}
+    if set(more) & set(V["seeds"]):
+        raise ValueError("v14.more_seeds repeats a v14 seed")
+    base = []
+    for group, students, seeds in groups:
+        for s in students:
+            for u in units:
+                extra = more if group == "main" and u in more_units else []
+                for seed in list(seeds) + extra:
+                    base.append((group, s, u, seed))
+    out = []
+
+    def add(block, arm, group, s, u, seed, **extra):
+        opd = extra.pop("opd_run", False)
+        out.append({"block": block, "arm": arm, "method": "opd" if opd else "rl",
+                    "objective": "rkl_sample" if opd else None, "condition": "T-def" if opd else None,
+                    "student": s, "teacher": T if opd else None, "unit": u, "seed": seed,
+                    "language": u.startswith("mgsm-"), "group": group, **extra})
+
+    for group, s, u, seed in base:
+        add("v14-rkl", "rkl_sample", group, s, u, seed, opd_run=True, start=f"handoff/{tag(s)}/s{seed}",
+            variant="")
+    for group, s, u, seed in base:
+        add("v14-u128", "rl+u128", group, s, u, seed, start=f"handoff/{tag(s)}/s{seed}",
+            variant=G["source_variant"], updates=int(G["source_updates"]), rollout_budget=None)
+    for group, s, u, seed in base:
+        add("v14-gpu", "rl+gpu", group, s, u, seed, start=f"handoff/{tag(s)}/s{seed}", variant=G["variant"],
+            rollout_budget=None, opd=v4_arm_id("opd", s, T, u, seed, objective="rkl_sample"),
+            rl_source=v4_arm_id("rl", s, None, u, seed, variant=G["source_variant"]))
+    R = V.get("relay")
+    if R:
+        seqs = [tuple(x) for x in R["sequences"]]
+        if len(set(seqs)) != len(seqs):
+            raise ValueError("v14.relay: a sequence is listed twice")
+        runs = {(a["arm"], a["student"], a["unit"], a["seed"]): a for a in out}
+        rel_units = V["units"][R["units"]] if isinstance(R["units"], str) else R["units"]
+        for s in R["students"]:
+            for u in rel_units:
+                for seed in R["seeds"]:
+                    for first, second in seqs:
+                        if first not in V14_FIRST or second not in V14_SECOND:
+                            raise ValueError(f"v14.relay.sequences: {first!r} > {second!r}")
+                        stage1 = runs.get((first, s, u, seed))
+                        if stage1 is None:
+                            raise ValueError(f"v14.relay: no v14 {first} run for {s} {u} s{seed} (stage 1)")
+                        add("v14-relay", f"{first}>{second}", "main", s, u, seed, opd_run=second != "rl",
+                            start=v14_run_id(stage1), variant=f"+after-{first}", first=first, second=second,
+                            sequence=f"{first}>{second}")
+    return out
+
+
+def v14_run_id(a):
+    if a["block"] == "v14-relay":
+        return v14_relay_id(a["second"], a["student"], a["teacher"], a["unit"], a["seed"], a["first"])
+    return v4_arm_id(a["method"], a["student"], a["teacher"], a["unit"], a["seed"], objective=a["objective"],
+                     variant=a["variant"])
+
+
+def v14_start_evals(cfg):
+    """(student, seed, unit) of every start evaluation v14 reads: the handoff checkpoint of each v14 student and
+    seed on each v14 unit (design v9 already has those of th and sw at seeds 501-531; v14_tasks reuses them)."""
+    V = cfg.get("v14")
+    if not V:
+        return []
+    out = [(s, seed, u) for s in V["students"] for seed in V["seeds"] for u in v14_units(cfg)]
+    M = V.get("more_seeds") or {}
+    out += [(s, seed, u) for s in V["students"] for seed in M.get("seeds", []) for c in M.get("classes", [])
+            for u in V["units"][c]]
+    if V.get("small"):
+        out += [(s, seed, u) for s in V["small"]["students"] for seed in V["small"]["seeds"] for u in v14_units(cfg)]
+    return out
+
+
+def v14_tasks(ctx, have=()):
+    """Design v14 tasks in queue order (after v13, before v11): the start evaluations of the v14 units (shared
+    preparation), the teacher-only evaluations, then every training run with its final evaluation (full E_u) and
+    held-out curve (adapters every 25 updates; MGSM units record r). A run waits for its start (the grid handoff,
+    which must be in the queue), rl+gpu also for its reverse-KL run and its rl+u128 run, a relay stage for its v14
+    stage-1 run."""
+    cfg = ctx.cfg
+    V = cfg.get("v14")
+    if not V:
+        return []
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    R, G, T = V["record"], V["gpu"], V["teacher"]
+    ids, out = set(have), []
+
+    def new(id):
+        if id in ids:
+            raise ValueError(f"v14: {id} is already in the queue")
+        ids.add(id)
+        return id
+
+    def lang(u):
+        return {"language": True} if u.startswith("mgsm-") else {}
+
+    for s, seed, u in v14_start_evals(cfg):
+        h, id = f"handoff/{tag(s)}/s{seed}", f"start/{tag(s)}/s{seed}/{u}"
+        if h not in ids:
+            raise ValueError(f"v14: {h} is not in the queue (v14 starts from the finished grid handoffs)")
+        if id in ids:   # design v9 evaluated the seed 501-531 handoffs on th and sw already: the same task, reused
+            continue
+        out.append(task(new(id), "v14-setup", "eval", deps=[h],
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))),
+                        student=s, adapter=h, unit=u, samples=E["samples"], **lang(u)))
+    for x in v14_teacher_evals(cfg):
+        u = x["unit"]
+        out.append(task(new(v13_teacher_id(x["teacher"], x["condition"], u)), "v14-teacher", "eval",
+                        teacher=x["teacher"], role="teacher", condition=x["condition"], unit=u, samples=E["samples"],
+                        hours=eval_hours(cfg, x["teacher"], u, E["samples"],
+                                         eval_items(ctx, u, E.get("limit_per_set"))), **lang(u)))
+    for a in v14_runs(cfg):
+        s, t, u, seed = a["student"], a["teacher"], a["unit"], a["seed"]
+        id = new(v14_run_id(a))
+        opd = a["method"] == "opd"
+        deps = [a["start"]] + [a[k] for k in ("opd", "rl_source") if a.get(k)]
+        for need in deps:
+            if need not in ids:
+                raise ValueError(f"v14: {need} (needed by {id}) is not in the queue")
+        extra = {}
+        if opd:
+            hours = (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, t)) \
+                * tr["opd"]["updates"] / 128
+            extra["objective"] = a["objective"]
+        elif a["arm"] in ("rl+u128", "rl+gpu"):
+            hours = e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128 * float(G["plan_responses_factor"])
+            if a["arm"] == "rl+gpu":   # it stops at the reverse-KL run's training GPU-seconds: plan that estimate
+                hours = (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, T)) \
+                    * tr["opd"]["updates"] / 128 * gpus_for(cfg, s, T) / gpus_for(cfg, s)
+            extra["rollout_budget"] = None
+            if a.get("updates"):
+                extra["updates"] = int(a["updates"])
+            if a["arm"] == "rl+gpu":
+                extra["match_gpu"] = {"opd": a["opd"], "rl": a["rl_source"], "opd_gpus": gpus_for(cfg, s, T),
+                                      "rl_gpus": gpus_for(cfg, s), "max_updates": int(G["max_updates"])}
+        else:
+            hours = e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128
+        if a.get("sequence"):
+            extra.update(cycle_offset=1, relay={"stage": 2, "first": a["first"], "second": a["second"]})
+        block = a["block"]
+        out.append(task(id, block, "train", deps=deps, hours=hours, gpus=gpus_for(cfg, s, t if opd else None),
+                        plan=a["method"], student=s, teacher=t if opd else None,
+                        condition=a["condition"] if opd else None, unit=u, seed=seed, start=a["start"],
+                        snapshot_every=int(R["snapshot_every"]), **extra))
+        out.append(task(f"{id}/eval", block, "eval", deps=[id], student=s, adapter=id, unit=u, samples=E["samples"],
+                        hours=eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))),
+                        **lang(u)))
+        updates = int(a.get("updates") or tr[a["method"]]["updates"])
+        points = 2 + updates // int(R["snapshot_every"])
+        out.append(task(f"{id}/curve", block + "-curve", "eval", deps=[id], student=s, adapter=id, unit=u,
+                        curve=True, samples=int(R["curve_samples"]), limit=int(R["curve_items"]),
+                        hours=points * eval_hours(cfg, s, u, int(R["curve_samples"]),
+                                                  eval_items(ctx, u, int(R["curve_items"]))), **lang(u)))
     return out
 
 

@@ -91,6 +91,16 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v13-long-curve", "v13 long cap curve", "held-out curves"),
           ("v13-relay", "v13 relay 1.7B", "tasks (training + its evaluation)"),
           ("v13-relay-curve", "v13 relay curve", "held-out curves"),
+          ("v14-setup", "v14 new-unit starts", "evaluations"),
+          ("v14-teacher", "v14 teacher eval", "evaluations"),
+          ("v14-rkl", "v14 reverse-KL OPD", "tasks (training + its evaluation)"),
+          ("v14-rkl-curve", "v14 reverse-KL curve", "held-out curves"),
+          ("v14-u128", "v14 RLVR 128 updates", "tasks (training + its evaluation)"),
+          ("v14-u128-curve", "v14 RLVR 128 curve", "held-out curves"),
+          ("v14-gpu", "v14 RLVR equal GPU-h", "tasks (training + its evaluation)"),
+          ("v14-gpu-curve", "v14 equal GPU-h curve", "held-out curves"),
+          ("v14-relay", "v14 relay stage 2", "tasks (training + its evaluation)"),
+          ("v14-relay-curve", "v14 relay curve", "held-out curves"),
           ("v11-think-setup", "v11 thinking setup", "tasks (thinking-mode targets, handoff SFT, start evaluation)"),
           ("v11-family-setup", "v11 Qwen2.5 setup", "tasks (Qwen2.5 7B targets, handoff SFT, start evaluation)"),
           ("v11-small-setup", "v11 0.6B start", "evaluations"),
@@ -779,12 +789,13 @@ def grid_lines(model, width):
         lines.append("   v9 English-SFT check (gate)  " + paint(text, style))
         for k, v in cell_counts(text).items():
             drawn[k] += v
-    alone = [r for r in records if r["col"] == "teacher eval"]
-    if alone:
-        text, style = grid_cell(alone)
-        lines.append("   v13 teachers evaluated on E_u  " + paint(text, style))
-        for k, v in cell_counts(text).items():
-            drawn[k] += v
+    for design in ("v13", "v14"):   # teacher-only evaluations, one line per design
+        alone = [r for r in records if r["col"] == "teacher eval" and r["block"].startswith(design)]
+        if alone:
+            text, style = grid_cell(alone)
+            lines.append(f"   {design} teachers evaluated on E_u  " + paint(text, style))
+            for k, v in cell_counts(text).items():
+                drawn[k] += v
     students = sorted({r["student"] for r in records if r["student"]}, key=size_key)
     seeds = sorted({r["seed"] for r in records if r["seed"] is not None})
     cols = list(COLUMNS_FIXED)
@@ -1165,7 +1176,7 @@ def experiments(recs):
 
 
 UNIT = "one experiment run"
-SOLO_BLOCKS = ("v13-teacher", "v13-probe")   # evaluation-only blocks (opdgrid.grid.V13_SOLO)
+SOLO_BLOCKS = ("v13-teacher", "v13-probe", "v14-teacher")   # evaluation-only blocks (grid.V13_SOLO, V14_SOLO)
 
 
 def compact(model, *, root=None, width=None):
