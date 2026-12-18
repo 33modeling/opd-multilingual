@@ -13,8 +13,8 @@ The prescription (registered before any v14 run; accuracy = last-number scoring)
 
 Conditions: nine units no grid run trained on (v14.units: low th, sw; high es, zh; math prealgebra,
 counting_and_probability, geometry; code kc-leetcode, kc-taco), from the grid handoffs. The MGSM units are new
-languages of the grid MGSM problems; th and sw run only at seeds 87-127 (design v9 trained plain RLVR on them at
-seeds 501-531).
+languages of the grid MGSM problems; th and sw run only at seeds no design used there (87-127 and the new seeds
+581-651; the 0.6B exception at 87-127 and 541-571), because design v9 trained plain RLVR on them at seeds 501-531.
 End points (full E_u, grid evaluation settings)
   start  start/S/s<seed>/<u>                       rkl     opd/S/T/T-def+rkl_sample/u/s<seed>/eval
   rlg    rl+gpu/S/u/s<seed>/eval (RLVR stopped at rkl's training GPU-seconds)
@@ -29,13 +29,15 @@ patterns, else Monte Carlo); the registered p is the larger of the two. The pair
 only when every registered pair of every test of the family is present; missing pairs are counted, never filled.
 Each test also prints its estimate per unit, so the manuscript names the units it holds on.
 
-  accuracy      A1  TOST |acc(rkl) - acc(rlg)| < margins_pp.acc, 1.7B-8B, nine units, seeds 87-127 (12 clusters)
+  accuracy      A1  TOST |acc(rkl) - acc(rlg)| < margins_pp.acc, 1.7B-8B, nine units, seeds 87-127 and 581-651
+                    (36 clusters)
                 A2  the same with strict (answer-line) accuracy
   prescription  P1  language kept -> rkl over rlg: [acc(rkl) - acc(rlg) > -1, th and sw] and [r(rkl) - r(rlg) > 0,
                     confirm.r_units (th)]
-                P2  answer line kept -> rlg over rkl, math units (seeds 87-127 and 501-531, 24 clusters):
+                P2  answer line kept -> rlg over rkl, math units (seeds 87-127, 501-531 and 581-651, 48 clusters):
                     [acc(rlg) - acc(rkl) > -1] and [format(rlg) - format(rkl) > 0]
-                P3  both kept -> rkl>rl, th and sw, seeds 87-127: accuracy not below rkl>rkl and rlg>rl by 1 pp; r
+                P3  both kept -> rkl>rl, th and sw, seeds 87-127 and 581-651: accuracy not below rkl>rkl and rlg>rl by
+                    1 pp; r
                     (th) above rlg>rl and keeping at least keep_share of rkl's r advantage over rlg against rkl>rkl;
                     if the start answer-line share leaves room (format_room): answer line above rkl>rkl and keeping
                     at least keep_share of rlg's answer-line advantage over rkl against rlg>rl
@@ -46,9 +48,17 @@ Each test also prints its estimate per unit, so the manuscript names the units i
                     rkl minus rlg < 0 (units with follow.min_items of each kind)
                 D6  0.6B cluster means of acc(rkl) - acc(rlg) (8 seeds) minus the 1.7B-8B cluster means (A1) > 0
                     (Welch t and label permutation)
+  teacher lang. E1  r(rkl) - r(rkl with the T-en teacher) > 0 on th (a replication of v8 V4, v9 S1/S2/O5 on a new
+                    language); E2 item-level co-movement of the student's r change with the teacher's > 0
+  entropy       C1, C2  forward-KL accuracy at the RLVR / reverse-KL entropy minus that arm's accuracy, both sides
+                    temperature-scaled (the arm at temperatures 0.6 and 1), > -1 pp; the math part printed with its
+                    95% interval only
+  length        L1b r(RLVR, 2048-token rollout cap) - r(RLVR, grid cap) < 14.76 pp (upper bound), 44 new mgsm-bn pairs
   success       the prescription is confirmed as a whole only if A1 is equivalent and P1, P2, P3 hold
 
-Exploratory (p printed, no verdict): D2 resource dependence; the r components on sw. Measured only: English share of
+Exploratory (p printed, no verdict): D2 resource dependence; the r components on sw (lid.176, GlotLID and the smaller
+of the two). Measured from earlier runs (no GPU): the power inputs of design section 6.3 (cluster SDs of the
+contrasts that stand in for the v14 components, the E2 statistic on the design v8 T-en pairs). Measured only: English share of
 the reasoning (rlg - rkl, design v13 rule), strict accuracy of rlg - rkl in math, A1 and A2 split into the MGSM and
 the other units, every property of every end point by unit class and student; what RLVR added to the start next to
 every accuracy verdict (margin / gain); the teacher on the v14 units; rlg and stage-2 RLVR GPU-seconds against their
@@ -78,7 +88,7 @@ FAMILIES = {"accuracy": ("A1", "A2"),
             "prescription": ("P1", "P2", "P3"),
             "directions": ("D4", "D5", "D6"),
             "teacher language": ("E1", "E2"),     # addition E
-            "entropy": ("C1", "C2", "C3"),         # addition C
+            "entropy": ("C1", "C2"),               # addition C (the math part is measured: C3)
             "length": ("L1b",)}                    # addition D
 EXPLORATORY = ("D2", "P1-sw", "P3-sw")
 POINTS = ("start", "rkl", "rlg", "rkl>rl", "rkl>rkl", "rlg>rl")
@@ -108,6 +118,7 @@ def layout(cfg):
     U["r"] = list((V.get("confirm") or {}).get("r_units") or U["low"])
     U["r_explore"] = [u for u in U["low"] if u not in U["r"]]
     U["two"] = list((V.get("confirm") or {}).get("two_identifiers") or [])
+    U["explore_two"] = list((V.get("confirm") or {}).get("explore_identifiers") or [])
     return {"runs": runs, "keys": keys, "units": U, "seeds": list(V["seeds"]),
             "classes": {u: c for c in ("low", "high", "math", "code") for u in U[c]}}
 
@@ -219,19 +230,21 @@ def clusters_of(diffs):
 
 
 def clustered(diffs, expected, kind, margin=None, S=None):
-    """Co-primary cluster-level test of pair values: kind greater / less / two-sided, noninf (mean > -margin) or tost
-    (|mean| < margin). p = max(cluster t p, sign-flip p). Pair-level t printed only; estimate per unit."""
+    """Co-primary cluster-level test of pair values: kind greater / less / two-sided, noninf (mean > -margin), below
+    (mean < margin, an upper bound) or tost (|mean| < margin). p = max(cluster t p, sign-flip p). Pair-level t
+    printed only; estimate per unit."""
     cl, by_unit = clusters_of(diffs)
     means = [sum(v) / len(v) for v in cl.values()]
     xs = [d for _, d in diffs]
-    alt = {"tost": "equivalence", "noninf": "non-inferiority"}.get(kind, kind)
+    alt = {"tost": "equivalence", "noninf": "non-inferiority", "below": "less"}.get(kind, kind)
     out = {"pairs": len(xs), "pairs_expected": expected, "missing": expected - len(xs),
            "complete": len(xs) == expected and expected > 0, "alternative": alt, "margin": margin,
            "clusters": len(means), "mean": _mean(means), "sd": None, "se": None, "p": None, "p_t": None,
            "p_signflip": None, "signflip_method": None,
            "by_unit": {u: {"mean": sum(v) / len(v), "pairs": len(v)} for u, v in by_unit.items()}}
     if xs:
-        pt = paired_t(xs, "two-sided" if kind == "tost" else ("greater" if kind == "noninf" else kind)) \
+        pt = (paired_t([x - margin for x in xs], "less") if kind == "below" else
+              paired_t(xs, "two-sided" if kind == "tost" else ("greater" if kind == "noninf" else kind))) \
             if len(xs) >= 2 else {}
         out.update(pair_mean=sum(xs) / len(xs), pair_sd=pt.get("sd"), pair_p=pt.get("p"))
     if len(means) < 2:
@@ -248,6 +261,9 @@ def clustered(diffs, expected, kind, margin=None, S=None):
     elif kind == "noninf":
         p_t = noninferiority(means, margin)["p"]
         p_sf, how = signflip_p(means, "greater", -margin, S)
+    elif kind == "below":
+        p_t = paired_t([m - margin for m in means], "less")["p"]
+        p_sf, how = signflip_p(means, "less", margin, S)
     else:
         p_t = paired_t(means, kind)["p"]
         p_sf, how = signflip_p(means, kind, 0., S)
@@ -571,14 +587,31 @@ def exploratory_tests(ctx, L):
         U = dict(U, r_explore=explore)
         ex = keys_in(L, "main", U["r_explore"], seeds)
         t["P1-sw"] = {**clustered(*contrast(ctx, L, "rkl", "rlg", ex, "r"), "greater", None, S), "metric": "r",
-                      "estimand": f"r(rkl) - r(rlg) on {', '.join(U['r_explore'])} (lid.176; the identifiers disagree there)"}
+                      "estimand": f"r(rkl) - r(rlg) on {', '.join(U['r_explore'])} (lid.176; the identifiers disagree there)",
+                      "identifiers": _explore_identifiers(ctx, L, [(1., "rkl"), (-1., "rlg")], ex, S)}
         rel = [k for k in ex if (("rkl>rl",) + k) in L["runs"]]
-        t["P3-sw"] = {**clustered(combo(ctx, L, [(1., "rkl>rl"), (-1., "rkl>rkl"), (keep, "rkl"), (-keep, "rlg")],
-                                        rel, "r"), len(rel), "greater", None, S), "metric": "r",
-                      "estimand": f"r(rkl>rl) - r(rkl>rkl) + {keep:g}[r(rkl) - r(rlg)] on {', '.join(U['r_explore'])}"}
+        terms = [(1., "rkl>rl"), (-1., "rkl>rkl"), (keep, "rkl"), (-keep, "rlg")]
+        t["P3-sw"] = {**clustered(combo(ctx, L, terms, rel, "r"), len(rel), "greater", None, S), "metric": "r",
+                      "estimand": f"r(rkl>rl) - r(rkl>rkl) + {keep:g}[r(rkl) - r(rlg)] on {', '.join(U['r_explore'])}",
+                      "identifiers": _explore_identifiers(ctx, L, terms, rel, S)}
     for r in t.values():
         r["verdict"] = "exploratory (no verdict)"
     return t
+
+
+def _explore_identifiers(ctx, L, terms, keys, S):
+    """An exploratory r contrast on the units of confirm.explore_identifiers read with GlotLID and with the smaller
+    of the lid.176 and GlotLID values per pair (None when no such unit is among the keys)."""
+    two = [k for k in keys if k[1] in L["units"]["explore_two"]]
+    if not two:
+        return None
+    a, b = dict(combo(ctx, L, terms, two, "r")), dict(combo(ctx, L, terms, two, "r_glot"))
+    out = {}
+    for name, d in (("GlotLID", list(b.items())), ("smaller", [(k, min(a[k], b[k])) for k in a if k in b])):
+        r = clustered(d, len(two), "greater", None, S)
+        out[name] = {x: r.get(x) for x in ("mean", "sd", "p", "p_t", "p_signflip", "clusters", "pairs",
+                                            "pairs_expected")}
+    return out
 
 
 def resource_check(ctx, L):
@@ -802,32 +835,45 @@ def teacher_language_tests(ctx, L, r_units, r_open):
 
 # ================================================================ addition C: entropy at matched level
 def at_entropy(points, target):
-    """(accuracy interpolated linearly in entropy at `target`, clamped?) over [(entropy, accuracy)]; a target
-    outside the measured entropies takes the accuracy of the nearest one (clamped = True)."""
+    """Accuracy interpolated linearly in entropy at `target` over [(entropy, accuracy)]; None when the target lies
+    outside the measured entropies (registered: such a pair leaves the test and is counted, never clamped)."""
     pts = sorted(points)
-    if target <= pts[0][0]:
-        return pts[0][1], target < pts[0][0]
-    if target >= pts[-1][0]:
-        return pts[-1][1], target > pts[-1][0]
+    if not pts or target < pts[0][0] or target > pts[-1][0]:
+        return None
     for (h0, a0), (h1, a1) in zip(pts, pts[1:]):
         if h0 <= target <= h1:
-            return (a0 if h1 == h0 else a0 + (a1 - a0) * (target - h0) / (h1 - h0)), False
-    return None, False
+            return a0 if h1 == h0 else a0 + (a1 - a0) * (target - h0) / (h1 - h0)
+    return pts[0][1]
 
 
-def temp_curve(ctx, x):
-    """[(temperature, entropy nats x 100, accuracy pp)] of a finished temperature probe, None while it runs."""
+def temp_curve(ctx, x, stored):
+    """[(temperature, entropy nats x 100, accuracy pp)] of one adapter: its v14 temperature passes and temperature 1,
+    whose entropy is that of the v14 pass t1 or, when x["t1_probe"] is set, of the design v13 probe's sampled pass
+    (temperature 1, one response per item) and whose accuracy is the stored final evaluation `stored` (4 samples
+    per item). None while anything it reads is unfinished."""
     c = ctx.complete(x["id"])
-    if c is None:
+    if c is None or stored is None:
         return None
-    return sorted((p["temperature"], 100 * p["entropy"], 100 * p["acc"]) for p in c["passes"].values()
-                  if p.get("temperature") is not None and p.get("entropy") is not None)
+    pts = {float(p["temperature"]): (100 * p["entropy"], 100 * p["acc"]) for p in c["passes"].values()
+           if p.get("temperature") is not None and p.get("entropy") is not None}
+    h1 = pts[1.0][0] if 1.0 in pts else None
+    if x.get("t1_probe"):
+        sampled = ((ctx.complete(x["t1_probe"]) or {}).get("passes") or {}).get("sampled") or {}
+        h1 = None if sampled.get("entropy") is None else 100 * sampled["entropy"]
+    if h1 is None:
+        return None
+    pts[1.0] = (h1, stored)
+    return sorted((t, h, a) for t, (h, a) in pts.items())
 
 
 def entropy_tests(ctx):
-    """C1 / C2: forward-KL accuracy at the RLVR / reverse-KL entropy (temperature 1) minus RLVR / reverse-KL
-    accuracy (stored final evaluation) > -margin; C3: C1 on the math units. Pairs (student, grid unit, seed)."""
+    """C1 / C2: entropy-accuracy curves of forward KL against RLVR / reverse KL, both temperature-scaled. Per pair
+    (student, grid unit, seed) and per temperature t of the comparison arm: forward-KL accuracy interpolated at the
+    arm's entropy at t minus the arm's accuracy at t; the pair value is the mean over the arm's temperatures; > -margin.
+    A pair with a target entropy outside the forward-KL range leaves the test (counted). The math part (first-draft
+    C3) is printed with its 95% interval (no test)."""
     from .domains import domain_units
+    from .stats import t_ppf
     V = ctx.cfg["v14"]
     P = V.get("temperature")
     if not P:
@@ -835,7 +881,7 @@ def entropy_tests(ctx):
     S, margin = V.get("signflip") or {}, float(P["margin_pp"])
     probes = {(x["arm"], x["student"], x["unit"], x["seed"]): x for x in v14_temp_probes(ctx.cfg)}
     keys = sorted({k[1:] for k in probes}, key=lambda k: (model_size(k[0]), k[1], k[2]))
-    math_units = set(domain_units(ctx.cfg).get("math", []))
+    measured_units = set(domain_units(ctx.cfg).get(P.get("measured_units") or "math", []))
     T = P["teacher"]
     stored = {"rl": lambda s, u, seed: v4_arm_id("rl", s, None, u, seed) + "/eval",
               "rkl_sample": lambda s, u, seed: v4_arm_id("opd", s, T, u, seed, objective="rkl_sample") + "/eval",
@@ -843,63 +889,64 @@ def entropy_tests(ctx):
     arms = [a for a in ("rl", "rkl_sample") if a in P["arms"]]
     if "fkl" not in P["arms"]:
         raise ValueError("v14.temperature.arms needs fkl (the arm whose temperature is varied)")
-    gaps, clamped, at_t1 = {a: [] for a in arms}, {a: 0 for a in arms}, {a: [] for a in arms}
+    if any(1.0 not in [float(x) for x in P["arms"][a]] for a in P["arms"]):
+        raise ValueError("v14.temperature.arms: every arm needs temperature 1 (the stored final evaluation)")
+    gaps, out_of_range, at_t1 = ({a: [] for a in arms} for _ in range(3))
     for key in keys:
-        f = temp_curve(ctx, probes[("fkl",) + key])
         k = (tag(key[0]), key[1], key[2])
         acc_f = (eval_record(ctx, stored["fkl"](*key)) or {}).get("acc")
+        f = temp_curve(ctx, probes[("fkl",) + key], acc_f)
         for arm in arms:
-            other = temp_curve(ctx, probes[(arm,) + key])
             acc = (eval_record(ctx, stored[arm](*key)) or {}).get("acc")
-            if f is None or other is None or acc is None:
+            other = temp_curve(ctx, probes[(arm,) + key], acc)
+            if f is None or other is None:
                 continue
-            h = next((e for t, e, _ in other if t == 1.0), None)
-            if h is None or not f:
+            at = [at_entropy([(h, a) for _, h, a in f], h) for _, h, _ in other]
+            if any(x is None for x in at):
+                out_of_range[arm].append(k)
                 continue
-            value, cut = at_entropy([(e, a) for _, e, a in f], h)
-            if value is None:
-                continue
-            gaps[arm].append((k, value - acc))
-            clamped[arm] += cut
-            if acc_f is not None:
-                at_t1[arm].append((k, acc_f - acc))
-    n = len(keys)
-    nm = sum(k[1] in math_units for k in keys)
+            gaps[arm].append((k, sum(x - a for x, (_, _, a) in zip(at, other)) / len(other)))
+            at_t1[arm].append((k, acc_f - acc))
     t = {}
-    if "rl" in arms:
-        t["C1"] = {**clustered(gaps["rl"], n, "noninf", margin, S), "metric": "acc", "clamped": clamped["rl"],
-                   "estimand": "forward-KL accuracy at the RLVR run's entropy (temperature 1) minus RLVR accuracy, "
-                               "grid units"}
-        if nm:
-            t["C3"] = {**clustered([x for x in gaps["rl"] if x[0][1] in math_units], nm, "noninf", margin, S),
-                       "metric": "acc", "estimand": "C1 on the math units (the 2.49-point greedy residual of v13)"}
-    if "rkl_sample" in arms:
-        t["C2"] = {**clustered(gaps["rkl_sample"], n, "noninf", margin, S), "metric": "acc",
-                   "clamped": clamped["rkl_sample"],
-                   "estimand": "forward-KL accuracy at the reverse-KL run's entropy minus reverse-KL accuracy, grid "
-                               "units"}
-    for name, arm in (("C1", "rl"), ("C2", "rkl_sample")):
-        if name not in t:
+    for name, arm, what in (("C1", "rl", "RLVR"), ("C2", "rkl_sample", "reverse-KL OPD")):
+        if arm not in arms:
             continue
+        expected = len(keys) - len(out_of_range[arm])
+        t[name] = {**clustered(gaps[arm], expected, "noninf", margin, S), "metric": "acc",
+                   "out_of_range": len(out_of_range[arm]),
+                   "estimand": f"forward-KL accuracy at the {what} entropy minus {what} accuracy, both "
+                               f"temperature-scaled (mean over the {what} temperatures "
+                               f"{', '.join(f'{float(x):g}' for x in P['arms'][arm])}), grid units"}
         cl, _ = clusters_of(at_t1[arm])
         t[name]["gap_at_temperature_1"] = _mean([sum(v) / len(v) for v in cl.values()])
+        part = [x for x in gaps[arm] if x[0][1] in measured_units]
+        cm, _ = clusters_of(part)
+        means = [sum(v) / len(v) for v in cm.values()]
+        m = _mean(means)
+        sd = (sum((x - m) ** 2 for x in means) / (len(means) - 1)) ** .5 if len(means) > 1 else None
+        half = t_ppf(0.975, len(means) - 1) * sd / len(means) ** .5 if sd is not None else None
+        t[name]["measured_part"] = {"units": sorted(measured_units), "mean": m, "clusters": len(means),
+                                    "pairs": len(part), "ci95": None if half is None else [m - half, m + half]}
     return t
 
 
 # ================================================================ addition D: the rollout cap, new pairs
 def length_tests(ctx, L):
-    """L1b: r(rl, 2048-token rollout cap) - r(rl, grid cap) > 0 on the new mgsm-bn pairs; next to it the drift
-    r(rl, grid cap) - r(start) on the same pairs and the share of it the long cap removes (measured)."""
+    """L1b (upper bound): r(rl, 2048-token rollout cap) - r(rl, grid cap) < long.bound_pp on the new mgsm-bn pairs;
+    next to it the drift r(rl, grid cap) - r(start) on the same pairs and the share of it the long cap removes
+    (measured)."""
     V = ctx.cfg["v14"]
     if not V.get("long"):
         return {}
     S = V.get("signflip") or {}
+    bound = float(V["long"]["bound_pp"])
     keys = L["keys"]["long"]
     d, n = contrast(ctx, L, "rl_len", "rl_cap", keys, "r")
     drift, _ = contrast(ctx, L, "rl_cap", "start", keys, "r")
-    r = {**clustered(d, n, "greater", None, S), "metric": "r", "target_pp": V["long"].get("target_pp"),
-         "estimand": f"r after RLVR with a {V['long']['rollout_max_new']}-token rollout cap minus with the grid cap, "
-                     f"{V['long']['unit']}, new (student, seed) pairs"}
+    r = {**clustered(d, n, "below", bound, S), "metric": "r", "bound_pp": bound,
+         "estimand": f"r after RLVR with a {V['long']['rollout_max_new']}-token rollout cap minus with the grid cap "
+                     f"< {bound:g} pp (the long cap removes less than half the v13 drift), {V['long']['unit']}, new "
+                     f"(student, seed) pairs"}
     dm = _mean([x for _, x in drift])
     r["drift"] = {"mean": dm, "pairs": len(drift)}
     r["share_removed"] = (r["mean"] / -dm) if r.get("mean") is not None and dm and dm < 0 else None
@@ -942,6 +989,111 @@ def relay_contrast(ctx):
         out[name] = {k: r.get(k) for k in ("mean", "sd", "se", "p_t", "p_signflip", "clusters", "pairs",
                                            "pairs_expected")}
     return {"note": F.get("note"), "contrasts": out}
+
+
+# ================================================================ power inputs from earlier runs
+def _sd(v):
+    if len(v) < 2:
+        return None
+    m = sum(v) / len(v)
+    return (sum((x - m) ** 2 for x in v) / (len(v) - 1)) ** .5
+
+
+def _spread(diffs, expected):
+    """Cluster mean and SD of pair values (the SD of the (student, seed) cluster means, computed from the pairs, not
+    pair SD / sqrt(units)), the pair SD and per-unit mean and pair SD."""
+    cl, units = clusters_of(diffs)
+    means = [sum(v) / len(v) for v in cl.values()]
+    xs = [d for _, d in diffs]
+    return {"pairs": len(xs), "pairs_expected": expected, "clusters": len(means), "mean": _mean(means),
+            "cluster_sd": _sd(means), "pair_sd": _sd(xs),
+            "by_unit": {u: {"mean": sum(v) / len(v), "pair_sd": _sd(v), "pairs": len(v)} for u, v in units.items()}}
+
+
+def power_inputs(ctx):
+    """Measured on finished runs of earlier designs, no GPU, no verdict: the inputs of the power table of design
+    section 6.3. (1) design v10 pairs (reverse KL against RLVR stopped at its GPU-seconds, seeds 87-127): cluster SDs
+    of the contrasts that stand in for A1, A2, P1, P2 and D6; (2) the relays of designs v12 and v13 (0.6B, 1.7B, 4B,
+    seeds 87-127; stage 2 at equal responses there, not equal GPU-seconds): the P3 components; (3) the design v8
+    T-en pairs (rkl with the default and the English-reasoning teacher, de, ja, bn) with the design v13 teacher
+    evaluations: E1 per unit and the E2 item correlation (the same statistic as E2)."""
+    cfg = ctx.cfg
+    out = {}
+    cache = {}
+
+    def get(id, field):
+        if id not in cache:
+            cache[id] = eval_record(ctx, id)
+        return (cache[id] or {}).get(field)
+
+    def pairs(terms, keys, field):
+        d = []
+        for key in keys:
+            vals = [get(f(*key), field) for _, f in terms]
+            if all(v is not None for v in vals):
+                d.append(((tag(key[0]), key[1], key[2]), sum(w * v for (w, _), v in zip(terms, vals))))
+        return _spread(d, len(keys))
+
+    units = list(cfg["grid"]["units"])
+    lang = [u for u in units if u.startswith("mgsm-") and u != "mgsm-en"]
+    from .domains import domain_units
+    math_units = list(domain_units(cfg).get("math", []))
+    G = (cfg.get("v10") or {}).get("gpu")
+    main = set(cfg["v14"]["students"])
+    if G:
+        T = G["teacher"]
+        rkl = lambda s, u, seed: v4_arm_id("opd", s, T, u, seed, objective="rkl_sample") + "/eval"  # noqa: E731
+        rlg = lambda s, u, seed: v4_arm_id("rl", s, None, u, seed, variant=G["variant"]) + "/eval"  # noqa: E731
+        keys = lambda students, us: [(s, u, seed) for s in students for u in us for seed in G["seeds"]]  # noqa: E731
+        M = [s for s in G["students"] if s in main]
+        small = [s for s in G["students"] if s in (cfg["v14"].get("small") or {}).get("students", [])]
+        for name, terms, ks, field in (
+                ("A1: acc rkl - rl+gpu, 1.7B-8B, grid units", [(1., rkl), (-1., rlg)], keys(M, units), "acc"),
+                ("A2: strict rkl - rl+gpu, 1.7B-8B, grid units", [(1., rkl), (-1., rlg)], keys(M, units), "strict_acc"),
+                ("P1 acc: rkl - rl+gpu, 1.7B-8B, de ja bn", [(1., rkl), (-1., rlg)], keys(M, lang), "acc"),
+                ("P1 r: rkl - rl+gpu, 1.7B-8B, de ja bn", [(1., rkl), (-1., rlg)], keys(M, lang), "r"),
+                ("P2 acc: rl+gpu - rkl, 1.7B-8B, math", [(1., rlg), (-1., rkl)], keys(M, math_units), "acc"),
+                ("P2 format: rl+gpu - rkl, 1.7B-8B, math", [(1., rlg), (-1., rkl)], keys(M, math_units), "format"),
+                ("D6: acc rkl - rl+gpu, 0.6B, grid units", [(1., rkl), (-1., rlg)], keys(small, units), "acc")):
+            out[name] = pairs(terms, ks, field)
+    F = cfg["v14"].get("relay_contrast")
+    if F:
+        T = F["teacher"]
+        ids = {"rl": lambda s, u, seed: v4_arm_id("rl", s, None, u, seed) + "/eval",
+               "rkl": lambda s, u, seed: v4_arm_id("opd", s, T, u, seed, objective="rkl_sample") + "/eval",
+               "rkl>rl": lambda s, u, seed: v14_relay_id("rl", s, T, u, seed, "rkl_sample") + "/eval",
+               "rkl>rkl": lambda s, u, seed: v14_relay_id("rkl_sample", s, T, u, seed, "rkl_sample") + "/eval",
+               "rl>rl": lambda s, u, seed: v14_relay_id("rl", s, T, u, seed, "rl") + "/eval"}
+        keys = lambda us: [(s, u, seed) for s in F["students"] for u in us for seed in F["seeds"]]  # noqa: E731
+        keep = float(cfg["v14"]["margins_pp"]["keep_share"])
+        for name, terms, us, field in (
+                ("P3 acc: rkl>rl - rkl>rkl, grid units", [(1., "rkl>rl"), (-1., "rkl>rkl")], units, "acc"),
+                ("P3 acc: rkl>rl - rl>rl, grid units", [(1., "rkl>rl"), (-1., "rl>rl")], units, "acc"),
+                (f"P3 r keep: rkl>rl - rkl>rkl + {keep:g}(rkl - rl), de ja bn",
+                 [(1., "rkl>rl"), (-1., "rkl>rkl"), (keep, "rkl"), (-keep, "rl")], lang, "r"),
+                ("P3 r above: rkl>rl - rl>rl, de ja bn", [(1., "rkl>rl"), (-1., "rl>rl")], lang, "r"),
+                ("P3 format: rkl>rl - rkl>rkl, math", [(1., "rkl>rl"), (-1., "rkl>rkl")], math_units, "format"),
+                (f"P3 format keep: rkl>rl - rl>rl + {keep:g}(rl - rkl), math",
+                 [(1., "rkl>rl"), (-1., "rl>rl"), (keep, "rl"), (-keep, "rkl")], math_units, "format")):
+            out[name] = pairs([(w, ids[a]) for w, a in terms], keys(us), field)
+    V8 = cfg.get("v8")
+    if V8:
+        T = V8["teacher"]
+        st = lambda c: lambda s, u, seed: f"opd/{tag(s)}/{tag(T)}/{c}+rkl_sample/{u}/s{seed}/eval"  # noqa: E731
+        keys = [(s, u, seed) for s in V8["students"] for u in V8["units"] for seed in V8["cross"]["seeds"]]
+        out["E1: r rkl T-def - rkl T-en, v8 pairs"] = pairs([(1., st("T-def")), (-1., st("T-en"))], keys, "r")
+        d = []
+        for s, u, seed in keys:
+            got = [item_r(ctx, i) for i in (v13_teacher_id(T, "T-def", u), v13_teacher_id(T, "T-en", u),
+                                            st("T-def")(s, u, seed), st("T-en")(s, u, seed))]
+            if any(x is None for x in got):
+                continue
+            ta, tb, sa, sb = got
+            v = _follow_corr({k: ta[k] - tb[k] for k in ta if k in tb}, {k: sa[k] - sb[k] for k in sa if k in sb})
+            if v is not None:
+                d.append(((tag(s), u, seed), v))
+        out["E2: item correlation teacher / student r change (x100), v8 pairs"] = _spread(d, len(keys))
+    return out
 
 
 # ================================================================ measured
@@ -1101,7 +1253,7 @@ def analyze(ctx):
                 "levels_per_student": {tag(s): levels(ctx, L, students=[s], seeds=L["seeds"]) for s in students},
                 "levels_small": levels(ctx, L, group="small"),
                 "by_unit": by_unit(ctx, L), "gpu_match": gpu_match(ctx, L), "teacher": teacher_table(ctx, L),
-                "relay_contrast": relay_contrast(ctx)}
+                "relay_contrast": relay_contrast(ctx), "power_inputs": power_inputs(ctx)}
     return {"design": V.get("design"), "units": {c: L["units"][c] for c in ("low", "high", "math", "code")},
             "r_units": L["units"]["r"], "seeds": L["seeds"],
             "margins_pp": {k: v for k, v in V["margins_pp"].items() if k != "note"},
@@ -1262,13 +1414,21 @@ def report(result):
             out.append(f"      manipulation check (teacher r T-def - T-en >= {m['min_teacher_shift_pp']:g} pp): "
                        + "; ".join(f"{u} {f(v)}" for u, v in m["shift_pp"].items())
                        + f"; units in the test: {', '.join(m['units']) or 'none'}")
-        if "clamped" in r:
-            out.append(f"      pairs whose target entropy lay outside the forward-KL temperatures (clamped): "
-                       f"{r['clamped']}; the same gap at temperature 1 (stored evaluations): "
-                       f"{f(r.get('gap_at_temperature_1'))}")
+        if "out_of_range" in r:
+            mp = r.get("measured_part") or {}
+            ci = mp.get("ci95")
+            out.append(f"      pairs left out (a target entropy outside the forward-KL temperatures): "
+                       f"{r['out_of_range']}; the same gap at temperature 1 (stored evaluations, not matched): "
+                       f"{f(r.get('gap_at_temperature_1'))}; {', '.join(mp.get('units') or [])} only (measured, "
+                       f"former C3): {f(mp.get('mean'))} 95% interval "
+                       + ("-" if not ci else f"[{f(ci[0])}, {f(ci[1])}]") + f" ({mp.get('clusters')} clusters)")
+        if r.get("identifiers"):
+            out.append("      sw with the other identifier: " + "; ".join(
+                f"{n} {f(v.get('mean'))} (p {g(v.get('p'), 4)}, clusters {v.get('clusters')}, pairs "
+                f"{v.get('pairs')}/{v.get('pairs_expected')})" for n, v in r["identifiers"].items()))
         if r.get("drift"):
             out.append(f"      drift r(grid cap) - r(start) on these pairs {f(r['drift']['mean'])} ({r['drift']['pairs']}); "
-                       f"share the long cap removes {g(r.get('share_removed'))}; registered target {g(r.get('target_pp'))} pp")
+                       f"share the long cap removes {g(r.get('share_removed'))}; registered bound {g(r.get('bound_pp'))} pp")
         if r.get("resource_check"):
             rc = r["resource_check"]
             out.append(f"      resource check (start gap to mgsm-en, low minus high): {f(rc['mean'])} pp, "
@@ -1335,6 +1495,14 @@ def report(result):
         for name, v in rc["contrasts"].items():
             lines.append(f"   {name:<52s} {f(v['mean'])} SE {g(v['se'])} (t p {g(v['p_t'], 4)}, sign-flip "
                          f"{g(v['p_signflip'], 4)}) clusters {v['clusters']} pairs {v['pairs']}/{v['pairs_expected']}")
+    pi = M.get("power_inputs")
+    if pi:
+        lines.append("-- power inputs from earlier runs (measured, no verdict; SD of the (student, seed) cluster means "
+                     "computed from the pairs; pp, E2 x100)")
+        for name, v in pi.items():
+            lines.append(f"   {name:<62s} mean {f(v['mean'])} cluster SD {g(v['cluster_sd'])} pair SD "
+                         f"{g(v['pair_sd'])} clusters {v['clusters']} pairs {v['pairs']}/{v['pairs_expected']}; by unit: "
+                         + " ".join(f"{u} {f(e['mean'])} (SD {g(e['pair_sd'])})" for u, e in v["by_unit"].items()))
     if result.get("dropped"):
         lines.append("-- left out of v14 (recorded, not run): " + "; ".join(
             f"{k}: {v}" for k, v in result["dropped"].items()))

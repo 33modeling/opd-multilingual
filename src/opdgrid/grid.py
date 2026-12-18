@@ -2102,12 +2102,19 @@ def v14_seed_tasks(ctx, have):
 
 
 def v14_temp_probes(cfg):
-    """Addition C: [{arm, student, unit, seed, adapter, id, temperatures}] for the temperature probes of finished grid
-    adapters (forward KL = opd/S/T/T-def, reverse KL = opd/S/T/T-def+rkl_sample, RLVR = rl/S), id <adapter>/temp."""
+    """Addition C: [{arm, student, unit, seed, adapter, id, temperatures, t1_probe}] for the temperature probes of
+    finished grid adapters (forward KL = opd/S/T/T-def, reverse KL = opd/S/T/T-def+rkl_sample, RLVR = rl/S), id
+    <adapter>/temp. With temperature.t1_from_v13_probe, temperature 1 is left out where the design v13 probe sampled
+    the same adapter at temperature 1 (t1_probe = that probe's id); elsewhere t1_probe is None."""
     P = (cfg.get("v14") or {}).get("temperature")
     if not P:
         return []
     T, out = P["teacher"], []
+    # temperature 1 of an adapter the design v13 probe already sampled (one response per item, temperature 1, entropy
+    # of every row) is read from that probe (<adapter>/probe, pass "sampled"), not sampled again
+    V13 = (cfg.get("v13") or {}).get("probe") or {}
+    seen13 = {(a, s, seed) for a in V13.get("arms", []) for s in V13.get("students", []) for seed in V13.get("seeds", [])
+              if V13.get("teacher") == T} if P.get("t1_from_v13_probe") else set()
     for s in P["students"]:
         if model_size(T) <= model_size(s):
             raise ValueError(f"v14.temperature: teacher {T} is not larger than {s}")
@@ -2120,8 +2127,14 @@ def v14_temp_probes(cfg):
                                "rkl_sample": v4_arm_id("opd", s, T, u, seed, objective="rkl_sample")}.get(arm)
                     if adapter is None:
                         raise ValueError(f"v14.temperature.arms: {arm!r}")
+                    temps = [float(x) for x in temps]
+                    t1 = f"{adapter}/probe" if (arm, s, seed) in seen13 and 1.0 in temps else None
+                    if t1:
+                        temps = [x for x in temps if x != 1.0]
+                    if not temps:
+                        raise ValueError(f"v14.temperature.arms.{arm}: no temperature left to sample for {s}")
                     out.append({"arm": arm, "student": s, "unit": u, "seed": seed, "adapter": adapter,
-                                "id": f"{adapter}/temp", "temperatures": [float(x) for x in temps]})
+                                "id": f"{adapter}/temp", "temperatures": temps, "t1_probe": t1})
     return out
 
 

@@ -43,7 +43,7 @@ evaluations, the teacher itself, reverse-KL OPD, RLVR that stops at the reverse-
 OPD then RLVR on th and sw (both stages at equal GPU-seconds; th and sw at seeds 87-127 and 581-651), plus the
 additions of the same day: new seeds 581-651 with their own targets and handoffs (block `v14-seed-setup`), temperature
 probes of finished grid adapters (`v14-temp`, evaluations only), reverse-KL OPD with the English-reasoning teacher on
-th and sw (`v14-ten`) and RLVR with a 2048-token rollout cap on new mgsm-bn pairs (`v14-long`).
+th (`v14-ten`) and RLVR with a 2048-token rollout cap on new mgsm-bn pairs (`v14-long`).
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
 (`grid.json`, `v4.json` ... `v14.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage

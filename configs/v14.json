@@ -1,6 +1,6 @@
 {
  "name": "opdgrid-v14",
- "note": "design v14 (docs/DESIGN-v14-prescription-2026-12-18.md), merged over configs/grid.json and configs/v4-v13.json by scripts/grid/run.sh: an out-of-sample test of the prescription the manuscript draws from v3-v13 (at equal training GPU time reverse-KL OPD and RLVR reach similar last-number accuracy except for the smallest student; RLVR moves the reasoning of a low-resource question language toward English and teaches the answer line the reward checks, OPD keeps the question language and follows the teacher; choose by the property to keep, OPD then RLVR when both matter). Conditions: nine units no grid run trained on (MGSM th, sw, es, zh; MATH prealgebra, counting_and_probability, geometry; KodCode leetcode, taco), from the finished grid handoffs (which saw none of them). The MGSM units are new languages of the grid MGSM problems (translations), not new problems; design v9 trained plain RLVR on th and sw at seeds 501-531, so v14 runs th and sw only at seeds 87-127. Arms per (student, unit, seed): sampled-token reverse-KL OPD (30B-A3B teacher) and RLVR that stops at that OPD run's training GPU-seconds; on th and sw three relays whose stage 2 is matched in GPU-seconds too (the RLVR stage 2 stops at the GPU-seconds of the OPD stage 2). The frozen teacher is evaluated on the nine units. Inference unit: the (student, seed) cluster (one handoff), co-primary cluster t and sign-flip test. The v14 tasks sit after the v13 tasks and before the v11 tasks. Additions A-G (same day, before any run; design section 11): eight new seeds 581-651 with their own grid preparation (A); sw read with both language identifiers, the smaller value entering every r component (B); the forward-KL deficit at matched entropy from temperature probes of finished grid adapters (C); the rollout-cap test on 48 new mgsm-bn pairs (D); reverse-KL OPD with the English-reasoning teacher against the same run with the default teacher (E); the relay comparison on matching pairs, measured from existing runs (F). v3-v13 task ids, plans and analyses are unchanged.",
+ "note": "design v14 (docs/DESIGN-v14-prescription-2026-12-18.md), merged over configs/grid.json and configs/v4-v13.json by scripts/grid/run.sh: an out-of-sample test of the prescription the manuscript draws from v3-v13 (at equal training GPU time reverse-KL OPD and RLVR reach similar last-number accuracy except for the smallest student; RLVR moves the reasoning of a low-resource question language toward English and teaches the answer line the reward checks, OPD keeps the question language and follows the teacher; choose by the property to keep, OPD then RLVR when both matter). Conditions: nine units no grid run trained on (MGSM th, sw, es, zh; MATH prealgebra, counting_and_probability, geometry; KodCode leetcode, taco), from the finished grid handoffs (which saw none of them). The MGSM units are new languages of the grid MGSM problems (translations), not new problems; design v9 trained plain RLVR on th and sw at seeds 501-531, so v14 runs th and sw only at seeds 87-127 and the new seeds 581-651 (the 0.6B exception at 87-127 and 541-571). Arms per (student, unit, seed): sampled-token reverse-KL OPD (30B-A3B teacher) and RLVR that stops at that OPD run's training GPU-seconds; on th and sw three relays whose stage 2 is matched in GPU-seconds too (the RLVR stage 2 stops at the GPU-seconds of the OPD stage 2). The frozen teacher is evaluated on the nine units. Inference unit: the (student, seed) cluster (one handoff), co-primary cluster t and sign-flip test. The v14 tasks sit after the v13 tasks and before the v11 tasks. Additions A-G (same day, before any run; design section 11): eight new seeds 581-651 with their own grid preparation (A); sw read with both language identifiers and reported as exploratory, the r verdicts stay on th (B, revised after the second review); the forward-KL deficit at matched entropy from temperature probes of finished grid adapters, the comparison arms at two temperatures too (C); an upper-bound test of the rollout cap on 44 new mgsm-bn pairs (D); reverse-KL OPD with the English-reasoning teacher against the same run with the default teacher on th, a replication of designs v8 and v9 on a new language (E); the relay comparison on matching pairs, measured from existing runs (F). v3-v13 task ids, plans and analyses are unchanged.",
  "v14": {
   "design": "docs/DESIGN-v14-prescription-2026-12-18.md",
   "alpha": 0.05,
@@ -100,7 +100,7 @@
     "kc-leetcode",
     "kc-taco"
    ],
-   "note": "the MGSM languages, MATH subjects and KodCode sources of the processed data that no grid run trained on (grid units: mgsm-en/de/ja/bn, gsm8k, algebra, number_theory, mbpp, kc-algorithm). low / high = the resource class registered before any v14 run (th and sw against es and zh). Earlier sightings: design v9 trained plain RLVR (512 responses) on th and sw at seeds 501-531 (students 0.6B-8B) (r change -5.66 and -4.19 pp against the start), so v14 uses th and sw only at seeds 87-127; the MGSM units share their problems with the grid MGSM units (translations), so on them only the language is new. No other run of any design used these units"
+   "note": "the MGSM languages, MATH subjects and KodCode sources of the processed data that no grid run trained on (grid units: mgsm-en/de/ja/bn, gsm8k, algebra, number_theory, mbpp, kc-algorithm). low / high = the resource class registered before any v14 run (th and sw against es and zh). Earlier sightings: design v9 trained plain RLVR (512 responses) on th and sw at seeds 501-531 (students 0.6B-8B) (r change -5.66 and -4.19 pp against the start), so v14 uses th and sw only at seeds no design used there (87-127, 581-651; 0.6B 87-127, 541-571); the MGSM units share their problems with the grid MGSM units (translations), so on them only the language is new. No other run of any design used these units"
   },
   "gpu": {
    "variant": "+gpu",
@@ -161,26 +161,29 @@
    "OLMo 3 and Qwen2.5 students": "the only other families on the cluster; on the grid units v9 (OLMo 7B x 32B: rkl - rl -6.34 pp) and v11 (Qwen2.5 0.5B / 1.5B: +8.41 / +4.66 pp at equal responses) already contradict the accuracy part of the prescription outside Qwen3; v14 tests the prescription inside its stated scope (Qwen3, 1.7B-8B) and the manuscript states that scope",
    "rl+u128 runs": "design v10 needed a 128-update RLVR run to read the stop of rl+gpu; v14 stops rl+gpu at the target itself, so the rl+u128 runs (and their 128-update values, measured only in the first draft) are not trained",
    "seeds 501-531 on th and sw": "design v9 trained plain RLVR there (0.6B-8B) and its results set the expected sizes of the first draft; not out of sample (the 0.6B exception uses seeds 541-571 instead)",
-   "seeds 501-531 on the high-resource and code units": "they enter only A1 and A2, whose clusters are the 12 (student, seed) pairs of seeds 87-127 (equal weight per unit)",
+   "seeds 501-531 on the high-resource and code units": "they enter only A1 and A2, whose clusters are the 36 (student, seed) pairs of seeds 87-127 and 581-651 that have all nine units (equal weight per unit)",
    "held-out curves outside the low-resource units": "no registered test reads a curve; the adapters are kept",
    "forward-KL OPD": "not part of the prescription; v3-v13 measure it",
    "rl>rkl relay": "the prescription names OPD then RLVR; the reverse order was measured in v12 and v13",
    "relay on math, code and high-resource units": "the prescription asks for both properties only where both are at stake (a low-resource question language that also has an answer line)",
    "strict accuracy of rlg over rkl in math (first-draft D3)": "the RLVR reward is the strict score; measured only",
    "English share of the reasoning (first-draft D1)": "the r component of P1 split by destination; measured only",
-   "resource dependence (first-draft D2)": "12 clusters; exploratory"
+   "resource dependence (first-draft D2)": "exploratory (36 clusters; the registered families were fixed before addition A)",
+   "r verdicts on sw": "exploratory: no human label, the two identifiers disagree (kappa 0.718) and may err in the same direction on mixed reasoning; the smaller-identifier rule of the first addition B was not reflected in the power calculation",
+   "0.6B length pairs at seeds 541-571": "their grid-cap RLVR run equals the finished design v9 rl+lrsel run (lr 1e-4 was the 0.6B selection)",
+   "C3 as a registered test": "20 clusters: power about 0.5 at a true difference of 0 against the 1 pp margin; printed with its 95% interval",
+   "teacher-language runs on sw": "sw is exploratory (addition B); the T-en runs there would only feed exploratory lines (36 runs saved)"
   },
   "confirm": {
    "r_units": [
-    "mgsm-th",
-    "mgsm-sw"
+    "mgsm-th"
    ],
-   "two_identifiers": [
+   "explore_identifiers": [
     "mgsm-sw"
    ],
    "known_items": 250,
    "known_min_accuracy": 0.9,
-   "note": "addition B: the r components of P1, P3 and E1/E2 read th and sw. th: lid.176 (r of the evaluation; GlotLID agreement 0.999, kappa 0.992 on 63,994 v9 responses). sw: no primary identifier is chosen, because the only data (v9: 63,991 responses, lid.176 r 42.33, GlotLID 48.89, agreement 0.859, kappa 0.718; v13 checked GlotLID on bn, de and ja only, kappa 0.922-0.998) say that the two disagree, not which one is right, and no human label exists. A sw pair enters an r component with the smaller of its two values (the contrast computed with lid.176 and with GlotLID); it is missing when either is missing (GlotLID file or fastText absent: the family has no verdict). Gate, decided on question text before any trained arm is read: on the first known_items E_u questions of each r unit, each identifier gives r >= 0.5 on at least known_min_accuracy of the questions and on at most 1 - known_min_accuracy of the English questions (mgsm-en); a unit that fails leaves the r components (registered rule; then the r components read the remaining unit) and the report says so"
+   "note": "r verdicts (P1, P3, E1, E2) read th only: its r is the share of Thai-script letters, so no language identifier decides it (lid.176 and GlotLID agree there: agreement 0.999, kappa 0.992 on 63,994 v9 responses). sw is exploratory (P1-sw, P3-sw): the only data (v9: 63,991 responses, lid.176 r 42.33, GlotLID 48.89, agreement 0.859, kappa 0.718; no human label) say that the two identifiers disagree, not which one is right, and both are fastText models that may err in the same direction on mixed English-Swahili reasoning, which a question-text check cannot show; the exploratory lines print the sw contrast with lid.176, with GlotLID and the smaller of the two. Gate, decided on question text before any trained arm is read: on the first known_items E_u questions of th the r rule gives r >= 0.5 on at least known_min_accuracy of them and on at most 1 - known_min_accuracy of the English questions (mgsm-en); if th fails, the r components have no unit (the report says so)"
   },
   "margins_pp": {
    "acc": 1.0,
@@ -201,8 +204,7 @@
   "teacher_language": {
    "condition": "T-en",
    "units": [
-    "mgsm-th",
-    "mgsm-sw"
+    "mgsm-th"
    ],
    "students": [
     "Qwen/Qwen3-1.7B",
@@ -224,7 +226,7 @@
     651
    ],
    "min_teacher_shift_pp": 30.0,
-   "note": "addition E: opd/S/30b-a3b/T-en+rkl_sample/u/s<seed>: the v14 reverse-KL plan of the same student, unit, seed, start, items and order, with the teacher scoring under the T-en prompt (the student's prompt plus the teacher-only system message to write the reasoning in English); control = the v14 rkl run (T-def), same plan and budget, so the only change is the teacher's reasoning language. The teacher itself is evaluated with both prompts on the same units (teacher/30b-a3b/T-en/<u>). Manipulation gate (teacher evaluations only, read before the students): r(teacher T-def) - r(teacher T-en) >= min_teacher_shift_pp on a unit, else the unit leaves E1 and E2 (v8 and v9 used 30 pp for their manipulation checks). E1: r(rkl) - r(rkl T-en) > 0; E2: within-unit item correlation of the teacher's per-item r change with the student's per-item r change > 0. No held-out curve (adapters kept)"
+   "note": "addition E (a replication: designs v8 V4, v9 S1, S2 and O5 made the same change of the teacher prompt on de, ja and bn with Qwen3 0.6B-14B and OLMo 3; new here are the language th and the item-level E2): opd/S/30b-a3b/T-en+rkl_sample/u/s<seed>: the v14 reverse-KL plan of the same student, unit, seed, start, items and order, with the teacher scoring under the T-en prompt (the student's prompt plus the teacher-only system message to write the reasoning in English); control = the v14 rkl run (T-def), same plan and budget, so the only change is the teacher's reasoning language. The teacher itself is evaluated with both prompts on th (teacher/30b-a3b/T-en/<u>). Manipulation gate (teacher evaluations only, read before the students): r(teacher T-def) - r(teacher T-en) >= min_teacher_shift_pp on a unit, else the unit leaves E1 and E2 (v8 and v9 used 30 pp for their manipulation checks). E1: r(rkl) - r(rkl T-en) > 0; E2: within-unit item correlation of the teacher's per-item r change with the student's per-item r change > 0. No held-out curve (adapters kept)"
   },
   "temperature": {
    "teacher": "Qwen/Qwen3-30B-A3B",
@@ -243,21 +245,26 @@
    ],
    "arms": {
     "fkl": [
+     0.2,
      0.4,
      0.6,
      0.8,
      1.0
     ],
     "rkl_sample": [
+     0.6,
      1.0
     ],
     "rl": [
+     0.6,
      1.0
     ]
    },
    "samples": 2,
    "margin_pp": 1.0,
-   "note": "addition C: <run>/temp: the finished grid adapters (forward KL opd/S/30b-a3b/T-def, reverse KL opd/S/30b-a3b/T-def+rkl_sample, RLVR rl/S) on the full E_u of the nine grid units, `samples` responses per item at each listed temperature (logits / T before sampling; the sample seeds of the final evaluation), every row with the mean next-token entropy of the distribution it was drawn from. Matched entropy: for a pair (student, unit, seed) the forward-KL accuracy is interpolated linearly in entropy between the two temperatures whose entropies bracket the target (the comparison arm's entropy at temperature 1); a target outside the forward-KL range takes the nearest temperature and is counted as clamped. C1: acc_fkl(H_rl) - acc_rl > -margin; C2: acc_fkl(H_rkl) - acc_rkl > -margin; C3: C1 on the math units (acc_rl, acc_rkl = the stored final evaluations, 4 samples at temperature 1)"
+   "note": "addition C (revised after the second review): <run>/temp: the finished grid adapters (forward KL opd/S/30b-a3b/T-def, reverse KL opd/S/30b-a3b/T-def+rkl_sample, RLVR rl/S) on the full E_u of the nine grid units, `samples` responses per item at each listed temperature (logits / T before sampling; the sample seeds of the final evaluation), every row with the mean next-token entropy of the distribution it was drawn from. Temperature 1 of the 0.6B, 1.7B and 4B adapters is not sampled again: its entropy is read from the design v13 probe of the same adapter (pass 'sampled', temperature 1, one response per item; t1_from_v13_probe). At temperature 1 the accuracy of every arm is the stored final evaluation (4 samples per item). Both sides are temperature-scaled, so the comparison is between entropy-accuracy curves: for a pair (student, unit, seed) and each temperature t of the comparison arm (0.6 and 1), the forward-KL accuracy is interpolated linearly in entropy between the two forward-KL temperatures whose entropies bracket the comparison arm's entropy at t; the pair value is the mean over the comparison arm's temperatures of [forward-KL accuracy at that entropy - comparison-arm accuracy at t]. A pair with any target entropy outside the forward-KL range (0.2-1) leaves the test (registered; decided by entropies only) and is counted. C1: comparison arm RLVR, C2: reverse-KL OPD, mean > -margin (non-inferiority, family entropy, Holm 2). The same value on the math units (first-draft C3) is printed with its 95% interval only (measured_units)",
+   "t1_from_v13_probe": true,
+   "measured_units": "math"
   },
   "long": {
    "unit": "mgsm-bn",
@@ -285,7 +292,6 @@
     },
     {
      "students": [
-      "Qwen/Qwen3-0.6B",
       "Qwen/Qwen3-8B"
      ],
      "seeds": [
@@ -297,8 +303,8 @@
     }
    ],
    "alpha": 0.05,
-   "target_pp": 14.76,
-   "note": "addition D: rl+len2048/S/mgsm-bn/s<seed> (the grid RLVR plan with a 2048-token rollout cap) against rl/S/mgsm-bn/s<seed> (the same plan with the grid cap: same start, items, order, seeds and 512 responses), on 48 (student, seed) pairs no earlier length run used (design v13 L1 used 0.6B-14B at seeds 87-127 and 501-531). L1b: r(rl+len2048) - r(rl) > 0 on these pairs only (one test, alpha 0.05); target 14.76 pp = half of the v13 drift on bn (start - grid cap 29.51); with the v13 L1 pair SD 39.14 the detectable difference at 48 pairs is 14.25 pp. Equal responses, not equal GPU time: matching GPU time would give the grid-cap run more updates and so more RLVR drift, which favours the hypothesis"
+   "note": "addition D (revised after the second review): rl+len2048/S/mgsm-bn/s<seed> (the grid RLVR plan with a 2048-token rollout cap) against rl/S/mgsm-bn/s<seed> (the same plan with the grid cap: same start, items, order, seeds and 512 responses), on 44 (student, seed) pairs no earlier length run or grid-plan RLVR run on mgsm-bn used: 0.6B-14B at the new seeds 581-651 and 8B at 541-571 (design v9 ran 8B RLVR there at its selected lr 3e-4, a different plan; the 0.6B at 541-571 is left out because its v9 rl+lrsel runs used lr 1e-4, the grid plan, so its grid-cap run would repeat a finished run). L1b is an upper-bound test: r(rl+len2048) - r(rl) < bound_pp (the long cap removes less than half of the v13 drift on bn, 29.51 pp), one-sided, alpha 0.05, these pairs only. v13 L1 (+3.48, SD 39.14, 40 pairs) put the one-sided 95% upper limit at about 13.9, below 14.76, so the earlier 'greater than 0' form had little chance; with the v13 SD the power of the bound test is about 0.55 at a true +3.48. Cost exception (registered): equal responses (512), not equal GPU time; the 2048-token cap uses about 2-4 times the GPU time of the grid cap per run. Matching GPU time would give the grid-cap run more updates and so more drift, which favours the hypothesis of a large cap effect",
+   "bound_pp": 14.76
   },
   "relay_contrast": {
    "students": [
