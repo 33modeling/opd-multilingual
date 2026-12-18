@@ -32,8 +32,8 @@
 # run before the v11 tasks) and v13 (teacher-only evaluations, decoding probes of finished adapters, RLVR with the
 # last-number reward, rollout cap 2048 on the language units, the relay for the 1.7B student, and analyses of stored
 # evaluation responses, configs/v13.json; its tasks run after v12 and before v11) and v14 (out-of-sample test of the
-# prescription: reverse-KL OPD, RLVR with 128 updates and RLVR at the reverse-KL run's GPU time on nine units no
-# earlier design trained on, OPD then RLVR on th and sw, the teacher on those units, configs/v14.json; its tasks run
+# prescription: reverse-KL OPD and RLVR that stops at the reverse-KL run's GPU time on nine units no grid run
+# trained on, OPD then RLVR on th and sw at equal GPU time, the teacher on those units, configs/v14.json; its tasks run
 # after v13 and before v11) are part of the same queue:
 # the plain commands above run, show and analyse it; the finished v3 runs are its controls. Models are checked before any GPU work.
 # Workers: GPU pairs for the 2-GPU tasks (large student + 30B-A3B teacher) and single-GPU workers on the rest.

@@ -29,6 +29,10 @@ Design v13: plan["reward"] = "lenient" makes the RLVR reward the last-number (le
 does not ask for an answer line; the update row then names the reward ("reward") and stores the strict scores of the
 same responses next to it ("strict_rewards", also in every try). Plans of v3-v12 carry no such key (reward = strict).
 
+Design v14: plan["gpu_budget"] = {"target_gpu_seconds", "gpus", ...} stops the run before the next update once
+its own training GPU-seconds (summed update seconds x gpus) reach the target (the GPU-seconds of a finished OPD run),
+at most the scheduled steps; COMPLETE.json "gpu_budget" records the target, what was spent and whether it was reached.
+
 Rollout seeds are stable_seed(seed, tag, item, unit, cycle, j), so two arms with the same seed, items, order and
 rollout tag draw from the same seeds (the first update of an OPD and an RL arm sees identical samples).
 """
@@ -134,9 +138,12 @@ class Unit:
         budget = self.plan.get("rollout_budget")
         snapshots = {int(x) for x in self.plan.get("snapshot_responses") or ()}
         snap_every = int(self.plan.get("snapshot_every") or 0)   # design v6: kept adapter every N updates
+        gpu_budget = self.plan.get("gpu_budget")   # design v14: stop once this run's GPU-seconds reach the target
         while step < len(steps):
             left = None if budget is None else budget - sum(r.get("responses", 0) for r in rows)
             if left is not None and left < self.plan["rollout"]["samples"]:
+                break
+            if gpu_budget and self._gpu_seconds(rows) >= gpu_budget["target_gpu_seconds"]:
                 break
             row = self.step(optimizer, step, steps[step], budget_left=left)
             row["step"] = step
@@ -186,17 +193,32 @@ class Unit:
                                                        "policy_hash": state["policy_hash"], "step": k,
                                                        "responses": state["responses"]}
         summary["train_seconds"] = sum(r.get("seconds", 0.) for r in rows)
+        if gpu_budget:   # design v14: what the GPU-time stop did
+            spent = self._gpu_seconds(rows)
+            summary["gpu_budget"] = {"source": gpu_budget["source"],
+                                     "target_gpu_seconds": gpu_budget["target_gpu_seconds"],
+                                     "spent_gpu_seconds": round(spent, 3),
+                                     "reached": spent >= gpu_budget["target_gpu_seconds"],
+                                     "capped": spent < gpu_budget["target_gpu_seconds"]}
         write_json(complete, summary)
         for name in ("latest.pt", "latest.json", "latest.next.json"):
             (self.out / name).unlink(missing_ok=True)
         return summary
 
+    def _gpu_seconds(self, rows):
+        """Training GPU-seconds of this run so far (design v14 gpu_budget): summed update seconds x its GPUs."""
+        return sum(float(r.get("seconds", 0.)) for r in rows) * int(self.plan["gpu_budget"]["gpus"])
+
     def _progress(self, step, total, rows, budget):
         """progress.json for `opdgrid queue status` (not read by training)."""
         try:
+            extra = {}
+            if self.plan.get("gpu_budget"):   # design v14: the stop is the GPU-time target, not the step count
+                extra = {"gpu_spent": round(self._gpu_seconds(rows), 1),
+                         "gpu_target": self.plan["gpu_budget"]["target_gpu_seconds"]}
             write_json(self.out / "progress.json", {"stage": "train", "done": step, "total": total,
                                                     "responses": sum(r.get("responses", 0) for r in rows),
-                                                    "budget": budget, "time": time.time()})
+                                                    "budget": budget, "time": time.time(), **extra})
         except OSError:
             pass
 

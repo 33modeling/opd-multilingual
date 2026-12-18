@@ -37,10 +37,10 @@ v12 two training stages in relay (queued before v11); v13 (queued after v12 and 
 themselves on the evaluation sets, greedy / sampled decoding probes of finished adapters, RLVR with the
 last-number reward, a 2048-token rollout cap on the language units, the relay for the 1.7B student, and analyses
 of stored evaluation responses (where the reasoning goes, the check of the language measure); v14 (newest, queued
-after v13 and before v11) the out-of-sample test of the prescription on nine units no earlier run trained on
+after v13 and before v11) the out-of-sample test of the prescription on nine units no grid run trained on
 (MGSM th, sw, es, zh; MATH prealgebra, counting_and_probability, geometry; KodCode leetcode, taco): start
-evaluations, the teacher itself, reverse-KL OPD, RLVR with 128 updates, RLVR at the reverse-KL run's GPU time, and
-OPD then RLVR on th and sw.
+evaluations, the teacher itself, reverse-KL OPD, RLVR that stops at the reverse-KL run's training GPU-seconds, and
+OPD then RLVR on th and sw (both stages at equal GPU-seconds; th and sw only at seeds 87-127).
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
 (`grid.json`, `v4.json` ... `v14.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage

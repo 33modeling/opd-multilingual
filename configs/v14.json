@@ -1,6 +1,6 @@
 {
  "name": "opdgrid-v14",
- "note": "design v14 (docs/DESIGN-v14-prescription-2026-12-18.md), merged over configs/grid.json and configs/v4-v13.json by scripts/grid/run.sh: an out-of-sample test of the prescription the manuscript draws from v3-v13 (at equal training GPU time reverse-KL OPD and RLVR reach similar accuracy except for the smallest student; RLVR moves the reasoning of a low-resource question language toward English and teaches the answer line the reward checks, OPD keeps the question language and follows the teacher; choose by the property to keep, OPD then RLVR when both matter). Every condition is new: nine units no earlier design trained on (MGSM th, sw, es, zh; MATH prealgebra, counting_and_probability, geometry; KodCode leetcode, taco), from the finished grid handoffs (which saw none of these units). Arms per (student, unit, seed): sampled-token reverse-KL OPD (30B-A3B teacher), RLVR with 128 updates (the GPU-time source) and RLVR stopped at the reverse-KL run's training GPU-seconds (the design v10 rule); on the low-resource units three relays of the same two-stage budget. The frozen teacher is evaluated on the nine units. The v14 tasks sit after the v13 tasks and before the v11 tasks. v3-v13 task ids, plans and analyses are unchanged.",
+ "note": "design v14 (docs/DESIGN-v14-prescription-2026-12-18.md), merged over configs/grid.json and configs/v4-v13.json by scripts/grid/run.sh: an out-of-sample test of the prescription the manuscript draws from v3-v13 (at equal training GPU time reverse-KL OPD and RLVR reach similar last-number accuracy except for the smallest student; RLVR moves the reasoning of a low-resource question language toward English and teaches the answer line the reward checks, OPD keeps the question language and follows the teacher; choose by the property to keep, OPD then RLVR when both matter). Conditions: nine units no grid run trained on (MGSM th, sw, es, zh; MATH prealgebra, counting_and_probability, geometry; KodCode leetcode, taco), from the finished grid handoffs (which saw none of them). The MGSM units are new languages of the grid MGSM problems (translations), not new problems; design v9 trained plain RLVR on th and sw at seeds 501-531, so v14 runs th and sw only at seeds 87-127. Arms per (student, unit, seed): sampled-token reverse-KL OPD (30B-A3B teacher) and RLVR that stops at that OPD run's training GPU-seconds; on th and sw three relays whose stage 2 is matched in GPU-seconds too (the RLVR stage 2 stops at the GPU-seconds of the OPD stage 2). The frozen teacher is evaluated on the nine units. Inference unit: the (student, seed) cluster (one handoff), co-primary cluster t and sign-flip test. The v14 tasks sit after the v13 tasks and before the v11 tasks. v3-v13 task ids, plans and analyses are unchanged.",
  "v14": {
   "design": "docs/DESIGN-v14-prescription-2026-12-18.md",
   "alpha": 0.05,
@@ -9,7 +9,10 @@
    "max_gap_updates": 25,
    "curve_items": 64,
    "curve_samples": 4,
-   "note": "v6 rule: adapters every 25 updates, held-out curve (first 64 E_u items x 4 samples) at update 0, every kept adapter and the end; every curve point stores the answer-line share and, on MGSM units, r; training-batch rewards and held-out values are separate series in runs-grid/analysis/v14-records.jsonl; the teacher evaluations are the series teacher_eval"
+   "curve_classes": [
+    "low"
+   ],
+   "note": "v6 rule for the adapters of every v14 training run (kept every 25 updates); the held-out curve (first 64 E_u items x 4 samples at update 0, every kept adapter and the end, answer-line share and r at every point) only on the low-resource units of the main group, where the r trajectory is what P1 and P3 are about; no registered test reads a curve, so the other runs keep their adapters (a curve can be added later from them) and their heldout_eval rows say 'not registered'. Training-batch rewards and held-out values are separate series in runs-grid/analysis/v14-records.jsonl; the teacher evaluations are the series teacher_eval"
   },
   "teacher": "Qwen/Qwen3-30B-A3B",
   "students": [
@@ -31,10 +34,9 @@
     531
    ],
    "classes": [
-    "low",
     "math"
    ],
-   "note": "the low-resource units (th, sw) and the math units also run at seeds 501-531 with the grid handoffs of those seeds (designs v6 and v7): the expected differences of the properties these classes test (r about 5-9 pp on th and sw, answer-line share about 3-5 pp in math) need about 48 and 72 pairs. Design v9 trained plain RLVR (512 responses) on th and sw at these seeds; none of the v14 arms ran there, and no design trained on prealgebra, counting_and_probability or geometry"
+   "note": "the math units also run at seeds 501-531 (grid handoffs of designs v6 and v7; no design trained on prealgebra, counting_and_probability or geometry): 24 (student, seed) clusters for P2, whose informative component is accuracy non-inferiority. Not on th and sw: design v9 trained plain RLVR there at these seeds and its r changes (-5.66, -4.19 pp) were read when v14 was written, so those pairs would not be out of sample"
   },
   "small": {
    "students": [
@@ -44,9 +46,13 @@
     87,
     97,
     117,
-    127
+    127,
+    541,
+    551,
+    561,
+    571
    ],
-   "note": "the exception of the prescription (the smallest student, where reverse-KL OPD was above RLVR by about 5 pp in v5, v10 and v11): the same three arms on the nine units at the grid seeds; read only by D6"
+   "note": "the exception of the prescription (the smallest student, where reverse-KL OPD was above RLVR by about 5 pp in v10 and v11): the same two arms on the nine units at the grid seeds and at seeds 541-571 (handoffs of design v9's lr cells, which trained only on grid units; seeds 501-531 are not used because design v9 trained plain RLVR on th and sw from those 0.6B handoffs); read only by D6 (8 clusters against the 12 main clusters)"
   },
   "units": {
    "low": [
@@ -66,15 +72,12 @@
     "kc-leetcode",
     "kc-taco"
    ],
-   "note": "the MGSM languages, MATH subjects and KodCode sources of the processed data that no grid run trained on (grid units: mgsm-en/de/ja/bn, gsm8k, algebra, number_theory, mbpp, kc-algorithm). low / high = the resource class registered before any v14 run (th and sw against es and zh); the class is checked on the start evaluations (resource_check) before D2 gets a verdict. Earlier sightings: design v9 trained plain RLVR (512 responses) on th and sw at seeds 501-531 (r change -5.7 and -4.2 pp against the start); no other run of any design used these units"
+   "note": "the MGSM languages, MATH subjects and KodCode sources of the processed data that no grid run trained on (grid units: mgsm-en/de/ja/bn, gsm8k, algebra, number_theory, mbpp, kc-algorithm). low / high = the resource class registered before any v14 run (th and sw against es and zh). Earlier sightings: design v9 trained plain RLVR (512 responses) on th and sw at seeds 501-531 (students 0.6B-8B) (r change -5.66 and -4.19 pp against the start), so v14 uses th and sw only at seeds 87-127; the MGSM units share their problems with the grid MGSM units (translations), so on them only the language is new. No other run of any design used these units"
   },
   "gpu": {
-   "source_variant": "+u128",
-   "source_updates": 128,
    "variant": "+gpu",
    "max_updates": 512,
-   "plan_responses_factor": 3.2,
-   "note": "as design v10: rl+gpu/S/u/s<seed> has the plan of rl+u128/S/u/s<seed> (same start, items, order, rollout seeds, dynamic sampling, no response cap) and as many updates as fit in the training GPU-seconds of opd/S/30b-a3b/T-def+rkl_sample/u/s<seed> (grid.v10_match, fixed when its plan is built); rl+u128 is a v14 run here (the v6 runs exist on the grid units only)"
+   "note": "rl+gpu/S/u/s<seed>: the v6 RLVR plan (same start, items, order, rollout seeds, dynamic sampling, no response cap; up to max_updates steps) that stops after the first update whose own training GPU-seconds (summed update seconds x GPUs) reach those of opd/S/30b-a3b/T-def+rkl_sample/u/s<seed> (task param gpu_budget; target read when the plan is built). Design v10 read the stop from a separate 128-update RLVR run; v14 stops the run itself, so no rl+u128 run is trained. The relays ending with RLVR stop in the same way at the GPU-seconds of the OPD-twice stage 2"
   },
   "relay": {
    "students": [
@@ -86,54 +89,72 @@
     87,
     97,
     117,
-    127,
-    501,
-    511,
-    521,
-    531
+    127
    ],
    "units": "low",
    "sequences": [
     [
      "rkl_sample",
-     "rl"
+     "rkl_sample"
     ],
     [
      "rkl_sample",
-     "rkl_sample"
+     "rl"
     ],
     [
      "rl+gpu",
      "rl"
     ]
    ],
-   "note": "stage 1 = the v14 run of the first arm on the same student, unit and seed (its final adapter, not trained again); stage 2 = the grid plan of the second arm (512 responses, lr 1e-4, rank-4 LoRA, the same U items as the next pass, cycle_offset 1, fresh optimizer), as design v12. rl+gpu>rl and rkl_sample>rl have the same stage 2 and stage-1 runs of the same training GPU-seconds; rkl_sample>rkl_sample has the same stage 1"
-  },
-  "margins_pp": {
-   "acc": 1.0,
-   "r": 5.0,
-   "format": 5.0,
-   "note": "accuracy 1 pp (designs v5, v10, v12: about half of what RLVR adds to the start for the 1.7B-8B students); r and answer-line share 5 pp: about the RLVR r change on th and sw in design v9 (-5.7, -4.2) and half of the answer-line share RLVR adds in math (83.8 -> 93.5); a larger margin would let the alternative lose the whole protected property"
+   "note": "stage 1 = the v14 run of the first arm on the same student, unit and seed (its final adapter, not trained again); stage 2 starts from it on the same U items as the next pass (cycle_offset 1) with a fresh optimizer, as design v12. OPD twice: the grid OPD plan (512 responses); the two stage-2 RLVR runs stop at the training GPU-seconds of that OPD stage 2. So the three sequences have equal training GPU-seconds in both stages (stage 1: rkl and rl+gpu are matched; stage 2: matched to the OPD stage 2). Seeds 87-127 only (th and sw)"
   },
   "resource_check": {
    "min_gap_pp": 5.0,
-   "note": "start accuracy gap to mgsm-en (same student and seed, grid start evaluation): the mean gap of the low units minus that of the high units must be at least min_gap_pp over the 1.7B-8B students at every v14 seed, else D2 has no verdict (the resource classes were not confirmed on this student family)"
+   "note": "exploratory D2 only: start accuracy gap to mgsm-en (same student and seed, grid start evaluation): the mean gap of the low units minus that of the high units must be at least min_gap_pp over the 1.7B-8B students at seeds 87-127, else D2 is printed with 'resource classes not confirmed'"
   },
   "follow": {
-   "min_failed_items": 10,
-   "note": "D4: within-unit Pearson correlation over the E_u items of the student's per-item accuracy (4 samples) and the teacher's (teacher/30b-a3b/T-def/<unit>, 4 samples); D5: student accuracy on the items the teacher answers wrong in all 4 samples; a (student, unit, seed) whose unit has fewer than min_failed_items such items is not a D5 pair (fixed by the teacher evaluation, before any student value is read)"
+   "min_items": 10,
+   "note": "D4: within-unit Pearson correlation over the E_u items of the student's change [per-item accuracy after the arm minus at the start] and the teacher's advantage [teacher per-item accuracy minus the start's] (4 samples each), rkl minus rlg; D5: [student accuracy on the items the teacher answers wrong in all samples minus on the items it answers right in all samples], rkl minus rlg; a unit enters D5 only if the teacher evaluation gives at least min_items items of each kind (fixed by the teacher evaluation, before any student value is read)"
   },
   "where": {
    "min_latin_letters": 3,
-   "note": "D1 reads the stored final evaluations with the design v13 rule (letters of the reasoning: question language, English, other Latin-script language, other script; cached by rows sha256)"
+   "note": "measured only (former D1): English share of the reasoning letters (design v13 rule), rlg minus rkl, per low unit; the same quantity as the r component of P1 split by destination, so it is not a second test of it"
   },
   "dropped": {
    "14B student": "the 30B-A3B teacher with a 14B student needs two GPUs for every OPD run; with it the dry run adds about a quarter; v10 had the largest strict deficit there (-3.06 pp), which v14 leaves open",
    "OLMo 3 and Qwen2.5 students": "the only other families on the cluster; on the grid units v9 (OLMo 7B x 32B: rkl - rl -6.34 pp) and v11 (Qwen2.5 0.5B / 1.5B: +8.41 / +4.66 pp at equal responses) already contradict the accuracy part of the prescription outside Qwen3; v14 tests the prescription inside its stated scope (Qwen3, 1.7B-8B) and the manuscript states that scope",
+   "rl+u128 runs": "design v10 needed a 128-update RLVR run to read the stop of rl+gpu; v14 stops rl+gpu at the target itself, so the rl+u128 runs (and their 128-update values, measured only in the first draft) are not trained",
+   "seeds 501-531 on th and sw": "design v9 trained plain RLVR there (0.6B-8B) and its results set the expected sizes of the first draft; not out of sample (the 0.6B exception uses seeds 541-571 instead)",
+   "seeds 501-531 on the high-resource and code units": "they enter only A1 and A2, whose clusters are the 12 (student, seed) pairs of seeds 87-127 (equal weight per unit)",
+   "held-out curves outside the low-resource units": "no registered test reads a curve; the adapters are kept",
    "forward-KL OPD": "not part of the prescription; v3-v13 measure it",
    "rl>rkl relay": "the prescription names OPD then RLVR; the reverse order was measured in v12 and v13",
    "relay on math, code and high-resource units": "the prescription asks for both properties only where both are at stake (a low-resource question language that also has an answer line)",
-   "new seeds for the 0.6B exception": "the exception is a large effect (+5.37 pp in v10); four seeds are enough"
-  }
+   "strict accuracy of rlg over rkl in math (first-draft D3)": "the RLVR reward is the strict score; measured only",
+   "English share of the reasoning (first-draft D1)": "the r component of P1 split by destination; measured only",
+   "resource dependence (first-draft D2)": "12 clusters; exploratory"
+  },
+  "confirm": {
+   "r_units": [
+    "mgsm-th"
+   ],
+   "note": "the r components of P1 and P3 read mgsm-th only: on sw the two language identifiers of design v9 disagree by 15.3 pp in r (lid.176 42.33, GlotLID 48.89, kappa 0.718) and no human check exists, so sw r is exploratory (printed, no verdict); th: 94.50 vs 94.77, kappa 0.992. The accuracy and answer-line components read th and sw (they do not use the identifier)"
+  },
+  "margins_pp": {
+   "acc": 1.0,
+   "keep_share": 0.5,
+   "note": "accuracy 1 pp (designs v5, v10, v12); every accuracy verdict prints next to it what RLVR added to the start on the same pairs and the margin/gain ratio. Property margins are relative: the relay that should keep a property must keep at least keep_share of the advantage the single-stage method that protects it has over the other on the same pair (r: r(rkl>rl) - r(rkl>rkl) + 0.5 x [r(rkl) - r(rlg)] > 0; answer line: format(rkl>rl) - format(rlg>rl) + 0.5 x [format(rlg) - format(rkl)] > 0). The fixed 5 pp of the first draft equalled the whole th/sw RLVR r change of v9 and was read from the units under test"
+  },
+  "format_room": {
+   "max_start_format": 95.0,
+   "note": "the answer-line components of P3 are part of the test only if the start answer-line share on th and sw (1.7B-8B, seeds 87-127, start evaluations, read before any trained arm) is at most 95 (room for a 5 pp change); else they are dropped from P3 before the trained arms are read, the 'both' rule is tested on language and accuracy only and the report says so (v12 4B language units: 97.9-99.1, a ceiling)"
+  },
+  "signflip": {
+   "exact_max": 20,
+   "draws": 100000,
+   "seed": 20261218,
+   "note": "co-primary randomisation test on the cluster means: exact sign-flip (or label permutation for D6) when the number of patterns is at most 2^exact_max, else this many Monte Carlo draws with this seed, p = (1 + hits) / (1 + draws)"
+  },
+  "success": "the prescription as a whole is confirmed out of sample only if A1 is equivalent and P1, P2 and P3 all hold at their Holm-adjusted level; otherwise the manuscript says that the prescription was not confirmed as a whole and names the parts that held and those that did not (the parts that held are reported as tests on the named units, not as a confirmed prescription)"
  }
 }

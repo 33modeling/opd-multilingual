@@ -95,8 +95,6 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v14-teacher", "v14 teacher eval", "evaluations"),
           ("v14-rkl", "v14 reverse-KL OPD", "tasks (training + its evaluation)"),
           ("v14-rkl-curve", "v14 reverse-KL curve", "held-out curves"),
-          ("v14-u128", "v14 RLVR 128 updates", "tasks (training + its evaluation)"),
-          ("v14-u128-curve", "v14 RLVR 128 curve", "held-out curves"),
           ("v14-gpu", "v14 RLVR equal GPU-h", "tasks (training + its evaluation)"),
           ("v14-gpu-curve", "v14 equal GPU-h curve", "held-out curves"),
           ("v14-relay", "v14 relay stage 2", "tasks (training + its evaluation)"),
@@ -330,7 +328,9 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
             r["progress"] = prog
             ref = prog.get("time") or started
             r["quiet"] = now - ref if ref else None
-            if prog.get("total"):
+            if prog.get("gpu_target"):   # design v14: a run that stops at a GPU-time target
+                r["frac"] = max(0., min(1., prog.get("gpu_spent", 0) / prog["gpu_target"]))
+            elif prog.get("total"):
                 r["frac"] = max(0., min(1., prog.get("done", 0) / prog["total"]))
         elif f is not None and f.get("count", 0) >= max_failures:
             r["state"] = "person"
@@ -546,6 +546,8 @@ def progress_words(r):
     p = r.get("progress") or {}
     if p.get("stage") == "train":
         text = f"update {p['done']} of {p['total']}"
+        if p.get("gpu_target"):
+            text = f"update {p['done']}, GPU-s {p.get('gpu_spent', 0):.0f} of {p['gpu_target']:.0f}"
         if p.get("budget"):
             text += f", responses {p.get('responses', 0)} of {p['budget']}"
         return text
