@@ -32,6 +32,11 @@ GPU-seconds, and relays from those runs (the stage 2 of RLVR stops at the GPU-se
 sit after the v13 tasks and before the v11 tasks. New task param: gpu_budget (source run, its GPUs, the run's GPUs,
 max_updates); the plan key gpu_budget carries the target read from the finished source run, and train.Unit stops
 after the update whose cumulative GPU-seconds reach it.
+Design v15 adds the domain-teacher test: the teacher itself trained by RLVR on one unit (rl+teacher/T/u/s<seed>,
+params from_base: a fresh adapter on the base model, no handoff), reverse-KL OPD from that teacher (params
+teacher_adapter: the id of the finished teacher run, whose adapter stays frozen on the teacher), the teacher with its
+adapter on E_u, and RLVR stopped at the summed GPU-seconds of several finished runs (gpu_budget with "sources"). Its
+tasks sit after the v14 tasks and before the v11 tasks.
 
 GPUs: a task needs 2 GPUs when 2 bytes x (student + teacher parameters) exceeds runtime.one_gpu_limit_gb (training
 only); its worker must see two devices (student on the first, teacher on the second). A worker takes tasks that fit
@@ -168,12 +173,16 @@ class Context:
         cache[id] = read_json(path)
         return cache[id]
 
-    def runtime(self, *, student=None, teacher=None, gpus=1, lora=None, frozen=None, thinking=False):
+    def runtime(self, *, student=None, teacher=None, gpus=1, lora=None, frozen=None, thinking=False,
+                teacher_frozen=None):
         """lora: adapter settings replacing runtime.lora (design v4 capacity arms); frozen: id of a finished train
         task whose adapter (runtime.lora shape) stays frozen under the new adapter. thinking (design v11): prompts
         rendered with enable_thinking=True; not part of the cache key, so it is set on the runtime at every call
-        (a task that does not ask for it gets a runtime with thinking off, whatever the task before it used)."""
-        key = (student, teacher, gpus, json.dumps(lora, sort_keys=True), frozen)
+        (a task that does not ask for it gets a runtime with thinking off, whatever the task before it used).
+        teacher_frozen (design v15): id of a finished train task whose adapter (runtime.lora shape) is attached,
+        frozen, to the teacher (the domain teacher); None = the base teacher (every earlier design)."""
+        key = (student, teacher, gpus, json.dumps(lora, sort_keys=True), frozen) if teacher_frozen is None \
+            else (student, teacher, gpus, json.dumps(lora, sort_keys=True), frozen, teacher_frozen)
         if key not in self._runtime:
             from .runtime import Runtime
             self._runtime.clear()
@@ -204,23 +213,26 @@ class Context:
             if stop:
                 models["stop_tokens"] = stop
             settings = dict(self.cfg["runtime"], lora=lora) if lora else self.cfg["runtime"]
-            frozen_state = None
-            if frozen is not None:
-                import torch
-                done = self.complete(frozen)
-                if done is None:
-                    raise RuntimeError(f"{frozen} is not complete")
-                if sha256_file(done["adapter"]) != done["adapter_sha256"]:
-                    raise ValueError(f"{done['adapter']}: sha256 differs from the recorded value")
-                base = self.cfg["runtime"]["lora"]
-                frozen_state = {"state": torch.load(done["adapter"], map_location="cpu", weights_only=False)["adapter"],
-                                "rank": base["rank"], "alpha": base["alpha"]}
+            frozen_state = None if frozen is None else self.frozen_adapter(frozen)
+            extra = {} if teacher_frozen is None else {"teacher_frozen": self.frozen_adapter(teacher_frozen)}
             self._runtime[key] = Runtime(models, settings, adapter_seed=stable_seed(0, "adapter"),
                                          load_student=student is not None, load_teacher=teacher is not None, gpus=gpus,
-                                         frozen=frozen_state)
+                                         frozen=frozen_state, **extra)
         self._runtime[key].on_batch = lambda done, total: self.report(stage="sampling", done=done, total=total)
         self._runtime[key].thinking = bool(thinking)
         return self._runtime[key]
+
+    def frozen_adapter(self, id):
+        """{"state", "rank", "alpha"} of the final adapter of finished train task `id` (sha256 checked)."""
+        import torch
+        done = self.complete(id)
+        if done is None:
+            raise RuntimeError(f"{id} is not complete")
+        if sha256_file(done["adapter"]) != done["adapter_sha256"]:
+            raise ValueError(f"{done['adapter']}: sha256 differs from the recorded value")
+        base = self.cfg["runtime"]["lora"]
+        return {"state": torch.load(done["adapter"], map_location="cpu", weights_only=False)["adapter"],
+                "rank": base["rank"], "alpha": base["alpha"]}
 
     @staticmethod
     def _gc():
@@ -350,7 +362,13 @@ def build_queue(ctx):
     both = {t["id"] for t in v14} & {t["id"] for t in v11}
     if both:
         raise ValueError(f"v14 and v11 both add {sorted(both)[:3]}")
-    return out + v12 + v13 + v14 + v11
+    # design v15 sits right after v14 and before v11; v11-v14 are built from the same ids as before v15 existed,
+    # so their tasks are unchanged
+    v15 = v15_tasks(ctx, have | {t["id"] for t in v12} | {t["id"] for t in v13} | {t["id"] for t in v14})
+    both = {t["id"] for t in v15} & {t["id"] for t in v11}
+    if both:
+        raise ValueError(f"v15 and v11 both add {sorted(both)[:3]}")
+    return out + v12 + v13 + v14 + v15 + v11
 
 
 # ================================================================ design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md)
@@ -829,6 +847,73 @@ def v7_tasks(ctx, have=()):
     else:
         out += v7_seed_tasks(ctx, have | {t["id"] for t in out})
     return out
+
+
+def run_config_select(ctx, t, out):
+    """Design v15 tuning: the configuration (responses per prompt, lr) with the highest mean S0 value over its
+    selection runs (every seed of the cell); ties go to the grid default, then to the lower lr, then to fewer
+    responses per prompt. Reads only finished S0 evaluations (its dependencies)."""
+    p = t["params"]
+    metric, rows = p["metric"], []
+    for c in p["configs"]:
+        vals = []
+        for id in c["dev"]:
+            done = ctx.complete(id)
+            if done is None:
+                raise RuntimeError(f"{id} is not complete")
+            vals.append(100 * done[metric])
+        rows.append({"samples": int(c["samples"]), "lr": float(c["lr"]), "value": sum(vals) / len(vals),
+                     "n": len(vals)})
+    default = p["default"]
+    best = max(rows, key=lambda r: (round(r["value"], 9), (r["samples"], r["lr"]) == (default["samples"], default["lr"]),
+                                    -r["lr"], -r["samples"]))
+    choice = {"samples": best["samples"], "lr": best["lr"]}
+    write_json(out / "selection.json", {"configs": rows, "choice": choice})
+    return {"choice": choice, "configs": rows, "metric": metric, "method": p["method"], "cell": p["cell"],
+            "rule": "highest mean S0 value; ties: the grid default, then the lower lr, then fewer responses per prompt",
+            "split": "dev"}
+
+
+def run_completion(ctx, t, out):
+    """Design v15 contamination probe (measured only): the base student (adapter at B = 0) continues the first half
+    of each question text (raw tokens, no chat template) greedily for `new_tokens` tokens; per item the length of
+    the common prefix of the continuation with the true second half, and whether the first `match_tokens` tokens are
+    reproduced exactly. Two item sets: the evaluation set E_u and the U split (training pool) of the unit."""
+    p = t["params"]
+    runtime = ctx.runtime(student=p["student"])
+    runtime.reset_adapter(0)
+    tok = runtime.tokenizer
+    n_new, n_match = int(p["new_tokens"]), int(p["match_tokens"])
+    result = {}
+    for split in ("eval", "U"):
+        if split == "eval":
+            problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit"))
+        else:
+            problems = ctx.dataset.problems(ctx.splits(p["seed"], p["unit"])["U"], p["unit"])
+        prompts, truths, ids = [], [], []
+        for x in problems:
+            text = x.get("question") or x.get("task") or ""
+            toks = tok.encode(text, add_special_tokens=False)
+            if len(toks) < 2 * n_match:
+                continue
+            half = len(toks) // 2
+            prompts.append(toks[:half])
+            truths.append(toks[half:half + n_new])
+            ids.append(x["id"])
+        outs = runtime.sample(runtime.student, prompts, [0] * len(prompts), max_new=n_new, greedy=True,
+                              batch_seqs=ctx.cfg["runtime"]["sample_batch"]) if prompts else []
+        rows = []
+        for id, truth, o in zip(ids, truths, outs):
+            got = o["response_ids"]
+            k = 0
+            while k < min(len(got), len(truth)) and got[k] == truth[k]:
+                k += 1
+            rows.append({"id": id, "common_prefix": k, "exact": int(k >= n_match)})
+        write_json(out / f"completion-{split}.json", rows)
+        result[split] = {"items": len(rows), "exact_rate": sum(r["exact"] for r in rows) / len(rows) if rows else None,
+                         "mean_common_prefix": sum(r["common_prefix"] for r in rows) / len(rows) if rows else None}
+    return {"completion": True, "unit": p["unit"], "student": p["student"], "new_tokens": n_new,
+            "match_tokens": n_match, "splits": result}
 
 
 def run_select(ctx, t, out):
@@ -2249,6 +2334,455 @@ def v14_tasks(ctx, have=()):
     return out
 
 
+# ================================================================ design v15 (docs/V15-DOMAIN-TEACHER-DESIGN-2026-12-19.md)
+V15_CLASSES = ("language", "math", "code")
+V15_SOLO = ("v15-teacher",)   # evaluation-only block: the base and the domain teacher on E_u (status)
+
+
+def v15_units(cfg):
+    """The v15 units in registered order (language, math, code); each must be a grid unit (the domain teacher is
+    trained and the students are distilled on the grid units, whose base-teacher OPD and RLVR the grid measured)."""
+    U = cfg["v15"]["units"]
+    out = [u for c in V15_CLASSES for u in U.get(c, [])]
+    if len(set(out)) != len(out):
+        raise ValueError("v15.units: a unit is listed twice")
+    other = set(out) - set(cfg["grid"]["units"])
+    if other:
+        raise ValueError(f"v15.units: {sorted(other)} are not grid units")
+    return out
+
+
+def v15_class(cfg, unit):
+    return next(c for c in V15_CLASSES if unit in cfg["v15"]["units"].get(c, []))
+
+
+def v15_teacher_rl_id(teacher, unit, seed):
+    """rl+teacher/T/u/s<seed>: RLVR of the teacher itself (grid RLVR plan, fresh adapter on the base teacher, the
+    student prompt = the T-def prompt the teacher reads when it scores OPD responses)."""
+    return f"rl+teacher/{tag(teacher)}/{unit}/s{seed}"
+
+
+def v15_teacher_eval_id(teacher, unit, seed=None):
+    """teacher/T/T-def/u (the base teacher, the design v13 id) or teacher/T+dom/s<seed>/T-def/u (the domain teacher
+    of that unit and seed: the base teacher with the adapter of rl+teacher/T/u/s<seed>)."""
+    if seed is None:
+        return v13_teacher_id(teacher, "T-def", unit)
+    return f"teacher/{tag(teacher)}+dom/s{seed}/T-def/{unit}"
+
+
+V15_ARMS = ("rkl", "rkld", "rlgd", "rlgt")   # base-teacher OPD, domain-teacher OPD, RLVR at its student / total cost
+
+
+def v15_runs(cfg):
+    """Every training run of design v15 as a dict (block, arm, method, objective, student, teacher, unit, seed,
+    start, id, plus teacher_adapter / gpu_sources). Queue order: teacher RLVR, base-teacher OPD, domain-teacher
+    OPD, RLVR at the domain OPD run's GPU-seconds, RLVR at the domain OPD run's plus the teacher RLVR's GPU-seconds.
+      v15-teacher-rl  rl+teacher/T/u/s<seed>                 the teacher trained by RLVR on u (one per unit and seed,
+                                                              shared by the students of that seed)
+      v15-rkl         opd/S/T/T-def+rkl_sample/u/s<seed>      reverse-KL OPD from the base teacher (v4/v5 plan)
+      v15-rkld        opd/S/T/T-def+rkl_sample+dom/u/s<seed>  the same plan with the domain teacher (base teacher plus
+                                                              the frozen adapter of rl+teacher/T/u/s<seed>)
+      v15-rlgd        rl+gpudom/S/u/s<seed>                   RLVR (v6 plan) stopped at rkld's training GPU-seconds
+      v15-rlgt        rl+gputot/S/u/s<seed>                   RLVR stopped at rkld's plus the teacher RLVR's training
+                                                              GPU-seconds (the whole cost of the domain teacher is
+                                                              charged to every student that uses it)"""
+    V = cfg.get("v15")
+    if not V:
+        return []
+    T = V["teacher"]
+    units = v15_units(cfg)
+    for s in V["students"]:
+        if model_size(T) <= model_size(s):
+            raise ValueError(f"v15: teacher {T} is not larger than {s}")
+    if len(set(V["seeds"])) != len(V["seeds"]):
+        raise ValueError("v15.seeds: a seed is listed twice")
+    G = V["gpu"]
+    out = []
+    for u in units:
+        for seed in V["seeds"]:
+            out.append({"block": "v15-teacher-rl", "arm": "teacher-rl", "method": "rl", "objective": None,
+                        "student": T, "teacher": None, "unit": u, "seed": seed, "start": None,
+                        "id": v15_teacher_rl_id(T, u, seed), "from_base": True})
+    keys = [(s, u, seed) for s in V["students"] for u in units for seed in V["seeds"]]
+    for s, u, seed in keys:
+        h = f"handoff/{tag(s)}/s{seed}"
+        rkl = v4_arm_id("opd", s, T, u, seed, objective="rkl_sample")
+        rkld = v4_arm_id("opd", s, T, u, seed, objective="rkl_sample", variant="+dom")
+        trl = v15_teacher_rl_id(T, u, seed)
+        base = {"student": s, "unit": u, "seed": seed, "start": h}
+        out.append(dict(base, block="v15-rkl", arm="rkl", method="opd", objective="rkl_sample", teacher=T, id=rkl))
+        out.append(dict(base, block="v15-rkld", arm="rkld", method="opd", objective="rkl_sample", teacher=T, id=rkld,
+                        teacher_adapter=trl))
+        out.append(dict(base, block="v15-rlgd", arm="rlgd", method="rl", objective=None, teacher=None,
+                        id=v4_arm_id("rl", s, None, u, seed, variant="+gpudom"),
+                        gpu_sources=[{"source": rkld, "gpus": gpus_for(cfg, s, T)}],
+                        max_updates=int(G["max_updates_student"])))
+        out.append(dict(base, block="v15-rlgt", arm="rlgt", method="rl", objective=None, teacher=None,
+                        id=v4_arm_id("rl", s, None, u, seed, variant="+gputot"),
+                        gpu_sources=[{"source": rkld, "gpus": gpus_for(cfg, s, T)},
+                                     {"source": trl, "gpus": gpus_for(cfg, T)}],
+                        max_updates=int(G["max_updates_total"])))
+    order = {b: i for i, b in enumerate(("v15-teacher-rl", "v15-rkl", "v15-rkld", "v15-rlgd", "v15-rlgt"))}
+    return sorted(out, key=lambda a: order[a["block"]])   # stable: within a block the listing order above
+
+
+def v15_seed_tasks(ctx, have):
+    """The grid preparation at the v15 seeds (as design v6 and v14 addition A): 30B-A3B targets on the F items of
+    the nine grid units and one handoff SFT per v15 student. Seeds with any handoff already are refused."""
+    cfg = ctx.cfg
+    V = cfg.get("v15") or {}
+    if not V:
+        return []
+    g, T, e = cfg["grid"], cfg["teacher_targets"], cfg["estimates_hours"]
+    ht = g["handoff_teacher"]
+    taken = {int(x.split("/s")[-1]) for x in have if x.startswith("handoff/") and "/s" in x}
+    if set(V["seeds"]) & taken:
+        raise ValueError(f"v15.seeds {sorted(set(V['seeds']) & taken)} have a handoff already (not new seeds)")
+    out = []
+    for seed in V["seeds"]:
+        for u in g["units"]:
+            items = cfg["splits"]["mgsm" if u.startswith("mgsm-") else "mathcode"]["F"]
+            out.append(task(f"targets/{tag(ht)}/{u}/s{seed}", "v15-seed-setup", "teacher_targets",
+                            hours=e["teacher_per_1000_responses"] * items * T["samples"] / 1000 * size_factor(cfg, ht),
+                            teacher=ht, unit=u, seed=seed))
+        for s in V["students"]:
+            out.append(task(f"handoff/{tag(s)}/s{seed}", "v15-seed-setup", "train",
+                            deps=[f"targets/{tag(ht)}/{u}/s{seed}" for u in g["units"]],
+                            hours=e["sft_32x8"] * size_factor(cfg, s) * cfg["train"]["handoff"]["updates"] / 32,
+                            plan="handoff", student=s, seed=seed, units=g["units"]))
+    return out
+
+
+def v15_gpu_budget(ctx, b):
+    """Design v15 GPU-time stop of an RLVR run: target = the summed training GPU-seconds of the finished source runs
+    (each: sum of its per-update seconds x its GPUs). Fixed when the plan is built, so a resumed run keeps it."""
+    parts = []
+    for src in b["sources"]:
+        if ctx.complete(src["source"]) is None:
+            raise RuntimeError(f"{src['source']} is not complete")
+        secs = [float(r.get("seconds", 0.)) for r in read_jsonl(ctx.runs / PAIR / src["source"] / "updates.jsonl")]
+        if not secs or sum(secs) <= 0:
+            raise RuntimeError(f"{src['source']}: no measured update seconds")
+        parts.append({"source": src["source"], "gpus": int(src["gpus"]), "updates": len(secs),
+                      "gpu_seconds": round(sum(secs) * int(src["gpus"]), 3)})
+    return {"source": "+".join(p["source"] for p in parts), "sources": parts, "gpus": int(b["gpus"]),
+            "max_updates": int(b["max_updates"]),
+            "target_gpu_seconds": round(sum(p["gpu_seconds"] for p in parts), 3)}
+
+
+def v15_tasks(ctx, have=()):
+    """Design v15 tasks in queue order (after v14, before v11): the targets and handoffs of the v15 seeds, the
+    start evaluations, the base teacher on the v15 units (the design v13 evaluation when it is in the queue), the
+    teacher RLVR runs, the domain teacher on its unit, then every student run with its final evaluation (full E_u;
+    MGSM units record r). Adapters are kept every record.snapshot_every updates (no held-out curve is registered)."""
+    cfg = ctx.cfg
+    V = cfg.get("v15")
+    if not V:
+        return []
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    T = V["teacher"]
+    ids, out = set(have), []
+
+    def new(id):
+        if id in ids:
+            raise ValueError(f"v15: {id} is already in the queue")
+        ids.add(id)
+        return id
+
+    def lang(u):
+        return {"language": True} if u.startswith("mgsm-") else {}
+
+    def ev_hours(m, u):
+        return eval_hours(cfg, m, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set")))
+
+    for t in v15_seed_tasks(ctx, ids):
+        new(t["id"])
+        out.append(t)
+    units = v15_units(cfg)
+    for s in V["students"]:
+        for seed in V["seeds"]:
+            for u in units:
+                h, id = f"handoff/{tag(s)}/s{seed}", f"start/{tag(s)}/s{seed}/{u}"
+                out.append(task(new(id), "v15-setup", "eval", deps=[h], hours=ev_hours(s, u), student=s, adapter=h,
+                                unit=u, samples=E["samples"], **lang(u)))
+    for u in units:   # the base teacher: reused when design v13 evaluates it already
+        id = v15_teacher_eval_id(T, u)
+        if id not in ids:
+            out.append(task(new(id), "v15-teacher", "eval", teacher=T, role="teacher", condition="T-def", unit=u,
+                            samples=E["samples"], hours=ev_hours(T, u), **lang(u)))
+    rl_hours = lambda m: e["rl_128"] * size_factor(cfg, m) * tr["rl"]["updates"] / 128  # noqa: E731
+    opd_hours = lambda s: (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, T)) \
+        * tr["opd"]["updates"] / 128  # noqa: E731
+    snap = int(V["record"]["snapshot_every"])
+    for a in v15_runs(cfg):
+        s, u, seed = a["student"], a["unit"], a["seed"]
+        id = new(a["id"])
+        if a["block"] == "v15-teacher-rl":
+            out.append(task(id, a["block"], "train", hours=rl_hours(T), gpus=gpus_for(cfg, T), plan="rl", student=T,
+                            teacher=None, condition=None, unit=u, seed=seed, start=None, from_base=True,
+                            snapshot_every=snap))
+            out.append(task(new(v15_teacher_eval_id(T, u, seed)), "v15-teacher", "eval", deps=[id], teacher=T,
+                            role="teacher", condition="T-def", unit=u, samples=E["samples"], teacher_adapter=id,
+                            hours=ev_hours(T, u), **lang(u)))
+            continue
+        deps = [a["start"]] + ([a["teacher_adapter"]] if a.get("teacher_adapter") else []) \
+            + [x["source"] for x in a.get("gpu_sources", [])]
+        for need in deps:
+            if need not in ids:
+                raise ValueError(f"v15: {need} (needed by {id}) is not in the queue")
+        opd = a["method"] == "opd"
+        extra = {}
+        if opd:
+            hours = opd_hours(s)
+            extra["objective"] = a["objective"]
+            if a.get("teacher_adapter"):
+                extra["teacher_adapter"] = a["teacher_adapter"]
+        else:
+            hours = opd_hours(s) * gpus_for(cfg, s, T) / gpus_for(cfg, s) \
+                + (rl_hours(T) * gpus_for(cfg, T) / gpus_for(cfg, s) if a["block"] == "v15-rlgt" else 0.)
+            extra["rollout_budget"] = None
+            extra["gpu_budget"] = {"sources": a["gpu_sources"], "gpus": gpus_for(cfg, s),
+                                   "max_updates": a["max_updates"]}
+        out.append(task(id, a["block"], "train", deps=deps, hours=hours, gpus=gpus_for(cfg, s, a["teacher"]),
+                        plan=a["method"], student=s, teacher=a["teacher"], condition="T-def" if opd else None,
+                        unit=u, seed=seed, start=a["start"], snapshot_every=snap, **extra))
+        out.append(task(f"{id}/eval", a["block"], "eval", deps=[id], student=s, adapter=id, unit=u,
+                        samples=E["samples"], hours=ev_hours(s, u), **lang(u)))
+    return out + v15_more_tasks(ctx, ids, new)
+
+
+# ---------------------------------------------------------------- design v15 additions B-E (REVIEWER-QA section 6)
+def v15_decode_evals(cfg):
+    """Addition B: [{id, student, unit, seed, adapter, point}] re-evaluations of finished grid end points (start =
+    the handoff, fkl = opd/S/T/T-def, rkl = opd/S/T/T-def+rkl_sample, rl) with the recommended decoding; id
+    <end point evaluation id>/rec."""
+    B = (cfg.get("v15") or {}).get("decoding")
+    if not B:
+        return []
+    T, out = B["teacher"], []
+    for s in B["students"]:
+        for u in cfg["grid"]["units"]:
+            for seed in B["seeds"]:
+                for point in B["points"]:
+                    adapter = {"start": f"handoff/{tag(s)}/s{seed}", "fkl": f"opd/{tag(s)}/{tag(T)}/T-def/{u}/s{seed}",
+                               "rkl": v4_arm_id("opd", s, T, u, seed, objective="rkl_sample"),
+                               "rl": v4_arm_id("rl", s, None, u, seed)}[point]
+                    base = f"start/{tag(s)}/s{seed}/{u}" if point == "start" else f"{adapter}/eval"
+                    out.append({"id": f"{base}/rec", "student": s, "unit": u, "seed": seed, "adapter": adapter,
+                                "point": point, "t1": base})
+    return out
+
+
+def v15_new_seed_tasks(ctx, have, seeds, students, block, teacher=None):
+    """Targets of `teacher` (default the grid handoff teacher) on the F items of the nine grid units and one handoff
+    SFT per student at each new seed (as design v6 / v11 family). Seeds with a handoff already are refused."""
+    cfg = ctx.cfg
+    g, Tt, e = cfg["grid"], cfg["teacher_targets"], cfg["estimates_hours"]
+    ht = teacher or g["handoff_teacher"]
+    taken = {(x.split("/")[1], int(x.split("/s")[-1])) for x in have if x.startswith("handoff/") and "/s" in x}
+    out = []
+    for seed in seeds:
+        src = {}
+        for u in g["units"]:
+            id = f"targets/{tag(ht)}/{u}/s{seed}"
+            src[u] = id
+            if id in have:
+                continue
+            items = cfg["splits"]["mgsm" if u.startswith("mgsm-") else "mathcode"]["F"]
+            out.append(task(id, block, "teacher_targets",
+                            hours=e["teacher_per_1000_responses"] * items * Tt["samples"] / 1000 * size_factor(cfg, ht),
+                            teacher=ht, unit=u, seed=seed))
+        for s in students:
+            if (tag(s), seed) in taken:
+                raise ValueError(f"v15: handoff/{tag(s)}/s{seed} exists already (not a new seed)")
+            extra = {} if teacher is None else {"target_tasks": dict(src)}
+            out.append(task(f"handoff/{tag(s)}/s{seed}", block, "train", deps=list(src.values()),
+                            hours=e["sft_32x8"] * size_factor(cfg, s) * cfg["train"]["handoff"]["updates"] / 32,
+                            plan="handoff", student=s, seed=seed, units=g["units"], **extra))
+    return out
+
+
+def v15_tune_id(method, s, T, u, seed, samples, lr):
+    v = f"+g{int(samples)}lr{float(lr):g}"
+    return v4_arm_id(method, s, T, u, seed, objective=None if method == "rl" else "rkl_sample", variant=v)
+
+
+def v15_more_tasks(ctx, ids, new):
+    """Additions B-E of design v15 in queue order: evaluation only first (B recommended decoding, contamination
+    probe), then training (setup of the new Qwen3 seeds, D random reward, C tuning: selection then confirmation,
+    E other model families, E long budget)."""
+    cfg = ctx.cfg
+    V = cfg["v15"]
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    out = []
+
+    def lang(u):
+        return {"language": True} if u.startswith("mgsm-") else {}
+
+    def ev_hours(m, u, n=None, limit=None):
+        return eval_hours(cfg, m, u, n or E["samples"], eval_items(ctx, u, limit or E.get("limit_per_set")))
+
+    def need(id, by):
+        if id not in ids:
+            raise ValueError(f"v15: {id} (needed by {by}) is not in the queue")
+
+    def opd_h(s, T, responses=512):
+        return (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, T)) * responses / 512
+
+    def rl_h(s, responses=512):
+        return e["rl_128"] * size_factor(cfg, s) * responses / 512
+
+    def train(id, block, *, method, s, T, u, seed, start, hours, deps=None, eval_extra=None, curve=None, **params):
+        new(id)
+        deps = [start] + list(deps or [])
+        for d in deps:
+            need(d, id)
+        snap = int(V["record"]["snapshot_every"])
+        out.append(task(id, block, "train", deps=deps, hours=hours, gpus=gpus_for(cfg, s, T if method == "opd" else None),
+                        plan=method, student=s, teacher=T if method == "opd" else None,
+                        condition="T-def" if method == "opd" else None, unit=u, seed=seed, start=start,
+                        snapshot_every=snap, **({"objective": "rkl_sample"} if method == "opd" else {}), **params))
+        out.append(task(new(f"{id}/eval"), block, "eval", deps=[id], student=s, adapter=id, unit=u,
+                        samples=E["samples"], hours=ev_hours(s, u), **lang(u), **(eval_extra or {})))
+        if curve:
+            points = 2 + int(curve["updates"]) // snap
+            out.append(task(new(f"{id}/curve"), block + "-curve", "eval", deps=[id], student=s, adapter=id, unit=u,
+                            curve=True, samples=int(curve["samples"]), limit=int(curve["items"]),
+                            hours=points * ev_hours(s, u, int(curve["samples"]), int(curve["items"])), **lang(u)))
+
+    # B: recommended decoding (evaluation only, finished grid adapters)
+    B = V.get("decoding")
+    for x in v15_decode_evals(cfg):
+        need(x["adapter"], x["id"])
+        need(x["t1"], x["id"])
+        out.append(task(new(x["id"]), "v15-decode", "eval", deps=[x["adapter"]], student=x["student"],
+                        adapter=x["adapter"], unit=x["unit"], samples=E["samples"], hours=ev_hours(x["student"], x["unit"]),
+                        decoding={k: B[k] for k in ("temperature", "top_p", "top_k", "eval_seed")}, **lang(x["unit"])))
+    # contamination probe (measured only)
+    C0 = V.get("contamination")
+    if C0:
+        for s in C0["students"]:
+            for u in C0["units"]:
+                out.append(task(new(f"contam/{tag(s)}/{u}"), "v15-contam", "eval", student=s, unit=u, completion=True,
+                                seed=int(C0["split_seed"]), new_tokens=int(C0["new_tokens"]),
+                                match_tokens=int(C0["match_tokens"]), hours=0.05 * size_factor(cfg, s)))
+    Q = V.get("qwen_seeds")
+    if not Q:
+        return out
+    for t in v15_new_seed_tasks(ctx, ids, Q["seeds"], Q["students"], "v15-q-setup"):
+        new(t["id"])
+        out.append(t)
+    T = Q["teacher"]
+
+    def starts(students, seeds, units, block):
+        for s in students:
+            for seed in seeds:
+                for u in units:
+                    id = f"start/{tag(s)}/s{seed}/{u}"
+                    if id in ids:
+                        continue
+                    need(f"handoff/{tag(s)}/s{seed}", id)
+                    out.append(task(new(id), block, "eval", deps=[f"handoff/{tag(s)}/s{seed}"], hours=ev_hours(s, u),
+                                    student=s, adapter=f"handoff/{tag(s)}/s{seed}", unit=u, samples=E["samples"],
+                                    **lang(u)))
+
+    # D: random reward against the strict reward (same plan, same responses)
+    D = V.get("reward")
+    if D:
+        starts(D["students"], D["seeds"], D["units"], "v15-q-setup")
+        for s in D["students"]:
+            for u in D["units"]:
+                for seed in D["seeds"]:
+                    h = f"handoff/{tag(s)}/s{seed}"
+                    rid = v4_arm_id("rl", s, None, u, seed)
+                    if rid not in ids:
+                        train(rid, "v15-reward", method="rl", s=s, T=None, u=u, seed=seed, start=h, hours=rl_h(s))
+                    train(v4_arm_id("rl", s, None, u, seed, variant="+random"), "v15-reward", method="rl", s=s, T=None,
+                          u=u, seed=seed, start=h, hours=rl_h(s), reward="random")
+    # C: tuning parity (selection on S0 at the selection seeds, then best and default at the confirmation seeds)
+    C = V.get("tuning")
+    if C:
+        budget = int(C["budget_responses"])
+        starts(C["students"], C["confirm_seeds"], C["units"], "v15-q-setup")
+        for s in C["students"]:
+            for u in C["units"]:
+                for method in ("rl", "opd"):
+                    configs = []
+                    for g in C["samples"]:
+                        for lr in C["lr"]:
+                            devs = []
+                            for seed in C["select_seeds"]:
+                                id = v15_tune_id(method, s, T, u, seed, g, lr)
+                                h = f"handoff/{tag(s)}/s{seed}"
+                                hours = opd_h(s, T, budget) if method == "opd" else rl_h(s, budget)
+                                new(id)
+                                need(h, id)
+                                out.append(task(id, "v15-tune-select", "train", deps=[h], hours=hours,
+                                                gpus=gpus_for(cfg, s, T if method == "opd" else None), plan=method,
+                                                student=s, teacher=T if method == "opd" else None,
+                                                condition="T-def" if method == "opd" else None, unit=u, seed=seed,
+                                                start=h, lr=float(lr), rollout_samples=int(g), updates=budget // int(g),
+                                                rollout_budget=budget, snapshot_every=int(V["record"]["snapshot_every"]),
+                                                **({"objective": "rkl_sample"} if method == "opd" else {})))
+                                out.append(task(new(f"{id}/dev"), "v15-tune-select", "eval", deps=[id], student=s,
+                                                adapter=id, unit=u, samples=E["samples"], split="dev",
+                                                hours=ev_hours(s, u)))
+                                devs.append(f"{id}/dev")
+                            configs.append({"samples": int(g), "lr": float(lr), "dev": devs})
+                    sel = f"v15/select/{method}/{tag(s)}/{u}"
+                    out.append(task(new(sel), "v15-tune-select", "select", deps=[d for c in configs for d in c["dev"]],
+                                    hours=0.001, configs=configs, method=method, cell=f"{tag(s)}/{u}",
+                                    metric=C["metric"], default={"samples": int(tr[method]["samples"]),
+                                                                 "lr": float(tr["lr"])}))
+                    for seed in C["confirm_seeds"]:
+                        h = f"handoff/{tag(s)}/s{seed}"
+                        best = v4_arm_id(method, s, T, u, seed, objective=None if method == "rl" else "rkl_sample",
+                                         variant="+best")
+                        train(best, "v15-tune", method=method, s=s, T=T, u=u, seed=seed, start=h, deps=[sel],
+                              hours=opd_h(s, T, budget) if method == "opd" else rl_h(s, budget),
+                              config_select=sel, budget_responses=budget, rollout_budget=budget)
+                        default = v4_arm_id(method, s, T, u, seed, objective=None if method == "rl" else "rkl_sample")
+                        if default not in ids:
+                            train(default, "v15-tune", method=method, s=s, T=T, u=u, seed=seed, start=h,
+                                  hours=opd_h(s, T) if method == "opd" else rl_h(s))
+    # E: other model families (own targets and handoffs at new seeds), reverse-KL OPD and RLVR at its GPU-seconds
+    F = V.get("family")
+    if F:
+        for pair in F["pairs"]:
+            S, TT = pair["student"], pair["teacher"]
+            for t in v15_new_seed_tasks(ctx, ids, F["seeds"], [S], "v15-family-setup", teacher=TT):
+                new(t["id"])
+                out.append(t)
+            starts([S], F["seeds"], F["units"], "v15-family-setup")
+            for u in F["units"]:
+                for seed in F["seeds"]:
+                    h = f"handoff/{tag(S)}/s{seed}"
+                    rkl = v4_arm_id("opd", S, TT, u, seed, objective="rkl_sample")
+                    train(rkl, "v15-family", method="opd", s=S, T=TT, u=u, seed=seed, start=h, hours=opd_h(S, TT))
+                    train(v4_arm_id("rl", S, None, u, seed, variant="+gpu"), "v15-family", method="rl", s=S, T=None, u=u,
+                          seed=seed, start=h, deps=[rkl], hours=opd_h(S, TT) * gpus_for(cfg, S, TT) / gpus_for(cfg, S),
+                          rollout_budget=None, gpu_budget={"source": rkl, "source_gpus": gpus_for(cfg, S, TT),
+                                                           "gpus": gpus_for(cfg, S), "max_updates": int(F["max_updates"])})
+    # E: long budget with held-out curves (r and answer line at every kept adapter)
+    L = V.get("budget")
+    if L:
+        starts(L["students"], L["seeds"], L["units"], "v15-q-setup")
+        n = int(L["responses"])
+        for s in L["students"]:
+            for u in L["units"]:
+                for seed in L["seeds"]:
+                    h = f"handoff/{tag(s)}/s{seed}"
+                    curve = {"updates": n // int(tr["opd"]["samples"]), "samples": L["curve_samples"],
+                             "items": L["curve_items"]}
+                    train(v4_arm_id("opd", s, T, u, seed, objective="rkl_sample", variant=L["variant"]), "v15-long",
+                          method="opd", s=s, T=T, u=u, seed=seed, start=h, hours=opd_h(s, T, n), curve=curve,
+                          updates=n // int(tr["opd"]["samples"]), rollout_budget=n)
+                    train(v4_arm_id("rl", s, None, u, seed, variant=L["variant"]), "v15-long", method="rl", s=s, T=None,
+                          u=u, seed=seed, start=h, hours=rl_h(s, n), curve=dict(curve, updates=n // int(tr["rl"]["samples"])),
+                          updates=n // int(tr["rl"]["samples"]), rollout_budget=n)
+    return out
+
+
 def dry_run(ctx):
     tasks = build_queue(ctx)
     lines, blocks, total, left = [], {}, 0., 0.
@@ -2514,7 +3048,9 @@ def execute(ctx, t):
         if t["kind"] == "eval":   # design v6 curve; design v13 teacher-only evaluation and decoding probe
             q = t["params"]
             special = run_curve if q.get("curve") else run_probe if q.get("probe") else \
-                run_teacher_eval if q.get("role") == "teacher" else None
+                run_teacher_eval if q.get("role") == "teacher" else run_completion if q.get("completion") else None
+        elif t["kind"] == "select" and t["params"].get("configs"):   # design v15 tuning: best configuration
+            special = run_config_select
         run = special or \
             {"teacher_targets": run_teacher_targets, "train": run_train, "eval": run_eval, "select": run_select,
              "gate": run_gate}[t["kind"]]
@@ -2677,8 +3213,14 @@ def build_plan(ctx, t):
             raise RuntimeError(f"{p['lr_select']} has not picked a learning rate")
         plan["lr"] = float(chosen)
         plan["lr_select"] = p["lr_select"]
-    start = ctx.complete(p["start"])
-    if p.get("frozen"):   # v4 capacity arm: the handoff adapter is frozen in the model, the new adapter starts at B = 0
+    if p.get("from_base"):               # design v15 teacher RLVR: a fresh adapter on the base model, no start task
+        start = None
+        plan["from_base"] = True
+    else:
+        start = ctx.complete(p["start"])
+    if start is None and p.get("from_base"):
+        pass
+    elif p.get("frozen"):   # v4 capacity arm: the handoff adapter is frozen in the model, the new adapter starts at B = 0
         plan["frozen"] = {"task": p["frozen"], "adapter": start["adapter"], "sha256": start["adapter_sha256"]}
         plan["lora"] = p["lora"]
     else:
@@ -2694,9 +3236,15 @@ def build_plan(ctx, t):
     if p.get("reward_weight") is not None:   # design v7 rkl_sample_rew: weight of the strict-reward advantage
         plan["reward_weight"] = float(p["reward_weight"])
     if p.get("reward"):                  # design v13: RLVR reward = this score of the response (v3-v12: strict)
-        if p["plan"] != "rl" or p["reward"] not in ("strict", "lenient"):
-            raise ValueError(f"{t['id']}: reward {p['reward']!r} (RLVR runs only; strict or lenient)")
+        if p["plan"] != "rl" or p["reward"] not in ("strict", "lenient", "random"):   # design v15: random
+            raise ValueError(f"{t['id']}: reward {p['reward']!r} (RLVR runs only; strict, lenient or random)")
         plan["reward"] = p["reward"]
+    if p.get("teacher_adapter"):         # design v15: OPD from the teacher with the frozen adapter of a finished run
+        done = ctx.complete(p["teacher_adapter"])
+        if done is None:
+            raise RuntimeError(f"{p['teacher_adapter']} is not complete")
+        plan["teacher_adapter"] = {"task": p["teacher_adapter"], "adapter": done["adapter"],
+                                   "sha256": done["adapter_sha256"]}
     if p.get("relay"):                   # design v12: second stage, started from a finished run's final adapter
         if not Path(start["adapter"]).exists():
             raise RuntimeError(f"{t['id']}: the final adapter of stage 1 ({p['start']}) is not on disk "
@@ -2706,6 +3254,8 @@ def build_plan(ctx, t):
     method = p["plan"]
     m = tr[method]
     plan["rollout"] = {"samples": m["samples"], "max_new": cfg["lengths"]["rollout"], "tag": "r0"}
+    if p.get("rollout_samples"):         # design v15 tuning: responses per prompt (RLVR group size, OPD samples)
+        plan["rollout"]["samples"] = int(p["rollout_samples"])
     if p.get("rollout_max_new"):         # design v7 length arms: rollout cap = the unit's evaluation cap
         plan["rollout"]["max_new"] = int(p["rollout_max_new"])
     # design v6: "rollout_budget" in the task (None = no response cap, RL stops after its updates) and "updates"
@@ -2715,10 +3265,19 @@ def build_plan(ctx, t):
         plan["match_gpu"] = v10_match(ctx, p["match_gpu"])
         updates = plan["match_gpu"]["updates"]
     elif p.get("gpu_budget"):            # design v14: RLVR that stops at a finished OPD run's GPU-seconds
-        plan["gpu_budget"] = v14_gpu_budget(ctx, p["gpu_budget"])
+        # design v15: "sources" = several finished runs whose GPU-seconds are summed
+        plan["gpu_budget"] = (v15_gpu_budget if "sources" in p["gpu_budget"] else v14_gpu_budget)(ctx, p["gpu_budget"])
         updates = plan["gpu_budget"]["max_updates"]
     else:
         updates = int(p.get("updates") or m["updates"])
+    if p.get("config_select"):           # design v15 tuning: the configuration picked on S0 by the selection task
+        chosen = (ctx.complete(p["config_select"]) or {}).get("choice")
+        if chosen is None:
+            raise RuntimeError(f"{p['config_select']} has not picked a configuration")
+        plan["lr"] = float(chosen["lr"])
+        plan["rollout"]["samples"] = int(chosen["samples"])
+        plan["config_select"] = {"task": p["config_select"], **chosen}
+        updates = int(p["budget_responses"]) // int(chosen["samples"])
     order = ctx.stage2_order(seed, p["unit"])
     # design v12: a second stage goes over the same items as the next pass (cycle_offset 1: other rollout seeds
     # than the first pass); tasks of v3-v11 carry no such key
@@ -2738,9 +3297,10 @@ def run_train(ctx, t, out):
     if not plan["steps"]:
         raise RuntimeError(f"{t['id']}: no steps (no verified targets?)")
     p = t["params"]
+    extra = {"teacher_frozen": p["teacher_adapter"]} if p.get("teacher_adapter") and p["plan"] == "opd" else {}
     runtime = ctx.runtime(student=p["student"], teacher=p.get("teacher") if p["plan"] == "opd" else None,
                           gpus=t["gpus"], lora=p.get("lora"), frozen=p.get("frozen"),
-                          thinking=p.get("thinking", False))
+                          thinking=p.get("thinking", False), **extra)
     return Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier).run()
 
 
@@ -2815,12 +3375,16 @@ def run_eval(ctx, t, out):
     else:
         problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
     samples = p["samples"]
-    summary = evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=samples,
+    D = p.get("decoding") or {}   # design v15: recommended decoding (temperature, top_p, top_k, own sampling seed)
+    dec = {k: D[k] for k in ("temperature", "top_p", "top_k") if D.get(k) is not None}
+    summary = evaluate(runtime, problems, role="student", eval_seed=D.get("eval_seed", cfg["eval"]["eval_seed"]),
+                       samples=samples,
                        max_new=task_max_new(cfg, "eval", p), out_dir=out, name="eval", executor=ctx.executor,
                        identifier=ctx.identifier, batch_seqs=cfg["runtime"]["sample_batch"],
                        ks=tuple(k for k in (1, 4, 16) if k <= samples),
                        meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"],
-                             "policy_hash": complete["final_policy_hash"]})
+                             "policy_hash": complete["final_policy_hash"], **({"decoding": D} if D else {})},
+                       **dec)
     c = summary["combined"]
     result = {"acc": c["acc"], "strict_acc": c["strict_acc"], "combined": c, "per_set": summary["per_set"],
               "samples": samples, "items": c["items"], "rows": str(out / "eval.rows.jsonl.gz"),
@@ -2840,7 +3404,8 @@ def run_teacher_eval(ctx, t, out):
     final-evaluation seeds, samples and token caps. Same files and result keys as a student evaluation."""
     from .measure import evaluate
     p, cfg = t["params"], ctx.cfg
-    runtime = ctx.runtime(teacher=p["teacher"])
+    extra = {"teacher_frozen": p["teacher_adapter"]} if p.get("teacher_adapter") else {}   # design v15 domain teacher
+    runtime = ctx.runtime(teacher=p["teacher"], **extra)
     problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
     samples = p["samples"]
     summary = evaluate(runtime, problems, role="teacher", condition=p["condition"],

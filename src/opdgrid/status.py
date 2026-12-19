@@ -103,6 +103,24 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v14-temp", "v14 temperature probe", "evaluations"),
           ("v14-ten", "v14 rKL T-en teacher", "tasks (training + its evaluation)"),
           ("v14-long", "v14 long cap bn", "tasks (training + its evaluation)"),
+          ("v15-seed-setup", "v15 new-seed setup", "tasks (30B-A3B targets, handoff SFT)"),
+          ("v15-setup", "v15 starts", "evaluations"),
+          ("v15-teacher-rl", "v15 teacher RLVR", "tasks (training of the domain teacher)"),
+          ("v15-teacher", "v15 teacher eval", "evaluations"),
+          ("v15-rkl", "v15 rKL base teacher", "tasks (training + its evaluation)"),
+          ("v15-rkld", "v15 rKL domain teacher", "tasks (training + its evaluation)"),
+          ("v15-rlgd", "v15 RLVR student GPU-h", "tasks (training + its evaluation)"),
+          ("v15-rlgt", "v15 RLVR total GPU-h", "tasks (training + its evaluation)"),
+          ("v15-decode", "v15 recommended decoding", "evaluations"),
+          ("v15-contam", "v15 contamination probe", "evaluations"),
+          ("v15-q-setup", "v15 new Qwen3 seeds", "tasks (30B-A3B targets, handoff SFT, start evaluation)"),
+          ("v15-reward", "v15 random reward", "tasks (training + its evaluation)"),
+          ("v15-tune-select", "v15 tuning search", "tasks (training + S0 evaluation, CPU choice)"),
+          ("v15-tune", "v15 tuned vs default", "tasks (training + its evaluation)"),
+          ("v15-family-setup", "v15 other families setup", "tasks (family targets, handoff SFT, start evaluation)"),
+          ("v15-family", "v15 other families", "tasks (training + its evaluation)"),
+          ("v15-long", "v15 long budget", "tasks (training + its evaluation)"),
+          ("v15-long-curve", "v15 long budget curve", "held-out curves"),
           ("v11-think-setup", "v11 thinking setup", "tasks (thinking-mode targets, handoff SFT, start evaluation)"),
           ("v11-family-setup", "v11 Qwen2.5 setup", "tasks (Qwen2.5 7B targets, handoff SFT, start evaluation)"),
           ("v11-small-setup", "v11 0.6B start", "evaluations"),
@@ -239,6 +257,10 @@ def parts_of(t):
         return None, seed, "targets"
     if parts[0] == "v7":              # design v7 learning-rate selection (CPU): one line under the grid
         return None, None, "lr select"
+    if parts[0] == "v15":             # design v15 configuration selection (CPU): one line under the grid
+        return None, None, "config select"
+    if parts[0] == "contam":          # design v15 contamination probe (base model): one line under the grid
+        return None, None, "contam probe"
     if parts[0] == "v9":              # design v9 gate (CPU): one line under the grid
         return None, None, "gate"
     if parts[0] == "teacher":         # design v13 teacher-only evaluation: one line under the grid
@@ -789,13 +811,21 @@ def grid_lines(model, width):
         lines.append("   v7 learning-rate choice on S0  " + paint(text, style))
         for k, v in cell_counts(text).items():
             drawn[k] += v
+    for col, label in (("config select", "v15 tuning: configuration choice on S0"),
+                       ("contam probe", "v15 contamination probe (base students)")):
+        alone = [r for r in records if r["col"] == col]
+        if alone:
+            text, style = grid_cell(alone)
+            lines.append(f"   {label}  " + paint(text, style))
+            for k, v in cell_counts(text).items():
+                drawn[k] += v
     gate = [r for r in records if r["col"] == "gate"]
     if gate:
         text, style = grid_cell(gate)
         lines.append("   v9 English-SFT check (gate)  " + paint(text, style))
         for k, v in cell_counts(text).items():
             drawn[k] += v
-    for design in ("v13", "v14"):   # teacher-only evaluations, one line per design
+    for design in ("v13", "v14", "v15"):   # teacher-only evaluations, one line per design
         alone = [r for r in records if r["col"] == "teacher eval" and r["block"].startswith(design)]
         if alone:
             text, style = grid_cell(alone)
@@ -1182,7 +1212,8 @@ def experiments(recs):
 
 
 UNIT = "one experiment run"
-SOLO_BLOCKS = ("v13-teacher", "v13-probe", "v14-teacher", "v14-temp")   # evaluation-only blocks (grid.V13_SOLO, V14_SOLO)
+SOLO_BLOCKS = ("v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam")   # evaluation-only blocks
+# (grid.V13_SOLO, V14_SOLO, V15_SOLO)
 
 
 def compact(model, *, root=None, width=None):

@@ -379,7 +379,11 @@ class Unit:
         for j, item in enumerate(candidates):
             sub = dict(spec, item=item, cycle=spec.get("cycle", 0) + 1000 * j)
             problem, prompt, samples = self.rollouts(sub)
-            rewards = [s["score"][key] for s in samples]
+            if key == "random":   # design v15: a reward that does not depend on the response (Bernoulli 0.5, seeded)
+                rewards = [int(stable_seed(self.plan["seed"], "random-reward", sub["unit"], item, sub["cycle"], k)
+                               % 2) for k in range(len(samples))]
+            else:
+                rewards = [s["score"][key] for s in samples]
             tries.append({"item": item, "rewards": rewards,
                           **({"strict_rewards": [s["score"]["strict"] for s in samples]} if key != "strict" else {}),
                           **self._common(samples)})

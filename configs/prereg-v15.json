@@ -1,0 +1,93 @@
+{
+ "name": "prereg-v15",
+ "date": "2026-12-19",
+ "design": "docs/V15-DOMAIN-TEACHER-DESIGN-2026-12-19.md (paper repository opd-multilingual-acl2027)",
+ "design_sha256": "82018e2ea05a9f72e6826201ba25832ba6c797de8d2d1327f026482ed3c9f17a",
+ "registered_before_any_run": true,
+ "after": "the v3-v14 designs are registered and their task ids, plans and analyses are fixed; the manuscript answers the question 'why not distil from domain-specific teachers' with H23 (student values follow the teacher, correlations across the five grid teachers) and a cost argument without numbers; no v15 task has run",
+ "question": "does reverse-KL OPD from a domain teacher (the OPD teacher itself trained by RLVR on the unit) move the student's answer-line share and reasoning language with the teacher, and is its accuracy above RLVR at the student's GPU time and below RLVR at the student's plus the teacher's GPU time",
+ "scope": "teacher Qwen3-8B, students Qwen3-0.6B and 1.7B, units mgsm-bn, algebra, mbpp, new seeds 661-731 (own 30B-A3B targets and handoffs), 16 (student, seed) clusters",
+ "arms": {
+  "teacher-rl": "rl+teacher/8b/u/s<seed>: the grid RLVR plan on the base 8B with a fresh rank-4 adapter, student prompt (= T-def), one per unit and seed, shared by both students",
+  "rkl": "opd/S/8b/T-def+rkl_sample/u/s<seed>: reverse-KL OPD from the base teacher (v4/v5 plan)",
+  "rkld": "opd/S/8b/T-def+rkl_sample+dom/u/s<seed>: the same plan from the domain teacher (base 8B plus the frozen final adapter of the teacher RLVR run)",
+  "rlgd": "rl+gpudom/S/u/s<seed>: RLVR (v6 plan, no response cap) stopped after the first update whose training GPU-seconds reach rkld's (at most 512 updates)",
+  "rlgt": "rl+gputot/S/u/s<seed>: the same RLVR stopped at rkld's plus the teacher RLVR's training GPU-seconds (at most 2048 updates); the whole teacher cost is charged to every student"
+ },
+ "tests": {
+  "common": "pair = (student, unit, seed); values in pp of the full-E_u evaluation; inference unit = (student, seed) cluster; co-primary cluster t and sign-flip (exact up to 2^20 patterns, else 100000 draws, seed 20261219); p = the larger; Holm within each family, alpha 0.05; a family has verdicts only when every registered pair and every teacher evaluation of its manipulation checks is present",
+  "transfer": {
+   "T1": "format(rkld) - format(rkl) > 0 on algebra (answer-line share); manipulation check: domain-teacher answer-line share >= base teacher + 5 pp (mean over seeds)",
+   "T2": "sign(mean teacher r change) x [r(rkld) - r(rkl)] > 0 on mgsm-bn; manipulation check: |mean teacher r change| >= 5 pp",
+   "T3": "correlation of [rkld - rkl] with [domain teacher - base teacher] (format on algebra and mbpp, r on mgsm-bn), both centered within (student, unit), > 0; p = max(permutation of teacher changes across seeds within unit, 20000 draws; cluster t and sign-flip of the centered products)",
+   "manipulation_rule": "a failed check gives the test 'no verdict (manipulation check failed)' and removes it from the Holm family; read from the teacher evaluations before any student run is read"
+  },
+  "cost": {
+   "C1": "acc(rkld) - acc(rlgd) > 0, last-number, every unit (48 pairs, 16 clusters)",
+   "C2": "acc(rlgt) - acc(rkld) > 0, last-number, every unit (48 pairs, 16 clusters)"
+  },
+  "measured_only": "strict versions of C1 and C2; acc(rkld) - acc(rkl); acc(rkl) - acc(rlgd); acc(rlgt) - acc(rlgd); every property of every end point by unit and student; teacher values; GPU stops against their targets and the rlgt runs that used 2048 updates before the target"
+ },
+ "queue": "the v15 tasks sit after the last v14 task and before the first v11 task (grid.build_queue): seed setup, start evaluations, base teacher evaluations (the v13 tasks are reused), teacher RLVR with its domain-teacher evaluation, rkl, rkld, rlgd, rlgt, then the additions: recommended-decoding evaluations, contamination probe, setup of the new Qwen3 seeds, random reward, tuning search and confirmation, other families, long budget; v3-v14 tasks and plans are unchanged (tests_grid/test_v15.py)",
+ "cost": "v15 total 2202 tasks, 1008.6 planned GPU-hours: domain teacher 568 / 305.6, decoding 432 / 183.0, new Qwen3 seed setup 136 / 33.3, random reward 96 / 30.3, contamination 6 / 0.4, tuning 708 / 249.6, other families 160 / 112.5, long budget 96 / 93.7 (grid planning formula)",
+ "recording": "adapters every 25 updates on every v15 training run (v6 rule); no held-out curve registered; runs-grid/analysis/v15-records.jsonl with teacher evaluations as series teacher_eval; checked: every update, kept adapters with sha256, every GPU stop read from its own source runs, every rkld run used the final adapter of its teacher run",
+ "v14_unchanged": {
+  "code": "171639e (origin/main before v15)",
+  "configs": "configs/v4.json ... configs/v14.json",
+  "rule": "tests_grid/test_v15.py v14_fingerprint: the v3-v14 queue (ids, params, deps, order), every v3-v14 training plan (handoffs excluded, start adapters faked, the GPU-time stops of v10 and v14 built from stubs) and the v3-v13 registered analyses on synthetic records; computed with the code before v15 on configs v4-v14, and with the v15 code on configs v4-v15 with the v15 tasks left out of the hashed queue and plans (their synthetic records present)",
+  "fingerprint": {
+   "analyses": {
+    "v10": "d570dbf02361d6fbf38b737a6f2f5db0954ff85bf8ae6bb9023b9d9456942ca3",
+    "v11": "e29dbad7e12fa57eef1185d64b470a32f2e69ee93cea9f82829f7cb9329a3ed5",
+    "v12": "2d7cbe02667c9bdae2a5bf6085d8a4200e8994cfcb8d4f4a905dd2f32a467705",
+    "v13": "c8644761255883c719ac126affc4384ca9ac7b36d897001556eba9be38da5228",
+    "v3": "ad8e798b03dca70ca283a1f4a8ddee885a644d7fe554c915ca55aedb27e2b2b1",
+    "v4": "4550478e2016c613a6fcf5eb54855e0af3d98cbdec9edc9bb71a8021e0a5df31",
+    "v4s": "df434dbbbaf785b748fddb07be86def25362db8126c27648e384c6f076eb1c18",
+    "v5": "fac61c0fce2329ffa7eb39568e2ec5938c35f7ef31095c5272e59b450d2b9151",
+    "v5s": "bc3470f8389682185655feceda563c1380d1a8dc20c99917edf7f99e752c74ec",
+    "v6": "b8652b57dc80c45ce24ac460e6fce7b8e2e0b66f2d342cd549b67675ccc6c783",
+    "v6s": "25a95fce066a5b64e8561087877a9eb04fa7201295a5c58abae49d091a8dad0c",
+    "v7": "3c37a4e5d74549b16d8c599af0b660c30bb5875880dc91ab2bfdfc53f42b5ea7",
+    "v8": "195d3185774c8df0495e037aee4757c70d029db3837de01dafb061c2f0689296",
+    "v9": "c343dfdb69e6b5646f953084bd75a75515098391ed080053347f2424bcdaf5a7"
+   },
+   "n_plans": 6020,
+   "plans": "fed67a42f9f19275984de69a956fd39ef288005bda3c43a0dfd18696b1ef6698",
+   "queue": "cb0fb38b20130d5966069679bea9e52f17bc9ce783ec2a85ff85e4a844c7c6f6",
+   "tasks": 19599
+  }
+ },
+ "additions": {
+  "date": "2026-12-19, before any v15 run",
+  "source": "REVIEWER-QA-2026-12-19.md section 6, items 2-5 (paper repository); design section 11",
+  "decoding": {
+   "B1": "[acc(fkl) - acc(rl)] at recommended decoding (T 0.7, top-p 0.8, top-k 20) minus the same at temperature 1 > 0; 0.6B-4B, seeds 87-127, nine grid units, finished grid adapters (108 pairs, 12 clusters)",
+   "B2": "TOST |[acc(rkl) - acc(rl)] recommended - [same] temperature 1| < 1 pp",
+   "B3": "format(rl) - format(rkl) > 0 at recommended decoding, math units (36 pairs)"
+  },
+  "scorer": {
+   "S1": "TOST |[acc_ref(rkl) - acc_ref(rl)] - [acc(rkl) - acc(rl)]| < 1 pp, last-number against the sympy-based reference checker, stored grid rows (84 pairs, 12 clusters)",
+   "S2": "[acc_ref(rkl) - acc_ref(rl)] - [strict(rkl) - strict(rl)] > 0",
+   "audit": "200 sampled disagreements written for a human check (measured only)"
+  },
+  "tuning": {
+   "K1": "TOST |[acc(opd best) - acc(rl best)] - [same, grid defaults]| < 1.5 pp; nine configurations per method ({4, 8, 16} responses per prompt x lr {3e-5, 1e-4, 3e-4}), 512 responses each, chosen on S0 at seeds 741 and 751; confirmation seeds 761-811 (36 pairs, 12 clusters)",
+   "K2": "the same with strict accuracy"
+  },
+  "reward": {
+   "D1": "r(rl+random) - r(rl) > 0 on mgsm-bn, seeds 761-811 (12 pairs)",
+   "D2": "format(rl) - format(rl+random) > 0 on algebra",
+   "contamination": "measured only: greedy continuation probe of the base students on E_u and on the U split"
+  },
+  "families": {
+   "E1": "r(rkl) - r(rl+gpu) > 0 on mgsm-bn, Qwen2.5 1.5B / 7B and OLMo 3 7B / 3.1 32B, seeds 841-871 (8 pairs)",
+   "E2": "format(rl+gpu) - format(rkl) > 0 on algebra"
+  },
+  "budget": {
+   "L1": "r(rkl) - r(rl) > 0 on mgsm-bn at 2048 responses, 0.6B and 1.7B, seeds 761-791 (8 pairs)",
+   "L2": "format(rl) - format(rkl) > 0 on algebra at 2048 responses; held-out curves measured only"
+  },
+  "rule": "each addition is its own Holm family (alpha 0.05); co-primary cluster t and sign-flip over (student, seed) clusters ((pair, seed) for E), p = the larger; verdicts only when every pair of the family is present; MDE printed with every verdict"
+ }
+}

@@ -33,10 +33,31 @@ def tokenizer_fingerprint(tokenizer):
     return backend.to_str() if backend is not None else repr(tokenizer.get_vocab())
 
 
+def truncate_logits(logits, top_k=None, top_p=None):
+    """Design v15: logits outside the top-k and outside the top-p nucleus (smallest prefix of the sorted
+    distribution whose mass reaches top_p; the most likely token always stays) set to -inf."""
+    out = logits
+    if top_k is not None and int(top_k) < out.shape[-1]:
+        kth = out.topk(int(top_k), dim=-1).values[..., -1:]
+        out = out.masked_fill(out < kth, float("-inf"))
+    if top_p is not None and float(top_p) < 1:
+        sorted_logits, order = out.sort(dim=-1, descending=True)
+        probs = sorted_logits.softmax(-1)
+        before = probs.cumsum(-1) - probs        # mass of the tokens ranked above
+        drop = before >= float(top_p)
+        drop[..., 0] = False
+        mask = torch.zeros_like(drop).scatter(-1, order, drop)
+        out = out.masked_fill(mask, float("-inf"))
+    return out
+
+
 class Runtime:
-    def __init__(self, models, settings, *, adapter_seed, load_teacher=True, load_student=True, gpus=1, frozen=None):
+    def __init__(self, models, settings, *, adapter_seed, load_teacher=True, load_student=True, gpus=1, frozen=None,
+                 teacher_frozen=None):
         """frozen: {"state": adapter state, "rank", "alpha"} of an earlier adapter kept frozen under the new one
-        (design v4 capacity arms start from the handoff adapter; see lora.FrozenLoRA)."""
+        (design v4 capacity arms start from the handoff adapter; see lora.FrozenLoRA). teacher_frozen (design v15):
+        the same for the teacher, whose base Linears get that adapter as frozen float32 buffers (the domain teacher);
+        None = the base teacher."""
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         self.models, self.settings = models, settings
@@ -84,6 +105,9 @@ class Runtime:
                 raise ValueError("teacher and student tokenizers differ; full-vocabulary OPD needs a shared tokenizer")
             self.teacher = AutoModelForCausalLM.from_pretrained(models["teacher"], local_files_only=local, dtype=dtype,
                                                                  revision=rev(models["teacher"]))
+            if teacher_frozen is not None:
+                lora.attach_frozen(self.teacher, teacher_frozen["state"], rank=teacher_frozen["rank"],
+                                   alpha=teacher_frozen["alpha"])
             self.teacher.requires_grad_(False).eval()
             self.teacher.to("cpu" if self.offload else self.teacher_device)
         eos = {self.tokenizer.eos_token_id}
@@ -167,15 +191,23 @@ class Runtime:
 
     # ------------------------------------------------------------ sampling
     @torch.no_grad()
-    def sample(self, network, prompts, seeds, *, max_new, greedy=False, batch_seqs=32, stats=False, temperature=None):
+    def sample(self, network, prompts, seeds, *, max_new, greedy=False, batch_seqs=32, stats=False, temperature=None,
+               top_p=None, top_k=None):
         """One response per (prompt, seed). Returns [{response_ids, truncated}] in input order.
         stats (design v13 probe): every row also carries entropy (mean entropy in nats of the next-token
         distribution at the produced positions), logprob (mean log-probability of the produced tokens) and top1
         (mean probability of the most likely token); the produced tokens are the same with and without stats.
         temperature (design v14 temperature probe): the logits are divided by it before sampling, and the stats are
-        those of the distribution sampled from; None (every earlier call) leaves the logits as they are."""
+        those of the distribution sampled from; None (every earlier call) leaves the logits as they are.
+        top_k / top_p (design v15 recommended decoding): after the temperature, only the k most likely tokens and the
+        smallest set of most likely tokens whose probability reaches top_p keep their logits (the others -inf); None
+        (every earlier call) truncates nothing."""
         if temperature is not None and not 0 < float(temperature):
             raise ValueError("temperature must be positive")
+        if top_p is not None and not 0 < float(top_p) <= 1:
+            raise ValueError("top_p must be in (0, 1]")
+        if top_k is not None and int(top_k) < 1:
+            raise ValueError("top_k must be at least 1")
         from transformers import DynamicCache
 
         if len(prompts) != len(seeds):
@@ -213,6 +245,8 @@ class Runtime:
                 if not torch.isfinite(logits).all():
                     raise RuntimeError("nonfinite logits during sampling")
                 drawn = logits if temperature is None else logits / float(temperature)
+                if top_k is not None or top_p is not None:
+                    drawn = truncate_logits(drawn, top_k, top_p)
                 if greedy:
                     token = drawn.argmax(-1)
                 else:

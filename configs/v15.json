@@ -1,0 +1,249 @@
+{
+ "name": "opdgrid-v15",
+ "note": "design v15 (docs/V15-DOMAIN-TEACHER-DESIGN-2026-12-19.md), merged over configs/grid.json and configs/v4-v14.json by scripts/grid/run.sh: the domain-teacher test. The manuscript (H23) reports that the answer-line share and the reasoning language of an OPD student follow its teacher, and answers the question 'why not distil from domain-specific teachers' by saying that the format part would move with the teacher but that a domain teacher is made by RLVR, whose cost the equal-GPU-time comparison leaves out. v15 tests both parts. Teacher Qwen3-8B (a grid teacher; shares the tokenizer of the students); the domain teacher of a unit and seed = the base teacher plus a rank-4 LoRA adapter trained by the grid RLVR plan on that unit's U items with the student prompt (the T-def prompt the teacher reads when it scores OPD responses), starting from a fresh adapter on the base model (no handoff); students Qwen3-0.6B and 1.7B; units mgsm-bn (language), algebra (math), mbpp (code); new seeds 661-731 with their own 30B-A3B targets and handoffs (no earlier design used them). Arms per (student, unit, seed): reverse-KL OPD (v4/v5 plan, sampled-token reverse KL) from the base teacher (rkl) and from the domain teacher (rkld); RLVR (v6 plan, no response cap) that stops at rkld's training GPU-seconds (rlgd) and at rkld's plus the teacher RLVR's training GPU-seconds (rlgt; the whole teacher cost is charged to every student that uses the teacher). The teachers are evaluated on E_u (base and every domain teacher). The v15 tasks sit after the v14 tasks and before the v11 tasks; v3-v14 task ids, plans and analyses are unchanged. Additions B-E (same day, before any run; REVIEWER-QA-2026-12-19 section 6, items 2-5), each its own Holm family and queued after the domain-teacher blocks (evaluation only first, large training last): B the finished grid end points (start, forward KL, reverse KL, RLVR; 0.6B-4B, seeds 87-127, nine units) evaluated again with the Qwen3 recommended non-thinking decoding (temperature 0.7, top-p 0.8, top-k 20), and both scorers checked against a sympy-based reference checker on the stored rows (CPU, no task); C tuning parity: RLVR group size and OPD samples per prompt {4, 8, 16} x lr {3e-5, 1e-4, 3e-4} searched the same number of times at 512 responses on the S0 split (two selection seeds), then the best of each method against the grid defaults on six confirmation seeds; D RLVR with a random reward (Bernoulli 0.5, independent of the response) against the strict reward at the same plan and responses, and a contamination probe of the base students (measured only); E reverse-KL OPD against RLVR at its GPU-seconds in two other model families (Qwen2.5 1.5B with the 7B teacher, OLMo 3 7B with the 32B teacher; own targets and handoffs at new seeds) and a 2048-response budget with held-out curves. New Qwen3 seeds 741-811 (own targets and handoffs), family seeds 841-871.",
+ "v15": {
+  "design": "docs/V15-DOMAIN-TEACHER-DESIGN-2026-12-19.md",
+  "alpha": 0.05,
+  "teacher": "Qwen/Qwen3-8B",
+  "students": [
+   "Qwen/Qwen3-0.6B",
+   "Qwen/Qwen3-1.7B"
+  ],
+  "units": {
+   "language": [
+    "mgsm-bn"
+   ],
+   "math": [
+    "algebra"
+   ],
+   "code": [
+    "mbpp"
+   ],
+   "note": "grid units: the base-teacher OPD and RLVR of the grid were measured on them, bn is where RLVR moved the reasoning most (RQ1), algebra is where the answer-line share and the scorer mattered most (RQ2), mbpp is the code unit where the grid showed no OPD-RLVR difference"
+  },
+  "seeds": [
+   661,
+   671,
+   681,
+   691,
+   701,
+   711,
+   721,
+   731
+  ],
+  "seeds_note": "new seeds (v3-v14 use 87-147, 401-471, 501-571, 581-651); per seed the grid preparation is repeated (30B-A3B targets on the F items of the nine grid units, one handoff SFT per v15 student); grid.v15_seed_tasks refuses a seed that has a handoff already. 16 (student, seed) clusters",
+  "gpu": {
+   "max_updates_student": 512,
+   "max_updates_total": 2048,
+   "note": "rlgd stops after the first update whose own training GPU-seconds reach rkld's (at most 512 updates, as v14); rlgt after the first update that reaches rkld's plus the teacher RLVR's (at most 2048 updates; a run that uses every update before the target is counted as capped in the records and the report)"
+  },
+  "manipulation_check_pp": 5.0,
+  "manipulation_note": "T1 needs the domain teachers' answer-line share on the math units to be at least 5 pp above the base teacher's (mean over seeds); T2 needs the mean teacher r change on the language units to be at least 5 pp in absolute value. Read before any student run is read; a failed check gives the test the verdict 'no verdict (manipulation check failed)' and it leaves the Holm family",
+  "record": {
+   "snapshot_every": 25,
+   "max_gap_updates": 25,
+   "curve_items": 64,
+   "curve_samples": 4,
+   "curve_classes": [
+    "budget"
+   ],
+   "note": "v6 rule for the adapters of every v15 training run (kept every 25 updates); no held-out curve is registered (no test reads one)"
+  },
+  "signflip": {
+   "exact_max": 20,
+   "draws": 100000,
+   "seed": 20261219,
+   "permutations": 20000
+  },
+  "decoding": {
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B"
+   ],
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "seeds": [
+    87,
+    97,
+    117,
+    127
+   ],
+   "points": [
+    "start",
+    "fkl",
+    "rkl",
+    "rl"
+   ],
+   "temperature": 0.7,
+   "top_p": 0.8,
+   "top_k": 20,
+   "eval_seed": 20261219,
+   "margin_pp": 1.0,
+   "note": "Qwen3 model card, non-thinking mode: temperature 0.7, top-p 0.8, top-k 20, min-p 0 (min-p 0 = no extra truncation). The temperature-1 values are the stored grid evaluations of the same adapters (eval seed of the grid); the recommended-decoding evaluations use their own sampling seed"
+  },
+  "scorer": {
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B"
+   ],
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "seeds": [
+    87,
+    97,
+    117,
+    127
+   ],
+   "units": [
+    "gsm8k",
+    "algebra",
+    "number_theory",
+    "mgsm-en",
+    "mgsm-de",
+    "mgsm-ja",
+    "mgsm-bn"
+   ],
+   "points": [
+    "rkl",
+    "rl"
+   ],
+   "margin_pp": 1.0,
+   "audit_items": 200,
+   "note": "CPU analysis of the stored grid rows (no task): the reference checker reads the final answer of a response (the answer line if any, else the last \\\\boxed{}, else the last number or math span of the last non-empty line) and accepts it when it equals the gold under sympy (numbers and simple LaTeX: \\\\frac, \\\\sqrt, \\\\pi, ^, a/b) or the Hendrycks string rule; code units are not part of it. A sample of the responses where a scorer and the reference disagree is written to an audit sheet for a human check (measured only)"
+  },
+  "contamination": {
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B"
+   ],
+   "units": [
+    "gsm8k",
+    "algebra",
+    "number_theory"
+   ],
+   "split_seed": 87,
+   "new_tokens": 32,
+   "match_tokens": 8,
+   "note": "measured only: greedy continuation of the second half of each question text by the base student, on E_u and on the U split of seed 87 (training pool items); exact = the first 8 tokens reproduced"
+  },
+  "qwen_seeds": {
+   "seeds": [
+    741,
+    751,
+    761,
+    771,
+    781,
+    791,
+    801,
+    811
+   ],
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B"
+   ],
+   "teacher": "Qwen/Qwen3-30B-A3B",
+   "note": "new seeds with their own 30B-A3B targets and handoffs for additions C, D and the long budget; 741 and 751 only for the tuning search"
+  },
+  "reward": {
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B"
+   ],
+   "units": [
+    "mgsm-bn",
+    "algebra"
+   ],
+   "seeds": [
+    761,
+    771,
+    781,
+    791,
+    801,
+    811
+   ],
+   "note": "rl (strict reward, grid plan) against rl+random (same plan, reward Bernoulli 0.5 seeded by (seed, unit, item, cycle, sample)); 12 clusters"
+  },
+  "tuning": {
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B"
+   ],
+   "units": [
+    "mgsm-bn",
+    "gsm8k",
+    "mbpp"
+   ],
+   "samples": [
+    4,
+    8,
+    16
+   ],
+   "lr": [
+    3e-05,
+    0.0001,
+    0.0003
+   ],
+   "select_seeds": [
+    741,
+    751
+   ],
+   "confirm_seeds": [
+    761,
+    771,
+    781,
+    791,
+    801,
+    811
+   ],
+   "budget_responses": 512,
+   "metric": "acc",
+   "margin_pp": 1.5,
+   "note": "each method gets the same nine configurations (responses per prompt x lr) and the same response budget per run; the choice is the highest mean S0 last-number accuracy over the two selection seeds (per student, unit and method); OPD = sampled-token reverse KL with the 30B-A3B teacher; the training GPU-seconds of the two searches are reported"
+  },
+  "family": {
+   "pairs": [
+    {
+     "student": "Qwen/Qwen2.5-1.5B-Instruct",
+     "teacher": "Qwen/Qwen2.5-7B-Instruct"
+    },
+    {
+     "student": "allenai/Olmo-3-7B-Instruct",
+     "teacher": "allenai/Olmo-3.1-32B-Instruct"
+    }
+   ],
+   "seeds": [
+    841,
+    851,
+    861,
+    871
+   ],
+   "units": [
+    "mgsm-bn",
+    "algebra"
+   ],
+   "max_updates": 512,
+   "note": "the two families the cluster's model mirror already serves (designs v9 and v11 pinned their revisions); Gemma is left out: its checkpoints are gated on the Hub and the mirror's access was not checked. Each family teacher writes the handoff targets at the new seeds (as v11 family / v9 OLMo); 8 (pair, seed) clusters"
+  },
+  "budget": {
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B"
+   ],
+   "units": [
+    "mgsm-bn",
+    "algebra"
+   ],
+   "seeds": [
+    761,
+    771,
+    781,
+    791
+   ],
+   "responses": 2048,
+   "variant": "+r2048",
+   "curve_samples": 4,
+   "curve_items": 64,
+   "note": "reverse-KL OPD (30B-A3B) and RLVR at 2048 responses (4x the grid), adapters every 25 updates, held-out curve with r and the answer-line share at every kept adapter; 8 clusters"
+  }
+ }
+}

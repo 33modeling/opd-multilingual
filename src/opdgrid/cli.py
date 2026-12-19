@@ -6,7 +6,7 @@
   queue status          per block: done / ready / waiting / failed, running tasks
   queue retry-failed    clear failure records
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
-  v4 | v5 | v6 | v7 | v8 | v9 | v10 | v11 | v12 | v13 | v14   registered analyses of designs v4-v14 (v6-v14 --records:
+  v4 | v5 | v6 | v7 | v8 | v9 | v10 | v11 | v12 | v13 | v14 | v15   registered analyses of designs v4-v15 (v6-v15 --records:
                         intermediate records export + check; v8 --existing: exploratory r of runs that already exist)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   domains               exploratory: paired differences by task and by domain, what is passed on besides accuracy,
@@ -112,6 +112,12 @@ def main(argv=None):
     v14.add_argument("--out", default=None)
     v14.add_argument("--records", action="store_true",
                      help="only export runs-grid/analysis/v14-records.jsonl and verify it (exit 1 on a problem)")
+    v15 = sub.add_parser("v15", help="design v15: registered analysis (domain teacher: reverse-KL OPD from the teacher "
+                                     "trained by RLVR on the unit against the base teacher and against RLVR at the "
+                                     "student's and at the total GPU time), records")
+    v15.add_argument("--out", default=None)
+    v15.add_argument("--records", action="store_true",
+                     help="only export runs-grid/analysis/v15-records.jsonl and verify it (exit 1 on a problem)")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -394,6 +400,25 @@ def main(argv=None):
             raise SystemExit(1)
         return
 
+    if args.command == "v15":
+        if not cfg.get("v15"):
+            raise SystemExit("this config has no v15 block (add configs/v15.json)")
+        from .v15 import records, report, write_v15
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v15(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v15 records: {check['runs']} runs, {check['finished']} finished, "
+              f"{check['teacher_evals']} teacher evaluations, {check['missing']} not finished (status missing); "
+              f"file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
     if args.command == "v14":
         if not cfg.get("v14"):
             raise SystemExit("this config has no v14 block (add configs/v14.json)")

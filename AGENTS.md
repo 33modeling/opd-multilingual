@@ -6,7 +6,7 @@ When something you see is not described here, stop and report it to the human in
 ## 1. What is being run
 
 **Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
-development (designs v3 to v14 are all part of this one queue) and the one whose `status` you watch.
+development (designs v3 to v15 are all part of this one queue) and the one whose `status` you watch.
 
 Abbreviations, once:
 - **SFT**: supervised fine-tuning on teacher-written target answers. The "handoff SFT" gives every student one common
@@ -28,7 +28,7 @@ Students are Qwen3 0.6B, 1.7B, 4B, 8B, 14B; teachers are Qwen3 1.7B, 4B, 8B, 14B
 a larger teacher, 15 OPD cells; the handoff teacher is 30B-A3B). Seeds 87, 97, 117, 127. Registered tests Q1 to Q3
 with a Holm correction at alpha 0.05.
 
-Later designs add arms to the same queue; finished earlier runs are their controls (`configs/v4.json` to `v14.json`,
+Later designs add arms to the same queue; finished earlier runs are their controls (`configs/v4.json` to `v15.json`,
 each registered in `configs/prereg-v<N>.json`): v4 reverse KL, LoRA r32, learning-rate check; v5 reverse KL in all
 15 cells; v6 RL with 128 updates, new seeds; v7 rollout length, reward term, chosen learning rate; v8 which stage
 sets the reasoning language; v9 OLMo 3 as a second model family; v10 RLVR at the GPU time of the reverse-KL run;
@@ -36,17 +36,25 @@ v11 thinking mode with long responses, the 0.6B student on new seeds 501-531, Qw
 v12 two training stages in relay (queued before v11); v13 (queued after v12 and before v11) the teachers
 themselves on the evaluation sets, greedy / sampled decoding probes of finished adapters, RLVR with the
 last-number reward, a 2048-token rollout cap on the language units, the relay for the 1.7B student, and analyses
-of stored evaluation responses (where the reasoning goes, the check of the language measure); v14 (newest, queued
+of stored evaluation responses (where the reasoning goes, the check of the language measure); v14 (queued
 after v13 and before v11) the out-of-sample test of the prescription on nine units no grid run trained on
 (MGSM th, sw, es, zh; MATH prealgebra, counting_and_probability, geometry; KodCode leetcode, taco): start
 evaluations, the teacher itself, reverse-KL OPD, RLVR that stops at the reverse-KL run's training GPU-seconds, and
 OPD then RLVR on th and sw (both stages at equal GPU-seconds; th and sw at seeds 87-127 and 581-651), plus the
 additions of the same day: new seeds 581-651 with their own targets and handoffs (block `v14-seed-setup`), temperature
 probes of finished grid adapters (`v14-temp`, evaluations only), reverse-KL OPD with the English-reasoning teacher on
-th (`v14-ten`) and RLVR with a 2048-token rollout cap on new mgsm-bn pairs (`v14-long`).
+th (`v14-ten`) and RLVR with a 2048-token rollout cap on new mgsm-bn pairs (`v14-long`); v15 (newest, queued after
+v14 and before v11) the domain-teacher test: the 8B teacher trained by RLVR on mgsm-bn, algebra and mbpp
+(`v15-teacher-rl`, one per unit and seed, evaluated on E_u in `v15-teacher`), reverse-KL OPD of the 0.6B and 1.7B
+students from the base and from that domain teacher (`v15-rkl`, `v15-rkld`), and RLVR stopped at the domain OPD run's
+training GPU-seconds (`v15-rlgd`) and at that plus the teacher RLVR's (`v15-rlgt`), new seeds 661-731 with their own
+targets and handoffs (`v15-seed-setup`); plus, as separate test families, the grid end points evaluated again with the
+Qwen3 recommended decoding (`v15-decode`) and both scorers checked against a reference checker, tuning parity of the
+two methods (`v15-tune-select`, `v15-tune`), RLVR with a random reward (`v15-reward`) and a contamination probe
+(`v15-contam`), Qwen2.5 and OLMo pairs (`v15-family`) and a 2048-response budget with curves (`v15-long`).
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
-(`grid.json`, `v4.json` ... `v14.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
+(`grid.json`, `v4.json` ... `v15.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
 points; secondary: strict pass@1 and pass@16. A status screen is not a result. Smoke outputs are not results.
 
 Other experiment families in this checkout (earlier studies, kept unchanged to reproduce earlier results):
@@ -327,7 +335,7 @@ How (CPU only, starts nothing on GPUs, safe to repeat; never two at the same tim
    print the whole file.
 3. Send, in this order: the first line of the file (time, host, code); the box lines of its `== status` part; from
    `== analysis` every registered hypothesis line with its estimate, interval or p-value and its verdict word, per
-   design (v3 to v14) that has finished runs; the tables by task and by domain only when asked (they are marked
+   design (v3 to v15) that has finished runs; the tables by task and by domain only when asked (they are marked
    exploratory in the file: keep that word).
 
 Rules for the results you send:
