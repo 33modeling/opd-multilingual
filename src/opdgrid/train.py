@@ -38,6 +38,7 @@ rollout tag draw from the same seeds (the first update of an OPD and an RL arm s
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import time
 
@@ -63,7 +64,7 @@ def rollout_seeds(seed, tag, item, unit, cycle, samples):
 def save_adapter(path, runtime, extra=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")   # two writers never share a temporary file
     torch.save({"adapter": lora.adapter_state(runtime.student), "policy_hash": runtime.policy_hash(),
                 **(extra or {})}, tmp)
     tmp.replace(path)
@@ -88,8 +89,9 @@ def start_adapter(runtime, plan):
 
 
 class Unit:
-    def __init__(self, runtime, dataset, plan, out_dir, *, executor=None, identifier=None):
+    def __init__(self, runtime, dataset, plan, out_dir, *, executor=None, identifier=None, guard=None):
         self.runtime, self.dataset, self.plan = runtime, dataset, plan
+        self.guard = guard   # true once the task's lease was taken over: stop without writing results (not in plan)
         self.out = Path(out_dir)
         self.executor, self.identifier = executor, identifier
         self.plan_hash = sha256_json(plan)
@@ -146,6 +148,7 @@ class Unit:
             if gpu_budget and self._gpu_seconds(rows) >= gpu_budget["target_gpu_seconds"]:
                 break
             row = self.step(optimizer, step, steps[step], budget_left=left)
+            self._check_guard()
             row["step"] = step
             rows.append(row)
             step += 1
@@ -161,6 +164,7 @@ class Unit:
             if step % every == 0 or step == len(steps):
                 write_jsonl(self.out / "updates.jsonl", rows)
                 self._checkpoint(optimizer, step)
+        self._check_guard()
         write_jsonl(self.out / "updates.jsonl", rows)
         sha = save_adapter(self.out / "adapter.pt", runtime, {"plan_hash": self.plan_hash})
         summary = {"kind": self.plan["kind"], "updates": len(rows), "scheduled_updates": len(steps),
@@ -200,10 +204,16 @@ class Unit:
                                      "spent_gpu_seconds": round(spent, 3),
                                      "reached": spent >= gpu_budget["target_gpu_seconds"],
                                      "capped": spent < gpu_budget["target_gpu_seconds"]}
+        self._check_guard()
         write_json(complete, summary)
         for name in ("latest.pt", "latest.json", "latest.next.json"):
             (self.out / name).unlink(missing_ok=True)
         return summary
+
+    def _check_guard(self):
+        guard = getattr(self, "guard", None)   # subclasses that skip __init__ have none
+        if guard is not None and guard():
+            raise RuntimeError(f"{self.out}: lease taken over by another worker; this run stops without results")
 
     def _gpu_seconds(self, rows):
         """Training GPU-seconds of this run so far (design v14 gpu_budget): summed update seconds x its GPUs."""
@@ -224,7 +234,7 @@ class Unit:
 
     def _checkpoint(self, optimizer, step):
         path = self.out / "latest.pt"
-        tmp = path.with_name("latest.pt.tmp")
+        tmp = path.with_name(f"latest.pt.tmp{os.getpid()}")
         torch.save({"adapter": lora.adapter_state(self.runtime.student), "optimizer": optimizer.state_dict(),
                     "step": step}, tmp)
         meta = {"step": step, "sha256": sha256_file(tmp), "plan_hash": self.plan_hash,

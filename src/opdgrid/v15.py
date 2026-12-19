@@ -489,10 +489,13 @@ def _sym(text):
     import re as _re
     import sympy
     t = str(text).strip().strip("$").replace("\\left", "").replace("\\right", "").replace("\\!", "")
+    t = _re.sub(r"(?<=\d)(?:,|\{,\})(?=\d{3}(?!\d))", "", t)   # thousands separators only
+    if "," in t:   # ordered pairs, intervals, lists of roots: not one value
+        return None
     t = _re.sub(r"\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}", r"((\1)/(\2))", t)
     t = _re.sub(r"\\sqrt\{([^{}]*)\}", r"sqrt(\1)", t)
     t = t.replace("\\pi", "pi").replace("\\cdot", "*").replace("\\times", "*").replace("^", "**").replace("{", "(") \
-        .replace("}", ")").replace(",", "")
+        .replace("}", ")")
     t = _re.sub(r"^[a-zA-Z]\s*=\s*", "", t)
     if not _re.fullmatch(r"[0-9a-z+\-*/(). ]+", t) or _re.search(r"[a-oq-rt-z]", t.replace("sqrt", "").replace("pi", "")):
         return None
@@ -516,22 +519,47 @@ def reference_answer(text):
     return (last_expression(lines[-1]) if lines else None) or last_expression(text)
 
 
+def _mgsm_reference_correct(text, gold):
+    """MGSM units: the number rules of the MGSM scorer (native digits, separators, both readings of "1.000" and "2,5"):
+    the first number of the answer line, else the last number of the last \\boxed{}, else of the last non-empty line,
+    else of the whole text."""
+    from .tasks import mgsm_scoring as M
+    from .tasks.mc_scoring import last_boxed, marker_line
+    try:
+        g = M.parse_gold(gold)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return False
+    line = marker_line(text)
+    if line:
+        for match in M.NUMBER_RE.finditer(M.normalize(line)):
+            values = M.readings(match.group())
+            if values:
+                return M._judge(values, g)[0]
+        return False
+    box = last_boxed(text)
+    lines = [x for x in text.splitlines() if x.strip()]
+    for source in ([box] if box is not None else []) + lines[-1:] + [text]:
+        _, values = M.last_number(M.normalize(source))
+        if values:
+            return M._judge(values, g)[0]
+    return False
+
+
 def reference_correct(text, gold, unit):
     """Reference checker (design v15 addition B): the final answer equals the gold under the Hendrycks string rule
     (math units), by value within 1e-4 (gsm8k, MGSM; native digits read), or under sympy."""
     from .tasks import mgsm_scoring
     from .tasks.mc_scoring import clean_answer, math_equal
+    if unit.startswith("mgsm-"):
+        return _mgsm_reference_correct(text, gold)
     ans = reference_answer(text)
     if ans is None:
         return False
-    if unit.startswith("mgsm-") or unit == "gsm8k":
-        norm = mgsm_scoring.normalize(ans)
-        nums = [x for x in __import__("re").findall(r"-?\d+(?:\.\d+)?", norm)]
+    if unit == "gsm8k":   # first number of the answer (thousands commas, "$", "%" ignored), within 1e-4
         try:
-            g = float(mgsm_scoring.parse_gold(gold)) if unit.startswith("mgsm-") else float(str(gold).replace(",", ""))
-        except (TypeError, ValueError):
+            return math_equal(ans, gold, unit)
+        except (TypeError, ValueError, ZeroDivisionError):
             return False
-        return any(abs(float(x) - g) <= 1e-4 for x in nums[-1:])
     if math_equal(ans, gold, unit):
         return True
     a, b = _sym(clean_answer(ans)), _sym(gold)

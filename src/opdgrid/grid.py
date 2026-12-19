@@ -2726,6 +2726,7 @@ def v15_more_tasks(ctx, ids, new):
                                                 **({"objective": "rkl_sample"} if method == "opd" else {})))
                                 out.append(task(new(f"{id}/dev"), "v15-tune-select", "eval", deps=[id], student=s,
                                                 adapter=id, unit=u, samples=E["samples"], split="dev",
+                                                dev_exclude_seeds=[int(x) for x in C["select_seeds"]],
                                                 hours=ev_hours(s, u)))
                                 devs.append(f"{id}/dev")
                             configs.append({"samples": int(g), "lr": float(lr), "dev": devs})
@@ -3301,7 +3302,9 @@ def run_train(ctx, t, out):
     runtime = ctx.runtime(student=p["student"], teacher=p.get("teacher") if p["plan"] == "opd" else None,
                           gpus=t["gpus"], lora=p.get("lora"), frozen=p.get("frozen"),
                           thinking=p.get("thinking", False), **extra)
-    return Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier).run()
+    lease = getattr(ctx, "lease", None)   # a run whose lease was taken over stops before writing COMPLETE.json
+    return Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier,
+                guard=(lambda: lease.lost) if lease is not None else None).run()
 
 
 def curve_points(complete):
@@ -3370,7 +3373,10 @@ def run_eval(ctx, t, out):
         complete = dict(complete, final_policy_hash=snap["policy_hash"])
     else:
         load_adapter(complete["adapter"], runtime, sha256=complete["adapter_sha256"])
-    if p.get("split") == "dev":   # design v7 learning-rate choice: the fixed S0 split, not E_u
+    if p.get("split") == "dev" and p.get("dev_exclude_seeds"):   # design v15 tuning: F/U of its selection seeds
+        problems = ctx.dataset.dev_problems(p["unit"], exclude_seeds=p["dev_exclude_seeds"],
+                                            units=list(ctx.cfg["grid"]["units"]))
+    elif p.get("split") == "dev":   # design v7 learning-rate choice: the fixed S0 split, not E_u
         problems = v7_dev_problems(ctx, p["unit"])
     else:
         problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
