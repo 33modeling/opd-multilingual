@@ -37,6 +37,16 @@ params from_base: a fresh adapter on the base model, no handoff), reverse-KL OPD
 teacher_adapter: the id of the finished teacher run, whose adapter stays frozen on the teacher), the teacher with its
 adapter on E_u, and RLVR stopped at the summed GPU-seconds of several finished runs (gpu_budget with "sources"). Its
 tasks sit after the v14 tasks and before the v11 tasks.
+Design v16 adds RLVR with the language-checking reward (rl+lang/S/u/s<seed>, params reward "strict+lang": strict-
+correct and the reasoning in the question language; controls are the finished grid RLVR and reverse-KL runs) and
+evaluations of finished grid end points with a longer token limit (<end point evaluation id>/max<N>, params max_new;
+same items, samples and sampling seed as the grid evaluation). A third part (code properties) reads stored
+evaluation responses and has no task. Part D (blocks v16-order-*) starts RLVR from other checkpoints than the handoff:
+rl+after-fkl, rl+after-rkl_sample-<teacher>, rl+after-sft2 (from handoff+sft2/S/s<seed>, a second SFT stage: plan
+"handoff" with params start, sft_stage and updates) and the 2048-response runs rl+r2048 and rl+r2048+after-rkl_sample
+with held-out curves. Part E (blocks v16-confirm-*) repeats RLVR, reverse-KL OPD and both two-stage orders with the
+grid plans at the seeds of the v14 seed setup (v16_confirm_plan). The v16 tasks sit after the v13 tasks and before the
+v14 tasks; the part E tasks wait for the v14 handoffs through their dependencies.
 
 GPUs: a task needs 2 GPUs when 2 bytes x (student + teacher parameters) exceeds runtime.one_gpu_limit_gb (training
 only); its worker must see two devices (student on the first, teacher on the second). A worker takes tasks that fit
@@ -52,7 +62,7 @@ import shutil
 import time
 
 from .data import Dataset
-from .util import length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
+from .util import domain_of, length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
 
 PAIR = "grid"
 
@@ -368,7 +378,24 @@ def build_queue(ctx):
     both = {t["id"] for t in v15} & {t["id"] for t in v11}
     if both:
         raise ValueError(f"v15 and v11 both add {sorted(both)[:3]}")
-    return out + v12 + v13 + v14 + v15 + v11
+    # design v16 sits right after v13 and before v14 (it is small and needs only finished v3-v5 runs). v14, v15 and
+    # v11 are built from the same ids as before v16 existed (the v16 ids are not passed to them), so their tasks are
+    # unchanged; v16 shares no id with them
+    # part E of v16 (confirmation on new seeds) starts from handoffs of the v14 seed setup: its tasks sit with the
+    # other v16 tasks and wait for those handoffs through their dependencies (no v14 task moves); `others` is read
+    # only to find the tasks it reuses and to refuse a (student, unit, seed) that already has an RLVR or relay run
+    v16 = v16_tasks(ctx, have | {t["id"] for t in v12} | {t["id"] for t in v13}, others=out + v12 + v13 + v14 + v15 + v11)
+    both = {t["id"] for t in v16} & ({t["id"] for t in v14} | {t["id"] for t in v15} | {t["id"] for t in v11})
+    if both:
+        raise ValueError(f"v16 and a later block both add {sorted(both)[:3]}")
+    out = out + v12 + v13 + v16 + v14 + v15 + v11
+    if v16 or (cfg.get("v16") or {}).get("code"):   # the stored evaluations the v16 code analysis reads (no task)
+        ids = {t["id"] for t in out}
+        for x in v16_code_pairs(cfg):
+            for need in (x["rkl"], x["rl"]):
+                if need not in ids:
+                    raise ValueError(f"v16.code: {need} is not in the queue (the analysis reads finished runs)")
+    return out
 
 
 # ================================================================ design v4 (docs/DESIGN-v4-reverse-kl-2026-11-30.md)
@@ -2784,6 +2811,496 @@ def v15_more_tasks(ctx, ids, new):
     return out
 
 
+# ================================================================ design v16 (configs/prereg-v16.json)
+V16_SOLO = ("v16-evallong",)   # evaluation-only block: every task is its own experiment (status)
+V16_POINTS = ("start", "fkl", "rkl", "rl")
+
+
+def script_language_unit(unit):
+    """True for an MGSM unit whose target-language ratio r is the script rule of tasks.langid (share of
+    question-script characters; ru, zh, ja, th, bn), which needs no language-identifier model."""
+    from .util import NON_LATIN
+    return unit.startswith("mgsm-") and unit.split("-", 1)[1] in NON_LATIN
+
+
+def v16_point_ids(student, teacher, unit, seed):
+    """{point: (adapter task, stored grid evaluation)} of the grid end points of one student, unit and seed: start =
+    the handoff, fkl = opd/S/T/T-def, rkl = opd/S/T/T-def+rkl_sample, rl = rl/S."""
+    s, T = tag(student), tag(teacher)
+    fkl = f"opd/{s}/{T}/T-def/{unit}/s{seed}"
+    rkl = v4_arm_id("opd", student, teacher, unit, seed, objective="rkl_sample")
+    rl = v4_arm_id("rl", student, None, unit, seed)
+    return {"start": (f"handoff/{s}/s{seed}", f"start/{s}/s{seed}/{unit}"), "fkl": (fkl, f"{fkl}/eval"),
+            "rkl": (rkl, f"{rkl}/eval"), "rl": (rl, f"{rl}/eval")}
+
+
+def v16_runs(cfg):
+    """Block v16-lang: [{block, method, student, teacher, unit, seed, start, variant, reward, control, rkl, id,
+    language}]. rl+lang/S/u/s<seed> = the grid RLVR plan with reward "strict+lang"; control = the finished grid RLVR
+    run rl/S/u/s<seed>, rkl = the finished grid reverse-KL OPD run with the v16 teacher (neither is trained again)."""
+    V = cfg.get("v16") or {}
+    W = V.get("language_reward")
+    if not W:
+        return []
+    from .tasks.langid import MATCH_THRESHOLD
+    if W["reward"] != "strict+lang" or not W.get("variant"):
+        raise ValueError("v16.language_reward: reward must be 'strict+lang' and the variant not empty")
+    if float(W["min_r"]) != MATCH_THRESHOLD:
+        raise ValueError(f"v16.language_reward.min_r must be {MATCH_THRESHOLD} (the match threshold of the "
+                         "language measure the evaluation uses)")
+    T, out = V["teacher"], []
+    for s in W["students"]:
+        if model_size(T) <= model_size(s):
+            raise ValueError(f"v16: teacher {T} is not larger than {s}")
+        for u in W["units"]:
+            if u not in cfg["grid"]["units"]:
+                raise ValueError(f"v16.language_reward: {u} is not a grid unit")
+            if not script_language_unit(u):
+                raise ValueError(f"v16.language_reward: r of {u} is not the script rule (it would need a "
+                                 "language-identifier model at training time)")
+            for seed in W["seeds"]:
+                pts = v16_point_ids(s, T, u, seed)
+                out.append({"block": "v16-lang", "method": "rl", "objective": None, "student": s, "teacher": None,
+                            "unit": u, "seed": seed, "start": pts["start"][0], "variant": W["variant"],
+                            "reward": W["reward"], "control": pts["rl"][0], "rkl": pts["rkl"][0], "language": True,
+                            "id": v4_arm_id("rl", s, None, u, seed, variant=W["variant"])})
+    return out
+
+
+def v16_long_evals(cfg):
+    """Block v16-evallong: [{id, point, student, unit, seed, adapter, base, max_new}], one evaluation per finished
+    grid end point with the token limit eval_limit.max_new instead of the unit's grid limit; id = <stored grid
+    evaluation id>/max<N>, base = that stored evaluation (the same adapter at the grid limit)."""
+    V = cfg.get("v16") or {}
+    B = V.get("eval_limit")
+    if not B:
+        return []
+    T, cap, out = V["teacher"], int(B["max_new"]), []
+    for s in B["students"]:
+        if model_size(T) <= model_size(s):
+            raise ValueError(f"v16: teacher {T} is not larger than {s}")
+        for u in B["units"]:
+            if u not in cfg["grid"]["units"]:
+                raise ValueError(f"v16.eval_limit: {u} is not a grid unit")
+            if cap <= max_new(cfg, "eval", u):
+                raise ValueError(f"v16.eval_limit.max_new {cap} is not above the grid evaluation limit of {u} "
+                                 f"({max_new(cfg, 'eval', u)})")
+            for seed in B["seeds"]:
+                pts = v16_point_ids(s, T, u, seed)
+                for point in B["points"]:
+                    if point not in V16_POINTS:
+                        raise ValueError(f"v16.eval_limit.points: {point!r}")
+                    adapter, base = pts[point]
+                    out.append({"id": f"{base}/max{cap}", "point": point, "student": s, "unit": u, "seed": seed,
+                                "adapter": adapter, "base": base, "max_new": cap})
+    return out
+
+
+def v16_code_pairs(cfg):
+    """Part C (no task): [{key: (student tag, unit, seed), group, student, unit, seed, rkl, rl}], the stored final
+    evaluations of reverse-KL OPD (v16 teacher) and of RLVR the code-property analysis compares. group "grid": RLVR =
+    rl/S/u/s<seed>; group "v14": RLVR = rl+gpu/S/u/s<seed> (rl_variant of the group)."""
+    V = cfg.get("v16") or {}
+    C = V.get("code")
+    if not C:
+        return []
+    T, out, seen = V["teacher"], [], set()
+    for group in ("grid", "v14"):
+        G = C.get(group)
+        if not G:
+            continue
+        for s in G["students"]:
+            if model_size(T) <= model_size(s):
+                raise ValueError(f"v16.code: teacher {T} is not larger than {s}")
+            for u in G["units"]:
+                if domain_of(u) != "code":
+                    raise ValueError(f"v16.code.{group}.units: {u} is not a code unit")
+                for seed in G["seeds"]:
+                    key = (tag(s), u, seed)
+                    if key in seen:
+                        raise ValueError(f"v16.code: {key} is listed twice")
+                    seen.add(key)
+                    out.append({"key": key, "group": group, "student": s, "unit": u, "seed": seed,
+                                "rkl": v4_arm_id("opd", s, T, u, seed, objective="rkl_sample") + "/eval",
+                                "rl": v4_arm_id("rl", s, None, u, seed, variant=G.get("rl_variant") or "") + "/eval"})
+    return out
+
+
+V16_ORDER_ARMS = ("loss", "teacher", "sft", "usft", "len-sft", "len-rkl")
+
+
+def v16_usft_id(student, unit, seed):
+    """The second SFT stage on one unit's targets only: handoff+sft2-<language>/S/s<seed> (MGSM units)."""
+    return f"handoff+sft2-{unit.split('-', 1)[1]}/{tag(student)}/s{seed}"
+
+
+def v16_sft2_id(student, seed):
+    return f"handoff+sft2/{tag(student)}/s{seed}"
+
+
+def v16_order_runs(cfg):
+    """Part D (blocks v16-order-*): RLVR started from another checkpoint than the handoff, as a list of dicts {arm,
+    block, id, method, objective, variant, student, teacher, unit, seed, start (adapter task), start_eval, first,
+    responses, cycle_offset, curve, language}. The RLVR stage is the design v12 second-stage plan (grid RLVR plan, 512
+    responses, the same U items counted as the next pass, new optimizer) unless stated:
+      loss     rl+after-fkl/S/u/s<seed>              from the finished forward-KL OPD run (v16 teacher)
+      teacher  rl+after-rkl_sample-<t>/S/u/s<seed>   from the finished reverse-KL OPD run with teacher t (order.teacher)
+      sft      rl+after-sft2/S/u/s<seed>             from handoff+sft2/S/s<seed> (the second SFT stage, v16_sft2_runs)
+      usft     rl+after-sft2u/S/u/s<seed>            from handoff+sft2-<language>/S/s<seed> (the second SFT stage on
+                                                     the targets of unit u only, v16_usft_runs)
+      len-sft  rl+r<N>/S/u/s<seed>                   the grid RLVR plan from the handoff with N responses
+      len-rkl  rl+r<N>+after-rkl_sample/S/u/s<seed>  the second-stage plan from the finished reverse-KL OPD run (v16
+                                                     teacher) with N responses
+    start_eval = the full-E_u evaluation of the start checkpoint (r of the start)."""
+    V = cfg.get("v16") or {}
+    D = V.get("order")
+    if not D:
+        return []
+    T, out = V["teacher"], []
+    T2 = (D.get("teacher") or {}).get("teacher")
+    L = D.get("length") or {}
+    sft = D.get("more_sft") or {}
+
+    def add(arm, block, s, u, seed, variant, start, start_eval, first, responses=None, cycle_offset=1, curve=False):
+        out.append({"arm": arm, "block": block, "method": "rl", "objective": None, "teacher": None, "student": s,
+                    "unit": u, "seed": seed, "variant": variant, "start": start, "start_eval": start_eval,
+                    "first": first, "responses": responses, "cycle_offset": cycle_offset, "curve": curve,
+                    "language": u.startswith("mgsm-"), "id": v4_arm_id("rl", s, None, u, seed, variant=variant)})
+    for s in D["students"]:
+        for t in (T, T2):
+            if t and model_size(t) <= model_size(s):
+                raise ValueError(f"v16.order: teacher {t} is not larger than {s}")
+        for u in D["units"]:
+            if u not in cfg["grid"]["units"]:
+                raise ValueError(f"v16.order: {u} is not a grid unit")
+            for seed in D["seeds"]:
+                pts = v16_point_ids(s, T, u, seed)
+                if D.get("loss"):
+                    add("loss", "v16-order-loss", s, u, seed, "+after-fkl", pts["fkl"][0], pts["fkl"][1], "fkl")
+                if T2:
+                    rkl2 = v4_arm_id("opd", s, T2, u, seed, objective="rkl_sample")
+                    add("teacher", "v16-order-teacher", s, u, seed, f"+after-rkl_sample-{tag(T2)}", rkl2,
+                        f"{rkl2}/eval", f"rkl_sample-{tag(T2)}")
+                if sft:
+                    add("sft", "v16-order-sft", s, u, seed, "+after-sft2", v16_sft2_id(s, seed),
+                        f"start+sft2/{tag(s)}/s{seed}/{u}", "sft2")
+                if D.get("unit_sft") is not None:
+                    hu = v16_usft_id(s, u, seed)
+                    add("usft", "v16-order-usft", s, u, seed, "+after-sft2u", hu,
+                        f"{hu.replace('handoff+', 'start+', 1)}/{u}", "sft2u")
+    for s in L.get("students") or []:
+        if s not in D["students"]:
+            raise ValueError(f"v16.order.length: {s} is not an order student")
+        for u in L["units"]:
+            if u not in D["units"]:
+                raise ValueError(f"v16.order.length: {u} is not an order unit")
+            for seed in D["seeds"]:
+                pts = v16_point_ids(s, T, u, seed)
+                n, v = int(L["responses"]), L["variant"]
+                add("len-sft", "v16-order-length", s, u, seed, v, pts["start"][0], pts["start"][1], None,
+                    responses=n, cycle_offset=0, curve=True)
+                add("len-rkl", "v16-order-length", s, u, seed, f"{v}+after-rkl_sample", pts["rkl"][0], pts["rkl"][1],
+                    "rkl_sample", responses=n, curve=True)
+    return out
+
+
+def v16_sft2_runs(cfg):
+    """Part D-c: the second SFT stage, one per student and seed: [{id, student, seed, start (the handoff), updates,
+    evals: {unit: start evaluation id}}]. handoff+sft2/S/s<seed> starts from the handoff adapter and continues the
+    handoff's target sequence (same targets, same order) with a new optimizer for more_sft.updates optimizer updates
+    of the handoff batch."""
+    V = cfg.get("v16") or {}
+    D = V.get("order") or {}
+    M = D.get("more_sft")
+    if not M:
+        return []
+    return [{"id": v16_sft2_id(s, seed), "student": s, "seed": seed, "start": f"handoff/{tag(s)}/s{seed}",
+             "updates": int(M["updates"]),
+             "evals": {u: f"start+sft2/{tag(s)}/s{seed}/{u}" for u in D["units"]}}
+            for s in D["students"] for seed in D["seeds"]]
+
+
+def v16_usft_runs(cfg):
+    """Part D-e: the second SFT stage on the question-language unit only, one per student, unit and seed: [{id,
+    student, unit, seed, start (the handoff), updates, evals: {unit: start evaluation id}}]. The plan of the mixed
+    second stage (v16_sft2_runs: handoff settings, new optimizer, the same number of optimizer updates) with one
+    change: the targets are the handoff teacher's verified targets of that unit alone (targets/<teacher>/<unit>/
+    s<seed>, the handoff's own source), in the handoff's order for the unit from its first target, cycled."""
+    V = cfg.get("v16") or {}
+    D = V.get("order") or {}
+    if D.get("unit_sft") is None:
+        return []
+    if not D.get("more_sft"):
+        raise ValueError("v16.order.unit_sft needs order.more_sft (it has the same number of updates)")
+    out = []
+    for s in D["students"]:
+        for u in D["units"]:
+            if not u.startswith("mgsm-"):
+                raise ValueError(f"v16.order.unit_sft: {u} is not an MGSM unit")
+            for seed in D["seeds"]:
+                id = v16_usft_id(s, u, seed)
+                out.append({"id": id, "student": s, "unit": u, "seed": seed, "start": f"handoff/{tag(s)}/s{seed}",
+                            "updates": int(D["more_sft"]["updates"]),
+                            "evals": {u: f"{id.replace('handoff+', 'start+', 1)}/{u}"}})
+    return out
+
+
+def v16_order_controls(cfg):
+    """Part D controls, never trained by v16: per (student, unit, seed) of the order arms the finished grid RLVR run
+    with the handoff's start evaluation (d after SFT) and the design v12 / v13 relay run rl+after-rkl_sample with the
+    evaluation of its start, the reverse-KL OPD run of the v16 teacher (d after rkl)."""
+    V = cfg.get("v16") or {}
+    D = V.get("order")
+    if not D:
+        return []
+    out = []
+    for s in D["students"]:
+        for u in D["units"]:
+            for seed in D["seeds"]:
+                pts = v16_point_ids(s, V["teacher"], u, seed)
+                relay = v4_arm_id("rl", s, None, u, seed, variant="+after-rkl_sample")
+                out.append({"key": (tag(s), u, seed), "student": s, "unit": u, "seed": seed,
+                            "sft": {"run": pts["rl"][0], "eval": pts["rl"][1], "start": pts["start"][0],
+                                    "start_eval": pts["start"][1]},
+                            "rkl": {"run": relay, "eval": f"{relay}/eval", "start": pts["rkl"][0],
+                                    "start_eval": pts["rkl"][1]}})
+    return out
+
+
+def v16_confirm_plan(cfg, others):
+    """Part E (blocks v16-confirm-*), the registered confirmation of the order contrast on seeds no RLVR or relay
+    result exists for. Per cell (student, unit, seed) the grid plans (512 responses) from the handoff of that seed,
+    which another design's seed setup trains (never a new handoff):
+      start   start/S/s<seed>/u                                  the handoff on E_u
+      rl      rl/S/u/s<seed>                                     grid RLVR plan
+      rkl     opd/S/T/T-def+rkl_sample/u/s<seed>                 grid reverse-KL OPD plan (T = the v16 teacher)
+      rkl>rl  rl+after-rkl_sample/S/u/s<seed>                    design v12 second stage (RLVR) after rkl
+      rl>rkl  opd/S/T/T-def+rkl_sample+after-rl/u/s<seed>        design v12 second stage (OPD) after rl
+    others: every task of the queue outside these blocks. A needed task that already exists there is reused when its
+    parameters are identical and is an error when they differ. A cell must have no other RLVR run and no relay stage
+    in the queue, except ids whose first part is listed in confirm.known_prior (stated in the registration); such a
+    run makes a cell of confirm.students an error and leaves a cell of confirm.optional out with its reason.
+    Returns {"cells": [...], "excluded": [{student, unit, seed, reason}], "reused": [ids], "new": [tasks params]}."""
+    V = cfg.get("v16") or {}
+    C = V.get("confirm")
+    if not C:
+        return {"cells": [], "excluded": [], "reused": []}
+    T, E, snap = V["teacher"], cfg["eval"], int(V["record"]["snapshot_every"])
+    by = {t["id"]: t for t in others}
+    prior = {}
+    for t in others:
+        p = t["params"]
+        if t["kind"] == "train" and (p.get("plan") == "rl" or p.get("relay")):
+            prior.setdefault((p["student"], p["unit"], p["seed"]), []).append(t["id"])
+    known = tuple(C.get("known_prior") or ())
+    cells, excluded, reused = [], [], []
+    groups = [(s, C["seeds"], False) for s in C["students"]] + \
+             [(o["student"], o["seeds"], True) for o in C.get("optional") or []]
+    for s, seeds, optional in groups:
+        if model_size(T) <= model_size(s):
+            raise ValueError(f"v16.confirm: teacher {T} is not larger than {s}")
+        for u in C["units"]:
+            if u not in cfg["grid"]["units"]:
+                raise ValueError(f"v16.confirm: {u} is not a grid unit")
+            for seed in seeds:
+                h = f"handoff/{tag(s)}/s{seed}"
+                rl = v4_arm_id("rl", s, None, u, seed)
+                rkl = v4_arm_id("opd", s, T, u, seed, objective="rkl_sample")
+                rkl_rl = v4_arm_id("rl", s, None, u, seed, variant="+after-rkl_sample")
+                rl_rkl = v4_arm_id("opd", s, T, u, seed, objective="rkl_sample", variant="+after-rl")
+                common = {"student": s, "unit": u, "seed": seed, "snapshot_every": snap}
+                want = {
+                    f"start/{tag(s)}/s{seed}/{u}": {"student": s, "adapter": h, "unit": u, "samples": E["samples"],
+                                                    **({"language": True} if u.startswith("mgsm-") else {})},
+                    rl: {"plan": "rl", "teacher": None, "condition": None, "start": h, **common},
+                    rkl: {"plan": "opd", "teacher": T, "condition": "T-def", "start": h, "objective": "rkl_sample",
+                          **common},
+                    rkl_rl: {"plan": "rl", "teacher": None, "condition": None, "start": rkl, "cycle_offset": 1,
+                             "relay": {"stage": 2, "first": "rkl_sample", "second": "rl"}, **common},
+                    rl_rkl: {"plan": "opd", "teacher": T, "condition": "T-def", "start": rl, "objective": "rkl_sample",
+                             "cycle_offset": 1, "relay": {"stage": 2, "first": "rl", "second": "rkl_sample"},
+                             **common}}
+                why = None
+                if h not in by:
+                    why = f"{h} is not in the queue (no handoff at this seed)"
+                other = [x for x in prior.get((s, u, seed), []) if x not in want and x.split("/")[0] not in known]
+                same = [x for x in prior.get((s, u, seed), []) if x in want and by[x]["params"] != want[x]]
+                if why is None and (other or same):
+                    why = (f"an RLVR or relay run is already in the queue for ({tag(s)}, {u}, s{seed}): "
+                           f"{', '.join(sorted(other + same))}")
+                if why is None:
+                    differ = [x for x in want if x in by and by[x]["params"] != want[x]]
+                    if differ:
+                        why = f"{differ[0]} exists with other parameters"
+                if why:
+                    if not optional:
+                        raise ValueError(f"v16.confirm: {why}")
+                    excluded.append({"student": s, "unit": u, "seed": seed, "reason": why})
+                    continue
+                here = [x for x in want if x in by]
+                for x in here:
+                    if by[x]["kind"] == "train" and f"{x}/eval" not in by:
+                        raise ValueError(f"v16.confirm: {x} is reused but has no final evaluation in the queue")
+                reused += here
+                cells.append({"key": (tag(s), u, seed), "student": s, "unit": u, "seed": seed, "handoff": h,
+                              "start_eval": f"start/{tag(s)}/s{seed}/{u}", "rl": rl, "rkl": rkl, "rkl>rl": rkl_rl,
+                              "rl>rkl": rl_rkl, "want": want, "reused": here,
+                              "prior_known": [x for x in prior.get((s, u, seed), []) if x not in want]})
+    return {"cells": cells, "excluded": excluded, "reused": reused}
+
+
+def v16_tasks(ctx, have=(), others=()):
+    """Design v16 tasks in queue order (after v13, before v14): RLVR with the language-checking reward and its final
+    evaluation (full E_u, grid limits; adapters kept every record.snapshot_every updates, no held-out curve), then
+    the long-limit evaluations of finished grid end points, then part D (order): RLVR after forward-KL OPD, after
+    reverse-KL OPD with another teacher, the second SFT stage with its start evaluations and RLVR after it, and the
+    long RLVR runs with their held-out curves. Every task waits only for a finished task of designs v3-v5 or for a
+    v16 task; no earlier run is trained again."""
+    cfg = ctx.cfg
+    V = cfg.get("v16")
+    if not V:
+        return []
+    e, E, tr = cfg["estimates_hours"], cfg["eval"], cfg["train"]
+    ids, out = set(have), []
+
+    def new(id):
+        if id in ids:
+            raise ValueError(f"v16: {id} is already in the queue")
+        ids.add(id)
+        return id
+
+    def ev_hours(s, u):
+        return eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set")))
+
+    snap = int(V["record"]["snapshot_every"])
+    for a in v16_runs(cfg):
+        s, u, seed = a["student"], a["unit"], a["seed"]
+        id = new(a["id"])
+        for need in (a["start"], a["control"], f"{a['control']}/eval", a["rkl"], f"{a['rkl']}/eval"):
+            if need not in ids:
+                raise ValueError(f"v16: {need} (needed by {id}) is not in the queue")
+        out.append(task(id, a["block"], "train", deps=[a["start"]],
+                        hours=e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128, gpus=gpus_for(cfg, s),
+                        plan="rl", student=s, teacher=None, condition=None, unit=u, seed=seed, start=a["start"],
+                        snapshot_every=snap, reward=a["reward"]))
+        out.append(task(new(f"{id}/eval"), a["block"], "eval", deps=[id], student=s, adapter=id, unit=u,
+                        samples=E["samples"], hours=ev_hours(s, u), language=True))
+    for x in v16_long_evals(cfg):
+        s, u = x["student"], x["unit"]
+        for need in (x["adapter"], x["base"]):
+            if need not in ids:
+                raise ValueError(f"v16.eval_limit: {need} is not in the queue (the evaluations read finished grid runs)")
+        out.append(task(new(x["id"]), "v16-evallong", "eval", deps=[x["adapter"]], student=s, adapter=x["adapter"],
+                        unit=u, samples=E["samples"], max_new=x["max_new"],
+                        hours=ev_hours(s, u) * x["max_new"] / max_new(cfg, "eval", u),   # tokens: an upper bound
+                        **({"language": True} if u.startswith("mgsm-") else {})))
+    # part D: what protects the reasoning language when RLVR follows another stage
+    D = V.get("order")
+    if not D:
+        return out + v16_confirm_tasks(ctx, ids, others)
+
+    def lang(u):
+        return {"language": True} if u.startswith("mgsm-") else {}
+    for c in v16_order_controls(cfg):   # the controls are finished runs of designs v3-v5, v12 and v13
+        for part in ("sft", "rkl"):
+            for need in c[part].values():
+                if need not in ids:
+                    raise ValueError(f"v16.order: the control {need} is not in the queue (designs v3-v5, v12, v13)")
+    h = tr["handoff"]
+    for x in v16_sft2_runs(cfg):
+        s, seed = x["student"], x["seed"]
+        if x["start"] not in ids:
+            raise ValueError(f"v16.order: {x['start']} (needed by {x['id']}) is not in the queue")
+        targets = [f"targets/{tag(cfg['grid']['handoff_teacher'])}/{u}/s{seed}" for u in cfg["grid"]["units"]]
+        out.append(task(new(x["id"]), "v16-order-sft-setup", "train", deps=[x["start"]] + targets,
+                        hours=e["sft_32x8"] * size_factor(cfg, s) * x["updates"] / 32, gpus=gpus_for(cfg, s),
+                        plan="handoff", student=s, seed=seed, units=cfg["grid"]["units"], start=x["start"],
+                        sft_stage=2, updates=x["updates"], snapshot_every=snap))
+        for u, id in x["evals"].items():
+            out.append(task(new(id), "v16-order-sft-setup", "eval", deps=[x["id"]], hours=ev_hours(s, u), student=s,
+                            adapter=x["id"], unit=u, samples=E["samples"], **lang(u)))
+    for x in v16_usft_runs(cfg):   # D-e: the same stage on the targets of one unit
+        s, seed, u = x["student"], x["seed"], x["unit"]
+        target = f"targets/{tag(cfg['grid']['handoff_teacher'])}/{u}/s{seed}"
+        for need in (x["start"], target):
+            if need not in ids:
+                raise ValueError(f"v16.order: {need} (needed by {x['id']}) is not in the queue")
+        out.append(task(new(x["id"]), "v16-order-usft-setup", "train", deps=[x["start"], target],
+                        hours=e["sft_32x8"] * size_factor(cfg, s) * x["updates"] / 32, gpus=gpus_for(cfg, s),
+                        plan="handoff", student=s, seed=seed, units=[u], start=x["start"], sft_stage=2,
+                        updates=x["updates"], sequence_offset=0, snapshot_every=snap))
+        out.append(task(new(x["evals"][u]), "v16-order-usft-setup", "eval", deps=[x["id"]], hours=ev_hours(s, u),
+                        student=s, adapter=x["id"], unit=u, samples=E["samples"], **lang(u)))
+    L = D.get("length") or {}
+    for a in v16_order_runs(cfg):
+        s, u, seed = a["student"], a["unit"], a["seed"]
+        id = new(a["id"])
+        for need in (a["start"], a["start_eval"]):
+            if need not in ids:
+                raise ValueError(f"v16.order: {need} (needed by {id}) is not in the queue")
+        n = a["responses"] or tr["rollout_budget"]
+        extra = {}
+        if a["cycle_offset"]:   # the design v12 second stage: next pass over the same items, new optimizer
+            extra.update(cycle_offset=a["cycle_offset"], relay={"stage": 2, "first": a["first"], "second": "rl"})
+        if a["responses"]:
+            extra.update(updates=n // int(tr["rl"]["samples"]), rollout_budget=n)
+        out.append(task(id, a["block"], "train", deps=[a["start"]],
+                        hours=e["rl_128"] * size_factor(cfg, s) * n / 512, gpus=gpus_for(cfg, s), plan="rl",
+                        student=s, teacher=None, condition=None, unit=u, seed=seed, start=a["start"],
+                        snapshot_every=snap, **extra))
+        out.append(task(new(f"{id}/eval"), a["block"], "eval", deps=[id], student=s, adapter=id, unit=u,
+                        samples=E["samples"], hours=ev_hours(s, u), **lang(u)))
+        if a["curve"]:
+            points = 2 + (n // int(tr["rl"]["samples"])) // snap
+            items = eval_items(ctx, u, int(L["curve_items"]))
+            out.append(task(new(f"{id}/curve"), a["block"] + "-curve", "eval", deps=[id], student=s, adapter=id, unit=u,
+                            curve=True, samples=int(L["curve_samples"]), limit=int(L["curve_items"]),
+                            hours=points * eval_hours(cfg, s, u, int(L["curve_samples"]), items), **lang(u)))
+    return out + v16_confirm_tasks(ctx, ids, others)
+
+
+def v16_confirm_tasks(ctx, ids, others):
+    """Tasks of part E in queue order: missing start evaluations, then per cell RLVR, reverse-KL OPD and the two
+    second stages, each with its final evaluation. A task that another design already has is not added again."""
+    cfg = ctx.cfg
+    V = cfg.get("v16") or {}
+    if not V.get("confirm"):
+        return []
+    e, E, tr, T = cfg["estimates_hours"], cfg["eval"], cfg["train"], V["teacher"]
+    P = v16_confirm_plan(cfg, [t for t in others if not t["block"].startswith("v16-confirm")])
+    out = []
+
+    def add(id, block, kind, deps, hours, gpus, params):
+        if id in ids:
+            raise ValueError(f"v16.confirm: {id} is already in the queue")
+        ids.add(id)
+        out.append(task(id, block, kind, deps=deps, hours=hours, gpus=gpus, **params))
+    for c in P["cells"]:
+        s, u = c["student"], c["unit"]
+        if c["start_eval"] not in c["reused"]:
+            add(c["start_eval"], "v16-confirm-setup", "eval", [c["handoff"]],
+                eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set"))), 1,
+                c["want"][c["start_eval"]])
+    for c in P["cells"]:
+        s, u = c["student"], c["unit"]
+        ev = eval_hours(cfg, s, u, E["samples"], eval_items(ctx, u, E.get("limit_per_set")))
+        rl_h = e["rl_128"] * size_factor(cfg, s) * tr["rl"]["updates"] / 128
+        opd_h = (e["opd_128"] * size_factor(cfg, s) + e["teacher_pass_128"] * size_factor(cfg, T)) \
+            * tr["opd"]["updates"] / 128
+        for name, block in (("rl", "v16-confirm-rl"), ("rkl", "v16-confirm-rkl"), ("rkl>rl", "v16-confirm-relay"),
+                            ("rl>rkl", "v16-confirm-relay")):
+            id = c[name]
+            if id in c["reused"]:
+                continue
+            p = c["want"][id]
+            opd = p["plan"] == "opd"
+            add(id, block, "train", [p["start"]], opd_h if opd else rl_h, gpus_for(cfg, s, T if opd else None), p)
+            add(f"{id}/eval", block, "eval", [id], ev, 1,
+                {"student": s, "adapter": id, "unit": u, "samples": E["samples"],
+                 **({"language": True} if u.startswith("mgsm-") else {})})
+    return out
+
+
 def dry_run(ctx):
     tasks = build_queue(ctx)
     lines, blocks, total, left = [], {}, 0., 0.
@@ -3196,12 +3713,36 @@ def build_plan(ctx, t):
         cache = {u: read_json(ctx.runs / PAIR / source[u] / "targets.json") for u in p["units"]}
         per_unit = {u: shuffled([x for x, v in cache[u].items() if v], seed, "handoff", u) for u in p["units"]}
         sequence, counters = [], {u: 0 for u in p["units"]}
-        while len(sequence) < h["updates"] * h["batch"] and any(per_unit.values()):
+        # design v16: a second SFT stage ("sft_stage") continues the handoff's own target sequence after the part
+        # the handoff trained on, for its own number of updates; handoff tasks of v3-v15 carry no such key
+        # (its "sequence_offset" 0: a stage on other units than the handoff's starts its own sequence)
+        first = int(p["sequence_offset"]) if p.get("sequence_offset") is not None else h["updates"] * h["batch"]
+        total = first + (int(p["updates"]) * h["batch"] if p.get("sft_stage") else 0)
+        while len(sequence) < total and any(per_unit.values()):
             for u in p["units"]:
                 if per_unit[u]:
                     sequence.append((per_unit[u][counters[u] % len(per_unit[u])], u))
                     counters[u] += 1
-        sequence = sequence[:h["updates"] * h["batch"]]
+        sequence = sequence[:total]
+        if p.get("sft_stage") and len(sequence) < total:
+            raise RuntimeError(f"{t['id']}: no verified target for {p['units']} in {sorted(set(source.values()))}")
+        if p.get("sft_stage"):
+            start = ctx.complete(p["start"])
+            if start is None:
+                raise RuntimeError(f"{p['start']} is not complete")
+            if not Path(start["adapter"]).exists():
+                raise RuntimeError(f"{t['id']}: the adapter of {p['start']} is not on disk ({start['adapter']})")
+            sequence = sequence[first:]
+            plan["start"] = {"task": p["start"], "adapter": start["adapter"], "sha256": start["adapter_sha256"]}
+            distinct = len({(x, u) for x, u in sequence})
+            plan["sft_stage"] = {"stage": int(p["sft_stage"]), "start": p["start"], "updates": int(p["updates"]),
+                                 "batch": h["batch"], "sequence_offset": first,
+                                 "stage1_updates": start.get("updates"), "units": list(p["units"]),
+                                 "verified_targets": {u: len(per_unit[u]) for u in p["units"]},
+                                 "sequences": len(sequence), "distinct_targets": distinct,
+                                 "passes": len(sequence) / distinct if distinct else None}
+            if p.get("snapshot_every"):
+                plan["snapshot_every"] = int(p["snapshot_every"])
         plan["kind"] = "sft"
         plan["targets"] = [{"item": x, "unit": u, "response_ids": cache[u][x]["response_ids"]} for x, u in sequence]
         plan["steps"] = [{"method": "sft", "targets": list(range(k * h["batch"], (k + 1) * h["batch"]))}
@@ -3237,8 +3778,12 @@ def build_plan(ctx, t):
     if p.get("reward_weight") is not None:   # design v7 rkl_sample_rew: weight of the strict-reward advantage
         plan["reward_weight"] = float(p["reward_weight"])
     if p.get("reward"):                  # design v13: RLVR reward = this score of the response (v3-v12: strict)
-        if p["plan"] != "rl" or p["reward"] not in ("strict", "lenient", "random"):   # design v15: random
-            raise ValueError(f"{t['id']}: reward {p['reward']!r} (RLVR runs only; strict, lenient or random)")
+        if p["plan"] != "rl" or p["reward"] not in ("strict", "lenient", "random", "strict+lang"):   # design v15: random
+            raise ValueError(f"{t['id']}: reward {p['reward']!r} (RLVR runs only; strict, lenient, random or "
+                             "strict+lang)")
+        if p["reward"] == "strict+lang" and not script_language_unit(p["unit"]):   # design v16
+            raise ValueError(f"{t['id']}: reward 'strict+lang' needs an MGSM unit whose language measure is the "
+                             f"script rule (no language-identifier model at training time); {p['unit']} is not one")
         plan["reward"] = p["reward"]
     if p.get("teacher_adapter"):         # design v15: OPD from the teacher with the frozen adapter of a finished run
         done = ctx.complete(p["teacher_adapter"])
@@ -3401,6 +3946,8 @@ def run_eval(ctx, t, out):
         result["language"] = rows_language(out / "eval.rows.jsonl.gz")
     if p.get("thinking"):   # design v11: thinking on; share of responses whose thinking ended within the cap
         result.update(thinking=True, think_closed=c.get("think_closed"), max_new_tokens=task_max_new(cfg, "eval", p))
+    elif p.get("max_new"):  # design v16: an evaluation with its own token limit records the limit and the seed
+        result.update(max_new_tokens=task_max_new(cfg, "eval", p), eval_seed=summary["eval_seed"])
     return result
 
 

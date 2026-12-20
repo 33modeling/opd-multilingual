@@ -91,6 +91,20 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v13-long-curve", "v13 long cap curve", "held-out curves"),
           ("v13-relay", "v13 relay 1.7B", "tasks (training + its evaluation)"),
           ("v13-relay-curve", "v13 relay curve", "held-out curves"),
+          ("v16-lang", "v16 language reward", "tasks (training + its evaluation)"),
+          ("v16-evallong", "v16 long eval limit", "evaluations"),
+          ("v16-order-sft-setup", "v16 second SFT stage", "tasks (SFT + its start evaluations)"),
+          ("v16-order-usft-setup", "v16 unit-only SFT stage", "tasks (SFT + its start evaluation)"),
+          ("v16-order-usft", "v16 RLVR after unit SFT", "tasks (training + its evaluation)"),
+          ("v16-order-loss", "v16 RLVR after fkl", "tasks (training + its evaluation)"),
+          ("v16-order-teacher", "v16 RLVR after rkl (8B)", "tasks (training + its evaluation)"),
+          ("v16-order-sft", "v16 RLVR after more SFT", "tasks (training + its evaluation)"),
+          ("v16-order-length", "v16 RLVR 2048 responses", "tasks (training + its evaluation)"),
+          ("v16-order-length-curve", "v16 2048-response curves", "curve tasks"),
+          ("v16-confirm-setup", "v16 confirmation starts", "evaluations"),
+          ("v16-confirm-rl", "v16 confirmation RLVR", "tasks (training + its evaluation)"),
+          ("v16-confirm-rkl", "v16 confirmation rKL", "tasks (training + its evaluation)"),
+          ("v16-confirm-relay", "v16 confirmation 2 stages", "tasks (training + its evaluation)"),
           ("v14-seed-setup", "v14 new-seed setup", "tasks (30B-A3B targets, handoff SFT)"),
           ("v14-setup", "v14 new-unit starts", "evaluations"),
           ("v14-teacher", "v14 teacher eval", "evaluations"),
@@ -1212,8 +1226,8 @@ def experiments(recs):
 
 
 UNIT = "one experiment run"
-SOLO_BLOCKS = ("v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam")   # evaluation-only blocks
-# (grid.V13_SOLO, V14_SOLO, V15_SOLO)
+SOLO_BLOCKS = ("v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam",
+               "v16-evallong")   # evaluation-only blocks (grid.V13_SOLO, V14_SOLO, V15_SOLO, V16_SOLO)
 
 
 def compact(model, *, root=None, width=None):

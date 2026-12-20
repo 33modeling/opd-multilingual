@@ -6,7 +6,7 @@
   queue status          per block: done / ready / waiting / failed, running tasks
   queue retry-failed    clear failure records
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
-  v4 | v5 | v6 | v7 | v8 | v9 | v10 | v11 | v12 | v13 | v14 | v15   registered analyses of designs v4-v15 (v6-v15 --records:
+  v4 | v5 | ... | v15 | v16   registered analyses of designs v4-v16 (v6-v16 --records:
                         intermediate records export + check; v8 --existing: exploratory r of runs that already exist)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   domains               exploratory: paired differences by task and by domain, what is passed on besides accuracy,
@@ -118,6 +118,13 @@ def main(argv=None):
     v15.add_argument("--out", default=None)
     v15.add_argument("--records", action="store_true",
                      help="only export runs-grid/analysis/v15-records.jsonl and verify it (exit 1 on a problem)")
+    v16 = sub.add_parser("v16", help="design v16: registered analysis (RLVR with the language-checking reward, the "
+                                     "grid end points of mgsm-bn at a 2048-token evaluation limit, code properties "
+                                     "of stored responses, RLVR after another stage, confirmation on new seeds), "
+                                     "records")
+    v16.add_argument("--out", default=None)
+    v16.add_argument("--records", action="store_true",
+                     help="only export runs-grid/analysis/v16-records.jsonl and verify it (exit 1 on a problem)")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -400,6 +407,26 @@ def main(argv=None):
             raise SystemExit(1)
         return
 
+    if args.command == "v16":
+        if not cfg.get("v16"):
+            raise SystemExit("this config has no v16 block (add configs/v16.json)")
+        from .v16 import records, report, write_v16
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v16(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v16 records: {check['runs']} runs, {check['finished']} finished, "
+              f"{check['long_evals']} of {check['long_evals_expected']} long-limit evaluations, "
+              f"{check['sft_stages']} of {check['sft_stages_expected']} second SFT stages, "
+              f"{check['missing']} not finished (status missing); file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
     if args.command == "v15":
         if not cfg.get("v15"):
             raise SystemExit("this config has no v15 block (add configs/v15.json)")

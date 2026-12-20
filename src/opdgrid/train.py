@@ -33,6 +33,11 @@ Design v14: plan["gpu_budget"] = {"target_gpu_seconds", "gpus", ...} stops the r
 its own training GPU-seconds (summed update seconds x gpus) reach the target (the GPU-seconds of a finished OPD run),
 at most the scheduled steps; COMPLETE.json "gpu_budget" records the target, what was spent and whether it was reached.
 
+Design v16: plan["reward"] = "strict+lang" (MGSM units whose language measure is the script rule) makes the RLVR
+reward 1 only when the response is strict-correct and its reasoning is in the question language (language_reward:
+the response's own r, the measure the evaluation reports, is at least 0.5). The update row and every try store the
+strict scores ("strict_rewards") and the language condition of each response ("language_ok") next to the reward.
+
 Rollout seeds are stable_seed(seed, tag, item, unit, cycle, j), so two arms with the same seed, items, order and
 rollout tag draw from the same seeds (the first update of an OPD and an RL arm sees identical samples).
 """
@@ -55,6 +60,27 @@ CONVENTION_SEGMENTS = ("answer", "boxed", "fence", "doc")
 def grpo_advantages(rewards):
     values = torch.as_tensor(rewards, dtype=torch.float32)
     return (values - values.mean()) / (values.std() + 1e-4)
+
+
+REWARDS = ("strict", "lenient", "random", "strict+lang")
+LANGUAGE_REWARD = "strict+lang"
+
+
+def language_ok(score):
+    """Language condition of the design v16 reward for one scored response: 1 when the target-language ratio r of
+    the response is at least 0.5, else 0. This is score["language_match"], which tasks.langid.language_metrics
+    computes for every MGSM response in rollouts and in evaluations alike: r = share of question-script characters
+    among the letters of the text before the last "####" (the whole response without one; digits, math symbols,
+    LaTeX commands and markdown symbols removed), match = r is not None and r >= langid.MATCH_THRESHOLD (0.5). A
+    response without letters (r None) fails. Units without the measure (math, code) have no such key: an error."""
+    if score.get("language_match") is None:
+        raise ValueError("the language reward needs the language measure of the response (MGSM units only)")
+    return int(bool(score["language_match"]))
+
+
+def language_reward(score):
+    """Design v16 reward "strict+lang": 1 when the response is strict-correct and language_ok, else 0."""
+    return int(bool(score["strict"]) and bool(language_ok(score)))
 
 
 def rollout_seeds(seed, tag, item, unit, cycle, samples):
@@ -392,10 +418,14 @@ class Unit:
             if key == "random":   # design v15: a reward that does not depend on the response (Bernoulli 0.5, seeded)
                 rewards = [int(stable_seed(self.plan["seed"], "random-reward", sub["unit"], item, sub["cycle"], k)
                                % 2) for k in range(len(samples))]
+            elif key == LANGUAGE_REWARD:   # design v16: strict-correct and reasoning in the question language
+                rewards = [language_reward(s["score"]) for s in samples]
             else:
                 rewards = [s["score"][key] for s in samples]
             tries.append({"item": item, "rewards": rewards,
                           **({"strict_rewards": [s["score"]["strict"] for s in samples]} if key != "strict" else {}),
+                          **({"language_ok": [language_ok(s["score"]) for s in samples]}
+                             if key == LANGUAGE_REWARD else {}),
                           **self._common(samples)})
             if len(set(rewards)) > 1:
                 break
@@ -428,7 +458,8 @@ class Unit:
                 "zero_advantage": int(zero), "loss": sum(losses) / len(losses) if losses else 0.,
                 "gradient_norm": norm, **self._common(samples),
                 **({"reward": key, "strict_rewards": [s["score"]["strict"] for s in samples]}
-                   if key != "strict" else {})}
+                   if key != "strict" else {}),
+                **({"language_ok": [language_ok(s["score"]) for s in samples]} if key == LANGUAGE_REWARD else {})}
 
 
 def summarize_updates(rows):

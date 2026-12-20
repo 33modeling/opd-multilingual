@@ -1,0 +1,120 @@
+{
+ "name": "prereg-v16",
+ "date": "2026-12-20",
+ "design": "configs/v16.json with this file (no separate design document; the notes of configs/v16.json and the docstring of src/opdgrid/v16.py state the design)",
+ "design_sha256": "87cc71b039804b8b57266d065c67de547156eff2bf26c8c01297793357442243",
+ "registered_before_any_run": true,
+ "after": "the v3-v15 designs are registered and their task ids, plans and analyses are fixed; the grid, v12 and v13 runs the v16 controls read are finished or queued; no v16 task has run",
+ "question": "four gaps in the manuscript's statement that OPD makes the student resemble its teacher and RLVR teaches what its reward checks: (A) does RLVR keep the reasoning in Bengali when its reward also checks the language, (B) does the accuracy and answer-line picture of reverse-KL OPD against RLVR on mgsm-bn hold when responses are not cut off at the evaluation limit, (C) does any of seven code properties separate reverse-KL OPD from RLVR across four code units, (D) what protects the reasoning language when RLVR follows another stage: the OPD loss, the teacher, more training of any kind, and does it last for 2048 responses, (E) the registered confirmation, on seeds without an earlier RLVR or relay result of these plans, that RLVR lowers r less after reverse-KL OPD than after the SFT handoff and that OPD after RLVR raises r (the earlier contrast of designs v12 and v13 was post hoc)",
+ "scope": "grid seeds 87, 97, 117, 127; teacher Qwen3-30B-A3B unless stated. A: mgsm-bn, students 0.6B-8B (16 clusters). B: mgsm-bn, students 0.6B-8B, end points start / forward KL / reverse KL / RLVR. C: grid code units mbpp and kc-algorithm (0.6B-14B) and design v14 code units kc-leetcode and kc-taco (0.6B-8B; RLVR = rl+gpu), tests on the 16 clusters that have all four units. D: mgsm-bn and mgsm-de, students 0.6B, 1.7B, 4B (12 clusters); the 2048-response arm on mgsm-bn with 0.6B and 1.7B (8 clusters). E: mgsm-bn (primary) and mgsm-de, students 1.7B and 4B at seeds 581-651 (16 clusters, 32 cells), handoffs of the v14 seed setup",
+ "arms": {
+  "rl+lang": "rl+lang/S/mgsm-bn/s<seed>: the grid RLVR plan (same handoff start, items, order, rollout seeds, dynamic sampling, 512 responses) with reward strict+lang: 1 only when the response is strict-correct and its own target-language ratio r is at least 0.5 (train.language_reward; r = tasks.langid.language_metrics, for Bengali the share of Bengali-script characters among the letters before the last answer line, the measure the evaluation reports; a response without letters fails). Controls, not trained again: rl/S/mgsm-bn/s<seed> and opd/S/30b-a3b/T-def+rkl_sample/mgsm-bn/s<seed>",
+  "max2048": "<stored grid evaluation id>/max2048 for start/S/s<seed>/mgsm-bn, opd/S/30b-a3b/T-def/mgsm-bn/s<seed>/eval, opd/S/30b-a3b/T-def+rkl_sample/mgsm-bn/s<seed>/eval and rl/S/mgsm-bn/s<seed>/eval: the same adapter, items, 4 samples, temperature 1 and sampling seed 20261201 with 2048 new tokens; the comparison limit is the grid evaluation limit of MGSM, 768 tokens (configs/grid.json lengths.eval; the 512 of the grid is the rollout limit during training)",
+  "code": "no task: stored final-evaluation responses of opd/S/30b-a3b/T-def+rkl_sample/u/s<seed> and of RLVR (grid units rl/S/u/s<seed>, design v14 units rl+gpu/S/u/s<seed>)",
+  "rl+after-fkl": "D-a, rl+after-fkl/S/u/s<seed>: the design v12 second-stage RLVR plan (grid plan, 512 responses, the same U items as the next pass, new optimizer) from the finished forward-KL OPD run opd/S/30b-a3b/T-def/u/s<seed>",
+  "rl+after-rkl_sample-8b": "D-b, rl+after-rkl_sample-8b/S/u/s<seed>: the same second-stage plan from the finished reverse-KL OPD run with the 8B teacher opd/S/8b/T-def+rkl_sample/u/s<seed>",
+  "handoff+sft2": "D-c, handoff+sft2/S/s<seed>: a second SFT stage from the handoff adapter; plan handoff with params start, sft_stage 2, updates 128: the handoff's target sequence (same targets of all nine grid units, same order) continued after the 256 sequences the handoff trained on, handoff batch 8, new optimizer, 128 optimizer updates (1024 target sequences). The handoff counts 32 updates of 8 targets and the grid OPD stage 128 updates of 4 responses, so the stages are matched by the number of optimizer updates. Start evaluations start+sft2/S/s<seed>/u on both units",
+  "rl+after-sft2": "D-c, rl+after-sft2/S/u/s<seed>: the second-stage RLVR plan from handoff+sft2/S/s<seed>",
+  "handoff+sft2-<language>": "D-e, handoff+sft2-<language>/S/s<seed> (handoff+sft2-bn, handoff+sft2-de): the second SFT stage of D-c (handoff settings, handoff batch 8, new optimizer, the same 128 optimizer updates, adapters every 25 updates) trained only on the 30B-A3B teacher's verified targets of the run's own unit (targets/30b-a3b/<unit>/s<seed>, the F-split targets the handoff itself reads; plan handoff with units [unit], sft_stage 2, updates 128, sequence_offset 0): the handoff's order of that unit's targets from the first one, cycled. 1024 target sequences over at most 112 targets (the F split of an MGSM unit), so at least 9.1 passes; the number of verified and distinct targets and the passes are stored in the plan (sft_stage) and exported with the records. Start evaluation start+sft2-<language>/S/s<seed>/<unit> on E_u",
+  "rl+after-sft2u": "D-e, rl+after-sft2u/S/u/s<seed>: the second-stage RLVR plan from handoff+sft2-<language>/S/s<seed>",
+  "rl+r2048": "D-d, rl+r2048/S/mgsm-bn/s<seed>: the grid RLVR plan from the handoff with 2048 responses (512 updates), and rl+r2048+after-rkl_sample/S/mgsm-bn/s<seed>: the second-stage plan from opd/S/30b-a3b/T-def+rkl_sample/mgsm-bn/s<seed> with 2048 responses; each with a held-out curve (first 64 E_u items x 4 samples at update 0, every kept adapter and the end; r and answer-line share)",
+  "confirm": "E, per (student, unit, seed): start/S/s<seed>/u (the handoff), rl/S/u/s<seed> (grid RLVR plan), opd/S/30b-a3b/T-def+rkl_sample/u/s<seed> (grid reverse-KL plan), rl+after-rkl_sample/S/u/s<seed> (design v12 second stage after that OPD run) and opd/S/30b-a3b/T-def+rkl_sample+after-rl/u/s<seed> (design v12 second stage after that RLVR run); 512 responses each, adapters every 25 updates, final evaluations on E_u. Tasks of other designs with identical parameters are reused: on mgsm-bn start/S/s<seed>/mgsm-bn (v14-setup) and rl/S/mgsm-bn/s<seed> (the grid-limit arm of v14-long), 32 tasks; mgsm-de has none. Cell rule (grid.v16_confirm_plan, checked when the queue is built): no other RLVR run and no relay stage may exist on a cell; the one registered exception is rl+len2048/S/mgsm-bn/s<seed> of v14-long (RLVR with a 2048-token rollout limit from the same handoff). The optional 0.6B cells at seeds 541-571 are left out on both units because rl+lrsel/0.6b/<unit>/s<seed> of design v9 exists there",
+  "controls of D": "d(after SFT): rl/S/u/s<seed> against start/S/s<seed>/u (grid); d(after rkl): rl+after-rkl_sample/S/u/s<seed> (design v12 for 0.6B and 4B, design v13 for 1.7B) against opd/S/30b-a3b/T-def+rkl_sample/u/s<seed>/eval. All 24 of each are tasks of the earlier designs; v16 adds none and the queue refuses to build if one is missing"
+ },
+ "tests": {
+  "common": "pair = (student, unit, seed); values in pp of the full-E_u evaluation; inference unit = the (student, seed) cluster; co-primary cluster t and sign-flip (exact up to 2^20 patterns, else 100000 draws, seed 20261220); p = the larger; Holm within each family, alpha 0.05; a family has verdicts only when every registered pair of its tests is present, else it prints incomplete; mde at the family's Bonferroni level, power 0.8",
+  "language-reward": {
+   "R1": "r(rl+lang) - r(rl) > 0; 16 pairs / 16 clusters",
+   "R2": "r(rl+lang) - r(rl) - 0.5 x [r(rkl) - r(rl)] > 0 (keep_share 0.5 as design v14)",
+   "R3": "acc(rl+lang) - acc(rl) > -1 pp, last-number accuracy (non-inferiority)",
+   "measured": "strict accuracy, answer-line share, truncated share, tokens, English share of the reasoning (design v13 rule) of start, rl, rkl, rl+lang; per update the share of sampled responses that fail the language condition and the share strict-correct but not in the question language (rl+lang and, from its stored c values, rl)"
+  },
+  "eval-limit": {
+   "V1": "[acc(rkl) - acc(rl)] at 2048 tokens > -1 pp, last-number accuracy (non-inferiority); 16 pairs / 16 clusters",
+   "V2": "[format(rl) - format(rkl)] at 2048 tokens minus the same at the grid limit (768) < 0",
+   "measured": "r, truncated share, tokens, accuracy and strict accuracy of the four end points at both limits; r(rkl) - r(rl) at 2048 tokens"
+  },
+  "code-properties": {
+   "C1-C7": "per property the two-sided test of [value(rkl) - value(rl)] over the four code units, 64 pairs / 16 clusters (0.6B-8B; clusters with all four units): C1 comment or docstring (the existing measure c), C2 docstring, C3 type hints (an annotation in a def signature), C4 code lines without blank and comment lines, C5 more than one function, C6 an import, C7 share of the response's characters outside the code block. Properties of the first fenced code block; C2, C3, C5, C6 from the syntax tree (missing when the block does not parse)",
+   "verdict": "'separates the methods across tasks' only when the Holm-adjusted test is significant and the difference has the same sign in all four units",
+   "incomplete": "while a design v14 code run (rkl or rl+gpu on kc-leetcode, kc-taco) is not finished the family is incomplete and has no verdict; the grid units are reported as measured",
+   "measured": "per-unit values of every property with the 14B grid pairs, the share of responses whose code block does not parse and the share without a code block"
+  },
+  "order-confirm": {
+   "E1": "[r(rkl>rl) - r(rkl)] - [r(rl) - r(start)] > 0 on mgsm-bn and mgsm-de together (pairs averaged within the (student, seed) cluster, equal weight per unit); 32 pairs / 16 clusters",
+   "E2": "r(rl>rkl) - r(rl) > 0 on mgsm-bn; 16 pairs / 16 clusters",
+   "measured": "the two terms of E1 and the term of E2 per unit and student; last-number and strict accuracy, answer-line share, truncated share and tokens of every end point"
+  },
+  "order": {
+   "d": "d(X) = r(after the RLVR stage) - r(its start checkpoint X)",
+   "O1": "d(after fkl) - d(after SFT) > 0; 24 pairs / 12 clusters",
+   "O2": "d(after rkl from the 8B teacher) - d(after SFT) > 0; 24 pairs / 12 clusters",
+   "O3": "d(after extra SFT) - d(after rkl, 30B-A3B) < 0; 24 pairs / 12 clusters",
+   "O4": "at 2048 responses on mgsm-bn: d(after rkl) - d(after SFT) > 0; 8 pairs / 8 clusters",
+   "O5": "d(after unit-only SFT) - d(after rkl, 30B-A3B) < 0; 24 pairs / 12 clusters",
+   "holm": 5,
+   "measured": "d(after unit-only SFT) - d(after SFT handoff) and d(after unit-only SFT) - d(after extra mixed SFT); r of the unit-only checkpoint minus r of the handoff and minus r of the reverse-KL checkpoint (no verdict); distinct verified targets and passes of the unit-only stages per unit (min, median, max); last-number and strict accuracy, answer-line share, truncated share and tokens of every end point and start checkpoint; the curves of the 2048-response runs at every kept adapter with the first kept update whose r is more than 5 pp below the curve's update 0; the mean next-token entropy of a start checkpoint where a design v13 probe of it is stored (no new probe task)"
+  }
+ },
+ "queue": "the v16 tasks sit after the last v13 task and before the first v14 task (grid.build_queue): language-reward runs with their evaluations, long-limit evaluations, second SFT stages with their start evaluations, the order runs, then the confirmation runs (they wait for the handoffs of v14-seed-setup through their dependencies; no v14 task moves); v14, v15 and v11 are built from the same ids as before, and the queue with the v16 tasks removed is the queue before v16 (tests_grid/test_v16.py)",
+ "cost": "v16 total 660 tasks, 342.7 planned GPU-hours: language reward 32 / 14.6, long evaluation limit 64 / 64.0, RLVR after fkl 48 / 16.3, RLVR after rkl (8B) 48 / 16.3, second SFT stage and RLVR after it 84 / 24.9, unit-only second SFT stage and RLVR after it 96 / 26.8, 2048 responses with curves 48 / 30.6, confirmation on new seeds 240 / 149.1; code properties no GPU task (grid planning formula; the long-limit evaluations are planned at 2048 / 768 of the grid evaluation, an upper bound)",
+ "recording": "adapters every 25 updates on every v16 training run (v6 rule), the second SFT stage included; update rows of rl+lang store the reward name, the strict scores and the language condition of every sampled response next to the reward; held-out curves only for the 2048-response runs; runs-grid/analysis/v16-records.jsonl with the series train_batch, heldout_eval, heldout_eval_full, sft_start_eval and eval_limit; checked: every update, kept adapters with sha256, rl+lang trained on strict x language and differs from its control only in the reward, every long-limit evaluation used 2048 tokens, the grid sampling seed and the adapter and items of the stored evaluation, every order run started from its registered checkpoint with the registered pass and budget, every second SFT stage continued its handoff for 128 updates, every unit-only stage trained for 128 updates on targets of its own unit alone (plan targets and the items of every update row), every confirmation run started from its registered checkpoint",
+ "deviations_from_the_request": {
+  "grid evaluation limit": "the long limit is compared with 768 tokens, the grid evaluation limit of MGSM, not 512 (512 is the rollout limit during training); the stored grid evaluations are used as they are",
+  "kept adapters": "the rl+lang plan also keeps adapters every 25 updates (snapshot_every), as every design since v6; this does not change training",
+  "code clusters": "the 14B student has no design v14 code run, so the registered code tests read 0.6B-8B (16 clusters); the 14B grid pairs are measured only",
+  "confirmation cells on mgsm-bn": "the request asks for cells without any earlier RLVR run. On mgsm-bn at seeds 581-651 design v14 (v14-long) already registers two RLVR runs from the same handoffs: rl/S/mgsm-bn/s<seed>, the grid RLVR plan, which is reused as the RLVR arm of E (identical parameters), and rl+len2048/S/mgsm-bn/s<seed>, another plan, allowed as the one listed exception (confirm.known_prior). If v14-long has finished, r(rl) - r(start) of the mgsm-bn cells has been measured before this registration; the reverse-KL run and both second stages are new on every cell. mgsm-de has no earlier run of any kind at these seeds",
+  "confirmation, 0.6B": "left out on both units (design v9 ran RLVR at seeds 541-571 on mgsm-bn and on mgsm-de)",
+  "second SFT stage": "matched to the OPD stage by optimizer updates (128), not by sequences (1024 targets against 512 responses), because the handoff plan counts updates of 8 targets"
+ },
+ "sha256": {
+  "configs/v16.json": "87cc71b039804b8b57266d065c67de547156eff2bf26c8c01297793357442243",
+  "configs/grid.json": "0d4563dd78000bce56026ed487379496819c510cd4e1b59ba0d20baefad343fb",
+  "configs/v12.json": "cde88821001da6ef2ba92adb0c677f77c4e72e59f64504f8ff2540c66088861a",
+  "configs/v13.json": "438b47460c2a7dec86d7085c5519d323e63b5b6f7cd50b7402c11daf30ea1670",
+  "configs/v14.json": "82f67db4eca32961633d9e0e95736e6a1ce12bac163d14c4c5137f4b5cbf1f00",
+  "src/opdgrid/v16.py": "fca335e5ca7d3d08417e31d873ec02958e7200d866f9bf3c04f7ead9063454eb",
+  "src/opdgrid/grid.py": "c1bd50d0c4bb17219baf01cd4f53545a9841349bc2f2a555f081b1b95019085e",
+  "src/opdgrid/train.py": "872cfeb94df7797a6ae7fe0f0da45f960b16059ff2e06332609b8a60630de91c",
+  "src/opdgrid/status.py": "cf78be74d79b4a92581c9c53b3e1a4ef73c35d7419fdb2ec144a2844c220f87b",
+  "src/opdgrid/cli.py": "2a9c46b26d2950c29666e9959064142c04c6ba1f919bc7e1a2ae00403d4dc4a7",
+  "src/opdgrid/v14.py": "11e1c91ad27eed9d6116934da6e36510d88a885a399544cc43211a1b831337b7",
+  "src/opdgrid/v6.py": "ce71e5bdb5209b6e9256c61f8fa4a7844df2f410fff78d090eeca7ab7c8325a6",
+  "src/opdgrid/domains.py": "191d53aac244532f572e6dd3b0809d5bfed37a4e4895a52f1f23cd11054c9f71",
+  "src/opdgrid/stats.py": "3c34df3109aa19937eb08e26c98f8ad164167a4b86d9dbbdf7abcb293a5f4d0b",
+  "src/opdgrid/tasks/langid.py": "2fff27134afeeb05bd111104672318339bb4738bf7b9c631b6e36e03348993e9",
+  "src/opdgrid/tasks/mc_scoring.py": "08894c185abb31df037e9fa5a59b61ae6cbaf22e4d1a4c3e334b98cd0f4eef81",
+  "src/opdgrid/tasks/mgsm_scoring.py": "d1d188df7098612ffab1aaf22b6dce2fb412297ff7e3ee8f6f410071bf791c94",
+  "scripts/grid/run.sh": "92a7dff674170731d19905f156c17878301369f21b842698baec6ae8e34a8f8c"
+ },
+ "sha256_note": "hashes of the registered configs and code (the commit that adds this file); later commits may change code files, the design is configs/v16.json",
+ "v15_unchanged": {
+  "code": "795e791 (origin/main before v16)",
+  "configs": "configs/v4.json ... configs/v15.json",
+  "rule": "tests_grid/test_v16.py v15_fingerprint: the v3-v15 queue (ids, params, deps, order), every v3-v15 training plan (handoffs excluded, start adapters faked, the GPU-time stops of v10, v14 and v15 and the configuration choices of the v15 tuning built from stubs) and the v3-v15 registered analyses on synthetic records (v14 and v15 with stub language identifiers); computed with the code before v16 on configs v4-v15, and with the v16 code on configs v4-v16 with the v16 tasks left out of the hashed queue and plans (their synthetic records present)",
+  "fingerprint": {
+   "analyses": {
+    "v10": "d570dbf02361d6fbf38b737a6f2f5db0954ff85bf8ae6bb9023b9d9456942ca3",
+    "v11": "e29dbad7e12fa57eef1185d64b470a32f2e69ee93cea9f82829f7cb9329a3ed5",
+    "v12": "2d7cbe02667c9bdae2a5bf6085d8a4200e8994cfcb8d4f4a905dd2f32a467705",
+    "v13": "c8644761255883c719ac126affc4384ca9ac7b36d897001556eba9be38da5228",
+    "v14": "0f1616cb0212e946cf29eaf0be153da003586ae1b68301fd82fcd659991cb95f",
+    "v15": "8799bbd0082bf5abeda43363158ba3c368ddf3ae01122f931d2256f66f70d142",
+    "v3": "ad8e798b03dca70ca283a1f4a8ddee885a644d7fe554c915ca55aedb27e2b2b1",
+    "v4": "4550478e2016c613a6fcf5eb54855e0af3d98cbdec9edc9bb71a8021e0a5df31",
+    "v4s": "df434dbbbaf785b748fddb07be86def25362db8126c27648e384c6f076eb1c18",
+    "v5": "fac61c0fce2329ffa7eb39568e2ec5938c35f7ef31095c5272e59b450d2b9151",
+    "v5s": "bc3470f8389682185655feceda563c1380d1a8dc20c99917edf7f99e752c74ec",
+    "v6": "b8652b57dc80c45ce24ac460e6fce7b8e2e0b66f2d342cd549b67675ccc6c783",
+    "v6s": "25a95fce066a5b64e8561087877a9eb04fa7201295a5c58abae49d091a8dad0c",
+    "v7": "3c37a4e5d74549b16d8c599af0b660c30bb5875880dc91ab2bfdfc53f42b5ea7",
+    "v8": "195d3185774c8df0495e037aee4757c70d029db3837de01dafb061c2f0689296",
+    "v9": "c343dfdb69e6b5646f953084bd75a75515098391ed080053347f2424bcdaf5a7"
+   },
+   "n_plans": 6696,
+   "plans": "1aab3540276bec3fed4b384b57a8f660f6a9e8b59198fa1931c1780bbba98bb4",
+   "queue": "7ec16aa58d1ef84f0a34f58c677f4d0214131c2e2b940cdfee00e99f92268a8a",
+   "tasks": 21801
+  }
+ }
+}

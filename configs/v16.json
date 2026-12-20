@@ -1,0 +1,202 @@
+{
+ "name": "opdgrid-v16",
+ "note": "design v16 (registered in configs/prereg-v16.json), merged over configs/grid.json and configs/v4-v15.json by scripts/grid/run.sh. The manuscript states that OPD makes the student resemble its teacher and RLVR teaches what its reward checks, that multilingual problems call for reverse-KL OPD and math with a required answer line for RLVR, and that in code no property besides accuracy separates the two. Designs v14 and v15 test most of this; v16 closes four gaps and adds the registered confirmation of the order contrast, nothing else. A (block v16-lang, training): RLVR whose reward also checks the reasoning language, on mgsm-bn, against the finished grid RLVR and reverse-KL runs. B (block v16-evallong, evaluations only): the finished grid end points of mgsm-bn evaluated with a 2048-token limit instead of the grid evaluation limit. C (no task): a fixed list of code properties read from stored evaluation responses of reverse-KL OPD and RLVR on four code units. D (blocks v16-order-*, training): what protects the reasoning language when RLVR follows another stage; RLVR is started from forward-KL OPD, from reverse-KL OPD with the 8B teacher, from a second SFT stage (the more-training control) and, on mgsm-bn, run for 2048 responses from the handoff and from reverse-KL OPD. E (blocks v16-confirm-*, training): the registered confirmation, on seeds without an earlier RLVR or relay result of these plans, that RLVR lowers r less after reverse-KL OPD than after the SFT handoff. The v16 tasks sit after the v13 tasks and before the v14 tasks; v3-v15 task ids, plans and analyses are unchanged.",
+ "v16": {
+  "design": "configs/prereg-v16.json",
+  "alpha": 0.05,
+  "teacher": "Qwen/Qwen3-30B-A3B",
+  "record": {
+   "snapshot_every": 25,
+   "max_gap_updates": 25,
+   "curve_items": 64,
+   "curve_samples": 4,
+   "note": "v6 rule for the adapters of every v16 training run (kept every 25 updates); no held-out curve is registered (no test reads one), so the heldout_eval rows say 'not registered'. Training-batch rewards and held-out values are separate series in runs-grid/analysis/v16-records.jsonl; the long-limit evaluations are the series eval_limit"
+  },
+  "signflip": {
+   "exact_max": 20,
+   "draws": 100000,
+   "seed": 20261220
+  },
+  "language_reward": {
+   "reward": "strict+lang",
+   "variant": "+lang",
+   "min_r": 0.5,
+   "units": [
+    "mgsm-bn"
+   ],
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B",
+    "Qwen/Qwen3-8B"
+   ],
+   "seeds": [
+    87,
+    97,
+    117,
+    127
+   ],
+   "keep_share": 0.5,
+   "margin_pp": 1.0,
+   "min_latin_letters": 3,
+   "note": "rl+lang/S/mgsm-bn/s<seed>: the grid RLVR plan (same start, items, order, rollout seeds, dynamic sampling, 512 responses) with one change: the reward of a response is 1 only when it is strict-correct and its reasoning is in the question language, i.e. its own target-language ratio r is at least min_r. r is the measure the evaluation reports for the unit (tasks.langid.language_metrics): for Bengali the share of Bengali-script characters among the letters before the last answer line, a script rule that needs no language-identifier model. A response without letters fails the condition. Controls, not trained again: rl/S/mgsm-bn/s<seed> (strict reward) and opd/S/30b-a3b/T-def+rkl_sample/mgsm-bn/s<seed> of the grid at the same seeds. keep_share: R2 asks that the language-checking reward recovers at least this share of the OPD minus RLVR gap in r (as design v14). margin_pp: non-inferiority margin of R3 (as designs v5, v10, v14). min_latin_letters: design v13 rule of the English share (measured only)"
+  },
+  "eval_limit": {
+   "max_new": 2048,
+   "units": [
+    "mgsm-bn"
+   ],
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B",
+    "Qwen/Qwen3-8B"
+   ],
+   "seeds": [
+    87,
+    97,
+    117,
+    127
+   ],
+   "points": [
+    "start",
+    "fkl",
+    "rkl",
+    "rl"
+   ],
+   "margin_pp": 1.0,
+   "note": "<stored grid evaluation id>/max2048: the same adapter, items, 4 samples per item, temperature 1 and sampling seed (eval.eval_seed, so a response that ends within the grid limit is drawn again token for token) as the stored grid evaluation, with max_new tokens instead of the grid evaluation limit of the unit (lengths.eval: 768 for MGSM). The values at the grid limit are the stored grid evaluations of the same adapters. points: start = the handoff, fkl = forward-KL OPD, rkl = reverse-KL OPD (30B-A3B teacher), rl = RLVR"
+  },
+  "code": {
+   "grid": {
+    "units": [
+     "mbpp",
+     "kc-algorithm"
+    ],
+    "students": [
+     "Qwen/Qwen3-0.6B",
+     "Qwen/Qwen3-1.7B",
+     "Qwen/Qwen3-4B",
+     "Qwen/Qwen3-8B",
+     "Qwen/Qwen3-14B"
+    ],
+    "seeds": [
+     87,
+     97,
+     117,
+     127
+    ],
+    "rl_variant": ""
+   },
+   "v14": {
+    "units": [
+     "kc-leetcode",
+     "kc-taco"
+    ],
+    "students": [
+     "Qwen/Qwen3-0.6B",
+     "Qwen/Qwen3-1.7B",
+     "Qwen/Qwen3-4B",
+     "Qwen/Qwen3-8B"
+    ],
+    "seeds": [
+     87,
+     97,
+     117,
+     127
+    ],
+    "rl_variant": "+gpu"
+   },
+   "properties": [
+    "comment_or_docstring",
+    "docstring",
+    "type_hints",
+    "code_lines",
+    "multiple_functions",
+    "import",
+    "outside_share"
+   ],
+   "note": "CPU analysis of stored final-evaluation responses, cached by rows sha256; no task. Per unit, student and seed: reverse-KL OPD (opd/S/30b-a3b/T-def+rkl_sample/u/s<seed>/eval) against RLVR (grid units: rl/S/u/s<seed>/eval; design v14 units: rl+gpu/S/u/s<seed>/eval, the RLVR run that stops at the reverse-KL run's GPU-seconds). Properties of the first fenced code block of a response (the block the existing comment measure reads): comment_or_docstring = the existing measure c; docstring, type_hints (any annotation in a def signature), multiple_functions (more than one def) and import are read from the syntax tree and are missing for a response without a block or with a block that does not parse; code_lines = lines of the block that are neither blank nor a comment line (missing without a block); outside_share = share of the response's characters outside the block. The registered test of a property reads the (student, seed) clusters that have all four units: 0.6B-8B at seeds 87-127; the 14B grid pairs are measured only"
+  },
+  "order": {
+   "units": [
+    "mgsm-bn",
+    "mgsm-de"
+   ],
+   "students": [
+    "Qwen/Qwen3-0.6B",
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B"
+   ],
+   "seeds": [
+    87,
+    97,
+    117,
+    127
+   ],
+   "loss": {
+    "first": "fkl"
+   },
+   "teacher": {
+    "teacher": "Qwen/Qwen3-8B"
+   },
+   "more_sft": {
+    "updates": 128
+   },
+   "unit_sft": {
+    "note": "handoff+sft2-<language>/S/s<seed>: the second SFT stage of more_sft (handoff settings, new optimizer, the same 128 optimizer updates of 8 targets) trained only on the 30B-A3B teacher's verified targets of the run's own unit (targets/30b-a3b/<unit>/s<seed>, the F-split targets the handoff itself reads), in the handoff's order for that unit from its first target, cycled: 1024 sequences over at most 112 targets (the F split of an MGSM unit), so at least 9.1 passes; the plan records the number of distinct targets and passes. Its start evaluation is start+sft2-<language>/S/s<seed>/<unit>; RLVR after it is rl+after-sft2u/S/<unit>/s<seed> (the design v12 second-stage plan)"
+   },
+   "length": {
+    "units": [
+     "mgsm-bn"
+    ],
+    "students": [
+     "Qwen/Qwen3-0.6B",
+     "Qwen/Qwen3-1.7B"
+    ],
+    "responses": 2048,
+    "variant": "+r2048",
+    "curve_samples": 4,
+    "curve_items": 64,
+    "drop_pp": 5.0
+   },
+   "note": "d(X) = r(after the RLVR stage) - r(its start checkpoint X) per (student, unit, seed), both from full-E_u evaluations. Controls, not trained again: d(after SFT) = the grid RLVR run rl/S/u/s<seed> against the handoff's start evaluation; d(after rkl) = the design v12 (0.6B, 4B) and v13 (1.7B) relay run rl+after-rkl_sample/S/u/s<seed> against the evaluation of the reverse-KL OPD run of the 30B-A3B teacher. New RLVR stages use the design v12 second-stage plan (grid RLVR plan, 512 responses, the same U items counted as the next pass, new optimizer, adapters every 25 updates): loss = rl+after-fkl from the finished forward-KL OPD run (30B-A3B); teacher = rl+after-rkl_sample-8b from the finished reverse-KL OPD run with the 8B teacher; more_sft = rl+after-sft2 from handoff+sft2/S/s<seed>, a second SFT stage that starts from the handoff adapter and continues the handoff's target sequence (same targets and order, handoff batch 8) with a new optimizer for 128 optimizer updates, the number of updates of the grid OPD stage (the handoff itself counts 32 updates of 8 targets, so the stages are matched by optimizer updates: 1024 target sequences against the 512 responses of the OPD stage); its start evaluations are start+sft2/S/s<seed>/u. length (mgsm-bn, 0.6B and 1.7B): rl+r2048 = the grid RLVR plan from the handoff with 2048 responses, rl+r2048+after-rkl_sample = the second-stage plan from the reverse-KL OPD run (30B-A3B) with 2048 responses; both with a held-out curve (first 64 E_u items x 4 samples, r and answer-line share at update 0, every kept adapter and the end). drop_pp: the curve table names the first kept update whose r is more than this many points below the curve's update 0 (measured only)"
+  },
+  "confirm": {
+   "units": [
+    "mgsm-bn",
+    "mgsm-de"
+   ],
+   "primary": "mgsm-bn",
+   "students": [
+    "Qwen/Qwen3-1.7B",
+    "Qwen/Qwen3-4B"
+   ],
+   "seeds": [
+    581,
+    591,
+    601,
+    611,
+    621,
+    631,
+    641,
+    651
+   ],
+   "optional": [
+    {
+     "student": "Qwen/Qwen3-0.6B",
+     "seeds": [
+      541,
+      551,
+      561,
+      571
+     ]
+    }
+   ],
+   "known_prior": [
+    "rl+len2048"
+   ],
+   "note": "per (student, unit, seed): the handoff's start evaluation, RLVR from the handoff, reverse-KL OPD (30B-A3B, T-def) from the handoff, RLVR after that OPD run and OPD after that RLVR run; grid plans with 512 responses, second stages with the design v12 settings (the same U items as the next pass, new optimizer), adapters every 25 updates, final evaluations on E_u. The handoffs are the ones the v14 seed setup trains (seeds 581-651); no handoff is created. A needed task that another design already has is reused only when its parameters are identical: on mgsm-bn the start evaluations (v14-setup) and the RLVR runs rl/S/mgsm-bn/s<seed> (the grid-limit arm of v14-long, the grid RLVR plan with adapters every 25 updates) are such tasks. known_prior: the only other RLVR runs allowed on a cell, by the first part of their id: rl+len2048 (v14-long, RLVR with a 2048-token rollout limit from the same handoff, another plan and another question). Any other RLVR or relay run on a cell is an error for the listed students and leaves an optional cell out: the 0.6B student at seeds 541-571 is left out on both units because rl+lrsel/0.6b/<unit>/s<seed> (design v9) exists there"
+  }
+ }
+}
