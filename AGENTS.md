@@ -82,15 +82,15 @@ Do not start or change these unless the human asks. The rest of this file is abo
 
 | Purpose | Command |
 |---|---|
-| Status (short screen) | `bash scripts/grid/run.sh status` |
-| Status with every detail | `bash scripts/grid/run.sh status --full` (also `--all-nodes`: gone and finished workers) |
-| Run on this node | `bash scripts/grid/run.sh` |
-| Report file | `bash scripts/grid/run.sh report` |
-| Clear failure records | `bash scripts/grid/run.sh retry-failed` |
-| Ask all workers to stop | `bash scripts/grid/run.sh stop` |
+| Status (short screen) | `bash scripts/run.sh status` |
+| Status with every detail | `bash scripts/run.sh status --full` (also `--all-nodes`: gone and finished workers) |
+| Run on this node | `bash scripts/run.sh` |
+| Report file | `bash scripts/run.sh report` |
+| Clear failure records | `bash scripts/run.sh retry-failed` |
+| Ask all workers to stop | `bash scripts/run.sh stop` |
 
 - `status` only reads the queue. Do not use `--watch`: it repaints until Ctrl-C and never returns.
-- `bash scripts/grid/run.sh` (no argument) runs in the foreground until this node's queue work ends: setup (once,
+- `bash scripts/run.sh` (no argument) runs in the foreground until this node's queue work ends: setup (once,
   shared), a CPU check of the recording code, a model check, then one worker per GPU or GPU pair on **every GPU of
   this node** (`GPUS=0,1` limits the GPUs, `PAIRS` = number of 2-GPU workers, default 1), then the analyses. It also
   deletes a pending STOP request. Ctrl-C (or TERM to the script) stops this node's workers and releases their tasks.
@@ -188,7 +188,7 @@ large files; never open `*.pt` or `*.rows.jsonl.gz` files.
 You may, without asking:
 - run `status`, `status --full`, `report`;
 - read the files listed in section 4;
-- start `bash scripts/grid/run.sh` on **this node** when all of these hold: the box says `no node is working`, or
+- start `bash scripts/run.sh` on **this node** when all of these hold: the box says `no node is working`, or
   this node is absent from the nodes list while tasks are left; `nvidia-smi` shows no process on the GPUs you will
   use; no `STOP REQUESTED` line is shown (a person asked for the stop); the last start on this node did not end with
   a setup or check error. The script stays in the foreground for hours or days and holds the shell it was started
@@ -280,7 +280,7 @@ rows as an uninterrupted one. `OPDGRID_SAVE_SECONDS` is the save interval (3600)
 
 ### 8.3 At every check
 
-Check every 30 to 60 minutes with `bash scripts/grid/run.sh status`; use `status --full` when a rule below asks for
+Check every 30 to 60 minutes with `bash scripts/run.sh status`; use `status --full` when a rule below asks for
 it. Read logs with `tail -n 50` or `grep`, never whole.
 
 1. Write down the time, the box numbers (DONE, RUNNING, FAILED, WAITING) and the preparation line (`N of M done`).
@@ -341,7 +341,7 @@ When:
 - at `ALL DONE`, once.
 
 How (CPU only, starts nothing on GPUs, safe to repeat; never two at the same time; it may take several minutes):
-1. `bash scripts/grid/run.sh report`. It runs the registered analyses, the diagnosis, the tables by task and domain,
+1. `bash scripts/run.sh report`. It runs the registered analyses, the diagnosis, the tables by task and domain,
    `status --full` and the record checks, rewrites `runs-grid/analysis/`, and writes a new file
    `$OPD_WORK/logs/grid-report-<host>-<UTC time>.txt` (`grid-report-latest.txt` points to it). Do not set
    `OPD_REPORT_TO` or any other variable.
