@@ -1,5 +1,7 @@
 # OPD multilingual: experiment code
 
+> **Coding agents** · Read [AGENTS.md](./AGENTS.md) before making changes. Check for more specific guidance in the directories you will edit. If your tool skips project instructions, start with `Read AGENTS.md at the repository root and any applicable subdirectory guides before editing.`
+
 Small-student staged post-training (SFT, on-policy distillation, RL with verifiable rewards) across ten languages:
 what each method imprints (answer format, reasoning language) and when each method helps (teacher gap, student
 solve rate).
