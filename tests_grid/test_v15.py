@@ -104,7 +104,7 @@ def test_v15_runtime_attaches_the_teacher_adapter(grid_env):
     settings = {"device": "cpu", "dtype": "float32", "cpu_dtype": "float32", "teacher_offload": False,
                 "gradient_checkpointing": False, "vocab_chunk": 7, "max_context": 256, "local_files_only": True,
                 "lora": {"targets": ["q_proj", "v_proj"], "rank": 4, "alpha": 8}}
-    donor = AutoModelForCausalLM.from_pretrained(m["Qwen3-1.7B"], dtype=torch.float32)
+    donor = AutoModelForCausalLM.from_pretrained(m["Qwen3-1.7B"], dtype=torch.float32, local_files_only=True)
     lora.inject(donor, targets=("q_proj", "v_proj"), rank=4, alpha=8, seed=3)
     with torch.no_grad():
         for n, p in lora.adapter_parameters(donor).items():

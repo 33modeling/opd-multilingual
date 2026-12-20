@@ -48,7 +48,6 @@ set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$REPO"
 [ -f "$REPO/.cluster_env.local.sh" ] && . "$REPO/.cluster_env.local.sh"
-if [ "${1:-}" = v4 ]; then shift; fi   # "run.sh v4 ..." still works; v4 is part of the default queue
 ACTION=${1:-all}
 GV=${GROUP_VOLUME:-/group-volume}
 if [ -z "${OPD_USER:-}" ]; then
@@ -58,7 +57,15 @@ if [ -z "${OPD_USER:-}" ]; then
     [ -n "$own" ] && OPD_USER=$(basename "$own")
   fi
 fi
-WORK=${OPD_WORK:-$GV/$OPD_USER/opd-grid}
+# WORK is decided here only. OPD_WORK is an explicit override: it must name an existing folder (a value left in the
+# shell from an older session cannot silently create a new tree), and the line below always says where WORK came from.
+if [ -n "${OPD_WORK:-}" ]; then
+  [ -d "$OPD_WORK" ] || { echo "refusing OPD_WORK=$OPD_WORK: no such folder (unset OPD_WORK to use $GV/$OPD_USER/opd-grid)" >&2; exit 2; }
+  WORK=$OPD_WORK; WORK_FROM=OPD_WORK
+else
+  WORK=$GV/$OPD_USER/opd-grid; WORK_FROM=default
+fi
+echo "WORK=$WORK (from $WORK_FROM)" >&2
 case "$WORK" in
   "$GV"/*) ;;
   *) [ "${OPD_ALLOW_ANY_WORK:-0}" = 1 ] || { echo "refusing OPD_WORK=$WORK: outputs must live under $GV" >&2; exit 2; } ;;
@@ -74,7 +81,18 @@ export HF_HUB_DISABLE_TELEMETRY=1 TOKENIZERS_PARALLELISM=false PYTHONUNBUFFERED=
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-4} MKL_NUM_THREADS=${MKL_NUM_THREADS:-4}
 export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
 export MLOPD_LID_MODEL=$WORK/assets/lid.176.bin
-export MCOPD_CODE_PYTHONPATH=${MCOPD_CODE_PYTHONPATH:-$WORK/pylib}
+# the code executor's extra import path (pytest next to the venv): $WORK/pylib unless MCOPD_CODE_PYTHONPATH names
+# existing folders (':'-separated); printed at start like WORK
+if [ -n "${MCOPD_CODE_PYTHONPATH:-}" ]; then
+  IFS=: read -r -a _cpp <<< "$MCOPD_CODE_PYTHONPATH"
+  for _d in "${_cpp[@]}"; do
+    [ -z "$_d" ] || [ -d "$_d" ] || { echo "refusing MCOPD_CODE_PYTHONPATH=$MCOPD_CODE_PYTHONPATH: no folder $_d" >&2; exit 2; }
+  done
+  echo "MCOPD_CODE_PYTHONPATH=$MCOPD_CODE_PYTHONPATH (from MCOPD_CODE_PYTHONPATH)" >&2
+else
+  MCOPD_CODE_PYTHONPATH=$WORK/pylib
+fi
+export MCOPD_CODE_PYTHONPATH
 export PYTHONPATH=$REPO/src:$WORK/pylib${PYTHONPATH:+:$PYTHONPATH}
 PINS=$WORK/model-revisions.json
 [ -f "$PINS" ] || echo '{"model_revisions": {}}' > "$PINS"  # filled by the first model download
@@ -201,11 +219,8 @@ setup() {
   fetch_lid
   log "setup: data check"
   check_data "$py"
-  log "setup: CPU tests (tests_grid, about a minute); models are downloaded by the tasks that need them"
-  if ! nice -n 10 "$py" -m pytest -q -p no:cacheprovider -o addopts="" tests_grid > "$WORK/logs/cpu-tests-$HOST.log" 2>&1; then
-    tail -30 "$WORK/logs/cpu-tests-$HOST.log"; echo "CPU tests failed (log above)" >&2; exit 1
-  fi
-  tail -1 "$WORK/logs/cpu-tests-$HOST.log"
+  # no CPU tests here: tests_grid runs on the PC before every push (README "Size grid"); models are downloaded by the
+  # tasks that need them
   echo "$(date -Iseconds) $HOST $py" > "$stamp"
   kill "$beat" 2>/dev/null || true
   rm -rf "$lock"
@@ -315,33 +330,6 @@ analyze() {
   return "$rc"
 }
 
-# Design v6/v7 recording check before the first v6/v7 task on this code: the CPU tests of the v6 and v7 arms run a tiny
-# queue (training, kept adapters every N updates, held-out curve, S0 lr choice, records export) and verify the
-# exported records. The stamp holds the code version, so a new commit runs the check again (a few minutes).
-v6_ready() {
-  local stamp=$WORK/.v6-ready code
-  code=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)
-  if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$code" ]; then log "v6-v13 recording check passed for $code"; return; fi
-  log "v6-v13 recording check (CPU tests of the v6-v13 arms and their records)"
-  # the registration fingerprints (test_prereg_*: v3-v8 queue, plans and analyses unchanged; about 20 CPU-minutes x 16
-  # cores each) are checked before every push and are not repeated here; they run with the full tests of setup
-  # fixed CPU thread counts (MKL/OpenMP may drop threads on a busy node, which changes float sums of the tiny test
-  # models); a failure is run once more before giving up, so one such difference does not keep the workers from starting
-  local try
-  for try in 1 2; do
-    if MKL_DYNAMIC=FALSE OMP_DYNAMIC=FALSE nice -n 10 "$(python_path)" -m pytest -q -p no:cacheprovider -o addopts="" \
-        tests_grid -k "(v6 or v7 or v8 or v9 or v10 or v11 or v12 or v13) and not prereg" > "$WORK/logs/v6-ready-$HOST.log" 2>&1; then break; fi
-    if [ "$try" = 2 ]; then
-      tail -30 "$WORK/logs/v6-ready-$HOST.log"
-      echo "DIAGNOSIS: v6-v13 recording check failed twice (log above). ACTION: no worker started; send the log $WORK/logs/v6-ready-$HOST.log" >&2
-      exit 1
-    fi
-    grep -E "^FAILED" "$WORK/logs/v6-ready-$HOST.log" | head -5; log "recording check failed once; running it again"
-  done
-  tail -1 "$WORK/logs/v6-ready-$HOST.log"
-  echo "$code" > "$stamp"
-}
-
 # every model the queue needs is checked (and fetched if missing) before any GPU work starts; the v3 grid already put
 # all of them in $HF_HUB_CACHE, so this normally takes seconds
 fetch_first() {
@@ -423,7 +411,6 @@ case "$ACTION" in
     rm -f runs-grid/STOP smoke-runs-grid/STOP
     setup
     PY=$(python_path)
-    CUDA_VISIBLE_DEVICES= v6_ready
     fetch_first
     # the smoke is opt-in (bash scripts/grid/run.sh smoke or SMOKE=1): it needed the 4B and 30B-A3B downloads before
     # any real task could start; a broken cell now only stops its own tasks (2 failures each), the rest keeps running

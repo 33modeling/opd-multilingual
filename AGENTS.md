@@ -177,7 +177,7 @@ and `smoke-runs-grid` in the checkout are links into it.
 | `runs-grid/STOP` | stop request |
 | `runs-grid/analysis/*.json`, `*-records.jsonl` | analysis outputs (results) |
 | `$OPD_WORK/logs/queue-<host>-gpu<ids>.log` | worker log of one GPU or GPU pair (lines `start`, `done`, `FAIL`, `WAIT`) |
-| `$OPD_WORK/logs/` other | `cpu-tests-<host>.log`, `v6-ready-<host>.log`, `prefetch-<host>.log`, `grid-report-*.txt` |
+| `$OPD_WORK/logs/` other | `prefetch-<host>.log`, `grid-report-*.txt` (`cpu-tests-<host>.log`, `v6-ready-<host>.log`: older runs; run.sh runs no CPU tests since 2026-12-20) |
 | `$OPD_WORK/hf`, `.venv-cu126`, `pylib`, `assets`, `model-revisions.json`, `.setup.done`, `.python` | model cache and environment |
 
 Safe to read: everything above, plus `configs/`, `README.md`, `src/opdgrid/README.md`. Use `tail` or `head` on
@@ -212,8 +212,8 @@ You must never:
 - judge a research outcome. You report queue state; the registered analysis decides results.
 
 Stop and report, changing nothing, when: a task is STOPPED and you cannot show the cause is gone, or is STOPPED again
-after one `retry-failed`; a worker log says `stopping this worker: N failures in a row`; `run.sh` ends with `CPU
-tests failed`, `DIAGNOSIS: ... recording check failed twice` or `a model could not be fetched`; or the case is not
+after one `retry-failed`; a worker log says `stopping this worker: N failures in a row`; `run.sh` ends with `a model
+could not be fetched`; or the case is not
 in section 6.
 
 ## 6. When status shows X, do Y

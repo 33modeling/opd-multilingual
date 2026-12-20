@@ -27,7 +27,15 @@ if [ -z "${OPD_USER:-}" ]; then
     [ -n "$own" ] && OPD_USER=$(basename "$own")
   fi
 fi
-WORK=${OPD_WORK:-$GV/$OPD_USER/opd-math-code-acl2027}
+# WORK is decided here only. OPD_WORK is an explicit override: it must name an existing folder (a value left in the
+# shell from an older session cannot silently create a new tree), and the line below always says where WORK came from.
+if [ -n "${OPD_WORK:-}" ]; then
+  [ -d "$OPD_WORK" ] || { echo "refusing OPD_WORK=$OPD_WORK: no such folder (unset OPD_WORK to use $GV/$OPD_USER/opd-math-code-acl2027)" >&2; exit 2; }
+  WORK=$OPD_WORK; WORK_FROM=OPD_WORK
+else
+  WORK=$GV/$OPD_USER/opd-math-code-acl2027; WORK_FROM=default
+fi
+echo "WORK=$WORK (from $WORK_FROM)" >&2
 case "$WORK" in
   "$GV"/*) ;;
   *) [ "${OPD_ALLOW_ANY_WORK:-0}" = 1 ] || { echo "refusing OPD_WORK=$WORK: outputs must live under $GV" >&2; exit 2; } ;;
@@ -41,7 +49,18 @@ export HF_HUB_DISABLE_TELEMETRY=1 TOKENIZERS_PARALLELISM=false PYTHONUNBUFFERED=
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-4} MKL_NUM_THREADS=${MKL_NUM_THREADS:-4}
 export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
 export PYTHONPATH=$REPO/src:$WORK/pylib${PYTHONPATH:+:$PYTHONPATH}
-export MCOPD_CODE_PYTHONPATH=${MCOPD_CODE_PYTHONPATH:-$WORK/pylib}
+# the code executor's extra import path (pytest next to the venv): $WORK/pylib unless MCOPD_CODE_PYTHONPATH names
+# existing folders (':'-separated); printed at start like WORK
+if [ -n "${MCOPD_CODE_PYTHONPATH:-}" ]; then
+  IFS=: read -r -a _cpp <<< "$MCOPD_CODE_PYTHONPATH"
+  for _d in "${_cpp[@]}"; do
+    [ -z "$_d" ] || [ -d "$_d" ] || { echo "refusing MCOPD_CODE_PYTHONPATH=$MCOPD_CODE_PYTHONPATH: no folder $_d" >&2; exit 2; }
+  done
+  echo "MCOPD_CODE_PYTHONPATH=$MCOPD_CODE_PYTHONPATH (from MCOPD_CODE_PYTHONPATH)" >&2
+else
+  MCOPD_CODE_PYTHONPATH=$WORK/pylib
+fi
+export MCOPD_CODE_PYTHONPATH
 CONFIG=configs/h100.json
 SMOKE_CONFIG=configs/h100.json,configs/h100-smoke.json
 SETUP_VERSION=1

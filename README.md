@@ -93,7 +93,7 @@ pre-registration: `configs/prereg-grid.json`). One package merges the shared cod
 `src/opdgrid/README.md`.
 
     PYTHONPATH=src python -m opdgrid --config configs/grid-h100.json queue dry-run
-    PYTHONPATH=src python -m pytest -q -o addopts="" tests_grid
+    PYTHONPATH=src python -m pytest -q -o addopts="" tests_grid   # on the PC before every push; the cluster run.sh runs no CPU tests
 
 Design v4 (`docs/DESIGN-v4-reverse-kl-2026-11-30.md`, registered in `configs/prereg-v4.json`, tag `prereg-v4`): reverse-KL OPD (Thinking Machines sampled-token and full-vocabulary), LoRA r32 on every linear layer, a learning-rate check and a 128-response learning curve in the 1.7B and 8B x 30B-A3B cells, against the v3 forward-KL OPD and RL runs. H100: the plain `bash scripts/grid/run.sh` runs it with the grid (models checked before any GPU work), `run.sh status`, `run.sh report`; analysis `python -m opdgrid --config configs/grid.json,configs/v4.json v4`.
 

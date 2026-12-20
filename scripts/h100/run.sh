@@ -28,7 +28,15 @@ if [ -z "${OPD_USER:-}" ]; then
     [ -n "$own" ] && OPD_USER=$(basename "$own")
   fi
 fi
-WORK=${OPD_WORK:-$GV/$OPD_USER/opd-multilingual-acl2027}
+# WORK is decided here only. OPD_WORK is an explicit override: it must name an existing folder (a value left in the
+# shell from an older session cannot silently create a new tree), and the line below always says where WORK came from.
+if [ -n "${OPD_WORK:-}" ]; then
+  [ -d "$OPD_WORK" ] || { echo "refusing OPD_WORK=$OPD_WORK: no such folder (unset OPD_WORK to use $GV/$OPD_USER/opd-multilingual-acl2027)" >&2; exit 2; }
+  WORK=$OPD_WORK; WORK_FROM=OPD_WORK
+else
+  WORK=$GV/$OPD_USER/opd-multilingual-acl2027; WORK_FROM=default
+fi
+echo "WORK=$WORK (from $WORK_FROM)" >&2
 case "$WORK" in
   "$GV"/*) ;;
   *) [ "${OPD_ALLOW_ANY_WORK:-0}" = 1 ] || { echo "refusing OPD_WORK=$WORK: outputs must live under $GV" >&2; exit 2; } ;;
