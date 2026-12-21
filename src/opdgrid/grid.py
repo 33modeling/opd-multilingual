@@ -57,9 +57,13 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 from pathlib import Path
 import shutil
+import sys
+import threading
 import time
+import traceback
 
 from .data import Dataset
 from .util import domain_of, length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
@@ -121,8 +125,11 @@ class Context:
         self._executor = None
         self._identifier = None
         self.progress = None  # progress.json of the running eval / teacher-sampling task
+        self.sign = time.time()   # last time the running task reported (read by the stall watch of the worker)
+        self.downloading = False  # a model download is running: it has its own stall restart (models.download)
 
     def report(self, **info):
+        self.sign = time.time()
         if self.progress is not None:
             try:
                 write_json(self.progress, {**info, "time": time.time()})
@@ -202,7 +209,12 @@ class Context:
             for repo in (student, teacher):     # downloads a missing model first (run.sh: OPDGRID_FETCH=1)
                 if repo is not None:
                     self.report(stage=f"model {repo}")
-                    rev = ensure(repo, revisions.get(repo), log=getattr(self, "log", print))
+                    self.downloading = True
+                    try:
+                        rev = ensure(repo, revisions.get(repo), log=getattr(self, "log", print))
+                    finally:
+                        self.downloading = False
+                        self.sign = time.time()
                     if rev:
                         revisions[repo] = rev
             # design v9 (another model family): per-model settings; "template_from" renders every prompt of the runtime
@@ -214,7 +226,12 @@ class Context:
             stop = sorted({x for m in (student, teacher) if m for x in (ms.get(m) or {}).get("stop_tokens", [])})
             if template_from and template_from != first:
                 self.report(stage=f"model {template_from}")
-                rev = ensure(template_from, revisions.get(template_from), log=getattr(self, "log", print))
+                self.downloading = True
+                try:
+                    rev = ensure(template_from, revisions.get(template_from), log=getattr(self, "log", print))
+                finally:
+                    self.downloading = False
+                    self.sign = time.time()
                 if rev:
                     revisions[template_from] = rev
             models = {"student": student, "teacher": teacher, "revisions": revisions}
@@ -3404,6 +3421,100 @@ def idle_reason(ctx, tasks, leases, gpus):
     return "waiting for work: " + ", ".join(parts)
 
 
+class Stalled(RuntimeError):
+    """The running task gave no sign of life for the stall limit (a hung GPU call, a deadlock)."""
+
+
+def _restart_worker():
+    """Replace this worker process by a new one with the same command line, GPUs and process id. A task whose main
+    thread hangs inside a GPU call cannot be interrupted from Python; the new process image drops it."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        argv = list(getattr(sys, "orig_argv", None) or [sys.executable, "-m", "opdgrid", *sys.argv[1:]])
+        os.execv(sys.executable, [sys.executable, *argv[1:]])
+    except Exception:  # noqa: BLE001
+        os._exit(70)
+
+
+class StallWatch:
+    """Watches the task a worker runs. Signs of life: ctx.report (every sampled batch, every stage), and any file
+    written into the task folder (progress.json of a training run at every update, saved partial results). The lease
+    heartbeat is a thread of its own and keeps beating while the task hangs, so no other worker takes the task
+    (2026-12-20: an evaluation sat for 8 hours after loading its weights and stayed 'running'). After `limit`
+    seconds without a sign the watch writes the stack of every thread to the worker log, records a failure of the
+    task with the stack of the hung thread (after max_failures the task is STOPPED and shows that stack), gives the
+    lease back and restarts the worker process; the task is then taken again like after any failure. A model
+    download is not watched here (models.download restarts a download that stops growing)."""
+
+    def __init__(self, ctx, t, lease, leases, *, log=print, limit=7200., tick=None, act=None):
+        self.ctx, self.t, self.lease, self.leases, self.log = ctx, t, lease, leases, log
+        self.limit, self.tick, self.act = float(limit), float(tick or min(60., limit / 4)), act
+        self.began = time.time()
+        self.main = threading.get_ident()
+        self.fired = False
+        self._stop = threading.Event()
+        ctx.sign = self.began
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def last_sign(self):
+        newest = max(self.began, float(getattr(self.ctx, "sign", 0.) or 0.))
+        try:
+            with os.scandir(self.ctx.dir(self.t)) as entries:
+                for entry in entries:
+                    try:
+                        newest = max(newest, entry.stat().st_mtime)
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+        return newest
+
+    def quiet(self, now=None):
+        if getattr(self.ctx, "downloading", False):
+            self.ctx.sign = time.time()
+            return 0.
+        return (now or time.time()) - self.last_sign()
+
+    def _loop(self):
+        while not self._stop.wait(self.tick):
+            quiet = self.quiet()
+            if quiet > self.limit and not self._stop.is_set():
+                self.fire(quiet)
+                return
+
+    def fire(self, quiet):
+        self.fired = True
+        frame = sys._current_frames().get(self.main)
+        stack = "".join(traceback.format_stack(frame)) if frame is not None else ""
+        message = (f"{self.t['id']}: no sign of life for {quiet / 60:.0f} min (limit {self.limit / 60:.0f} min); "
+                   f"the worker restarts and the task is taken again. Stack of the task thread:\n{stack[-3000:]}")
+        self.log(f"STALL {message}")
+        try:
+            import faulthandler
+            faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            count = self.leases.record_failure(self.t, Stalled(message))
+            self.log(f"FAIL  {self.t['id']} ({count}/{self.leases.max_failures}): Stalled")
+        except Exception as error:  # noqa: BLE001
+            self.log(f"could not record the stall of {self.t['id']}: {error}")
+        try:
+            self.lease.release()
+            self.leases.beat_worker("stopped")
+        except Exception:  # noqa: BLE001
+            pass
+        (self.act or _restart_worker)()
+
+    def stop(self):
+        self._stop.set()
+
+
 def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wait=False, poll=60., gpus=1,
               max_streak=3):
     """Run ready tasks until none is left (with leases: shared with other workers on the same runs/ directory)."""
@@ -3454,7 +3565,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             failed = [x["id"] for x in waiting if leases is not None and leases.failed(x)]
             log(f"queue idle: {len(waiting)} unfinished task(s)"
                 + (f"; {len(failed)} STOPPED after repeated failures ({len(blocked) - len(failed)} wait on them): "
-                   f"{', '.join(failed[:10])} — fix, then bash scripts/grid/run.sh retry-failed and start again"
+                   f"{', '.join(failed[:10])} — fix, then bash scripts/run.sh retry-failed and start again"
                    if failed else ""))
             break
         began = time.monotonic()
@@ -3463,6 +3574,11 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         if leases is not None:
             leases.beat_worker("running", gpus=gpus, task=t["id"])
         ctx.lease = lease
+        watch = None
+        if lease is not None:
+            limit = float(ctx.cfg.get("queue", {}).get("stall_minutes", 120)) * 60
+            if limit > 0:
+                watch = StallWatch(ctx, t, lease, leases, log=log, limit=limit)
         try:
             execute(ctx, t)
         except LowDisk as error:
@@ -3492,6 +3608,8 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
                 break
             continue
         finally:
+            if watch is not None:
+                watch.stop()
             if lease is not None:
                 lease.release()
         streak = 0

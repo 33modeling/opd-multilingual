@@ -150,9 +150,9 @@ ALIVE_SECONDS = 90     # workers rewrite their heartbeat every 15 s
 SILENT_SECONDS = 300   # a task lease is rewritten every 60 s; silent this long = not confirmed
 QUIET_SECONDS = 1800   # running but no progress.json update this long: probably stuck (model load is minutes)
 LOST_SECONDS = 900     # Leases.stale: after this the next free worker takes the task over (resumes latest.pt)
-RETRY_COMMAND = "bash scripts/grid/run.sh retry-failed"
-START_COMMAND = "bash scripts/grid/run.sh"
-REPORT_COMMAND = "bash scripts/grid/run.sh report"
+RETRY_COMMAND = "bash scripts/run.sh retry-failed"
+START_COMMAND = "bash scripts/run.sh"
+REPORT_COMMAND = "bash scripts/run.sh report"
 CELL_LEGEND = ("cells: done/total tasks of that student, seed and method (training + its evaluations) · ✓ all done · "
                "N▶ running · N○ can start · N↻ restart by themselves · N✗ STOPPED, needs you · · = waiting only · "
                "- = no such run")
@@ -996,7 +996,7 @@ def results_lines(model, ctx, width):
                  for a, v in ((a, arms[a]) for a in order)]
         for part in wrap(f"   {s:<6} " + " · ".join(cells), width, "          "):
             out.append(part)
-    out.append(paint("   full analysis (cells, Q1-Q3, Holm): bash scripts/grid/run.sh analyze", "dim"))
+    out.append(paint("   full analysis (cells, Q1-Q3, Holm): bash scripts/run.sh analyze", "dim"))
     return out
 
 
@@ -1008,7 +1008,7 @@ def health_lines(model, width, root):
     for w in model["workers"]:
         if w["state"] in ("running", "busy", "starting", "idle") and w.get("code") and w["code"] != current:
             out.append(("warn", f"{w['host']} GPU {w.get('visible') or '?'} runs code {w['code']}, this checkout is "
-                                f"{current}: git pull there, stop it (bash scripts/grid/run.sh stop) and start it again"))
+                                f"{current}: git pull there, stop it (bash scripts/run.sh stop) and start it again"))
     for name in ("", ".leases", ".failures", ".workers", "grid"):
         path = runs / name
         if path.exists() and not os.access(path, os.R_OK | os.X_OK):
@@ -1036,7 +1036,7 @@ def health_lines(model, width, root):
     quiet = [r for r in model["records"] if r["state"] == "running" and (r.get("quiet") or 0) > QUIET_SECONDS]
     for r in quiet[:4]:
         out.append(("bad", f"{r['id']} on {r['host']}: no progress record for {age_text(r['quiet'])} "
-                           "(stuck? check its log; stopping that worker hands the task to the next free node)"))
+                           "(stuck? its worker restarts itself after 2 h without a sign of life and the task is taken again)"))
     failures = [x for x in (read(p) for p in sorted((runs / ".failures").glob("*.json"))) if x]
     recovered = [f for f in failures if model["index"].get(f.get("task"), {}).get("state") == "done"]
     if failures:
@@ -1308,7 +1308,7 @@ def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=Non
                (" …" if len(mine) > 2 else ""), "run") if mine else "no grid task here") + f" · GPU util/memory {gpu_line}"]
     smoke = work / ".smoke.done"
     out.append(paint(f"smoke passed {smoke.read_text().strip()}", "dim") if smoke.exists()
-               else paint("smoke not passed yet (bash scripts/grid/run.sh runs it first)", "warn"))
+               else paint("smoke not passed yet (bash scripts/run.sh runs it first)", "warn"))
     out.append("")
 
     # 1. time left
@@ -1323,7 +1323,7 @@ def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=Non
     if not left:
         out.append("   finished")
     elif e is None:
-        out.append(paint("   unknown — no live node is working on the queue (start: bash scripts/grid/run.sh on each node)",
+        out.append(paint("   unknown — no live node is working on the queue (start: bash scripts/run.sh on each node)",
                          "warn"))
     else:
         out.append(f"   {range_text(e['low'], e['high'], now)[1]} "

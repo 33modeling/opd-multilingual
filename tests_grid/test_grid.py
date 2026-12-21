@@ -137,7 +137,7 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
         lines = text.splitlines()
         assert lines[0].startswith("opd-multilingual-acl2027/grid status · code ") and lines[0].endswith("KST")
         assert lines[-2] == f"┃ LEFT {n} of {n}   RUNNING 0   DONE 0   FAILED 0   WAITING {n}", lines[-2]
-        assert lines[-1] == "┃ no node is working · start: bash scripts/grid/run.sh", lines[-1]
+        assert lines[-1] == "┃ no node is working · start: bash scripts/run.sh", lines[-1]
         assert lines[-3].startswith(" total ")
     assert "no worker has started yet" not in short and len(short.splitlines()) <= 30
     assert short.splitlines()[1] == "counts: one = one experiment run" and short.splitlines()[0].startswith("opd-multilingual status · code ")
@@ -197,7 +197,7 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
     screen = format_status(model, gpus=[], host="here", width=140, full=True)
     assert all(r["state"] == "done" for r in model["records"])
     assert "not finished 0 of" in screen and "finished" in screen and "screen counts disagree" not in screen
-    assert "recently finished" in screen and "interim accuracy" not in screen and "results: bash scripts/grid/run.sh report" in screen
+    assert "recently finished" in screen and "interim accuracy" not in screen and "results: bash scripts/run.sh report" in screen
     assert screen.splitlines()[-1].startswith(f"┃ ALL DONE {len(tasks):,} of {len(tasks):,} · last task finished ")
     os.environ["OPDGRID_STATUS_RESULTS"] = "1"   # what run.sh report sets: the interim accuracies stay in the report
     try:
@@ -5017,3 +5017,154 @@ def test_v14_end_to_end_runs_records_analysis_status(grid_env, tmp_path, capsys)
     assert len([x for x in exps if not x["block"].startswith("v14")]) == old_exps
     assert all(x["state"] == "done" for x in exps)
     assert all(label.isascii() for b, label, _ in st.BLOCKS if b.startswith("v14"))
+
+
+def _stall_fixture(tmp_path):
+    from types import SimpleNamespace
+    from opdgrid.lease import Leases
+    task = {"pair": "grid", "id": "opd/x/eval", "kind": "eval", "block": "b", "hours": 0.1}
+    out = tmp_path / "task"
+    out.mkdir()
+    ctx = SimpleNamespace(sign=0., downloading=False, dir=lambda t: out)
+    leases = Leases(tmp_path / "runs", worker="host:gpu0:pid1", beat=0.05)
+    return task, out, ctx, leases
+
+
+def test_stall_watch_restarts_a_worker_whose_task_gives_no_sign_of_life(tmp_path):
+    """2026-12-20: an evaluation hung after loading its weights; the lease heartbeat kept the task 'running' for 8
+    hours. The watch records the failure with the stack of the hung thread, gives the lease back and restarts."""
+    import threading, time
+    from opdgrid import grid
+    task, out, ctx, leases = _stall_fixture(tmp_path)
+    lease = leases.acquire(task)
+    acted, lines = threading.Event(), []
+    watch = grid.StallWatch(ctx, task, lease, leases, log=lines.append, limit=0.3, tick=0.05, act=acted.set)
+    assert acted.wait(5), "the watch did not fire"      # this thread 'hangs' here, like the task thread did
+    assert watch.fired and any(line.startswith("STALL opd/x/eval") for line in lines)
+    assert leases.failure_count(task) == 1
+    record = leases.failed_list()[0]["error"]
+    assert "no sign of life" in record and "test_stall_watch_restarts" in record   # where the task thread hung
+    assert not lease.path.exists()                      # the next worker takes the task at once
+    assert leases.acquire(task) is not None
+
+
+def test_stall_watch_stays_quiet_while_the_task_reports_writes_or_downloads(tmp_path):
+    import threading, time
+    from opdgrid import grid
+    task, out, ctx, leases = _stall_fixture(tmp_path)
+    lease = leases.acquire(task)
+    acted = threading.Event()
+    watch = grid.StallWatch(ctx, task, lease, leases, log=lambda line: None, limit=0.4, tick=0.05, act=acted.set)
+    end = time.time() + 0.9
+    while time.time() < end:                            # ctx.report of every batch
+        ctx.sign = time.time()
+        time.sleep(0.05)
+    end = time.time() + 0.9
+    while time.time() < end:                            # a training run writes progress.json at every update
+        (out / "progress.json").write_text("{}")
+        time.sleep(0.05)
+    ctx.downloading = True                              # a model download has its own stall restart
+    time.sleep(0.9)
+    assert not acted.is_set() and not watch.fired
+    watch.stop()
+    ctx.downloading = False
+    time.sleep(0.9)                                     # stopped with the task: a finished task is never restarted
+    assert not acted.is_set() and leases.failure_count(task) == 0
+    lease.release()
+
+
+def test_restart_worker_starts_the_same_command_again_in_the_same_process(tmp_path):
+    import os, subprocess, sys
+    code = ("import os, sys\n"
+            "print('pid', os.getpid(), flush=True)\n"
+            "if os.environ.get('OPD_TEST_RESTARTED'):\n"
+            "    print('restarted', sys.argv[1:], flush=True); sys.exit(0)\n"
+            "os.environ['OPD_TEST_RESTARTED'] = '1'\n"
+            "from opdgrid import grid\n"
+            "grid._restart_worker()\n")
+    script = tmp_path / "worker.py"
+    script.write_text(code)
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    env.pop("OPD_TEST_RESTARTED", None)
+    done = subprocess.run([sys.executable, str(script), "queue", "worker", "--wait"], env=env, capture_output=True,
+                          text=True, timeout=120)
+    lines = done.stdout.split("\n")
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert lines[0] == lines[1] and lines[0].startswith("pid ")       # same process id: run.sh still waits on it
+    assert lines[2] == "restarted ['queue', 'worker', '--wait']"
+
+
+def test_worker_takes_a_stalled_task_again_and_finishes_the_queue(grid_env, grid_overrides, tmp_path, monkeypatch):
+    """The worker loop itself: the first task hangs once; the watch fires, the task is run again and every task of
+    the queue finishes with one recorded failure (in the cluster the restart replaces the worker process)."""
+    import threading
+    from opdgrid import grid
+    from opdgrid.grid import Context, build_queue, load_config, run_queue
+    from opdgrid.lease import Leases
+    over = grid_overrides(grid_env, tmp_path / "runs")
+    over["queue"] = {**over.get("queue", {}), "stall_minutes": 0.01}
+    ctx = Context(load_config(overrides=over), root=tmp_path)
+    leases = Leases(ctx.runs)
+    real, released, hung = grid.execute, threading.Event(), []
+
+    def execute(c, t):
+        if not hung:
+            hung.append(t["id"])
+            assert released.wait(60), "the stall watch did not fire"
+            return None                     # the hung attempt ends without a result, like the replaced process
+        return real(c, t)
+    monkeypatch.setattr(grid, "execute", execute)
+    monkeypatch.setattr(grid, "_restart_worker", released.set)
+    lines = []
+    run_queue(ctx, log=lines.append, leases=leases, wait=True, poll=0.2, max_tasks=6)
+    first = next(t for t in build_queue(ctx) if t["id"] == hung[0])
+    assert any(x.startswith(f"STALL {hung[0]}") for x in lines)
+    assert leases.failure_count(first) == 1 and ctx.done(first)
+
+
+def test_worker_command_restarts_itself_after_a_stall_and_goes_on(grid_env, grid_overrides, tmp_path):
+    """The real worker command (`python -m opdgrid ... queue worker`, as run.sh starts it): its first task hangs for
+    good, as on 2026-12-20. The process replaces itself (same process id, same command line), the failure is
+    recorded with the stack of the hung thread, and the new process finishes tasks."""
+    import json, os, subprocess, sys
+    from pathlib import Path
+    from opdgrid.grid import Context, build_queue, load_config
+    from opdgrid.lease import Leases
+    over = grid_overrides(grid_env, tmp_path / "runs")
+    over["queue"] = {**over.get("queue", {}), "stall_minutes": 0.02}
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps(over))
+    site = tmp_path / "site"
+    site.mkdir()
+    marker = tmp_path / "hung-once"
+    (site / "sitecustomize.py").write_text(
+        "import os, sys, threading\n"
+        "if 'opdgrid' in ' '.join(getattr(sys, 'orig_argv', sys.argv)):\n"
+        "    print('worker pid', os.getpid(), flush=True)\n"
+        "    import conftest\n"
+        "    from opdgrid import grid\n"
+        "    from opdgrid.tasks import register_identifier\n"
+        "    register_identifier('stub', conftest.StubIdentifier())\n"
+        "    real = grid.execute\n"
+        "    def execute(ctx, t):\n"
+        f"        marker = {str(marker)!r}\n"
+        "        if not os.path.exists(marker):\n"
+        "            open(marker, 'w').write(t['id'])\n"
+        "            threading.Event().wait()          # hangs for good\n"
+        "        return real(ctx, t)\n"
+        "    grid.execute = execute\n")
+    here = Path(__file__).resolve().parent
+    env = {**os.environ, "CUDA_VISIBLE_DEVICES": "",
+           "PYTHONPATH": os.pathsep.join([str(site), str(here), str(here.parent / "src"), *sys.path])}
+    done = subprocess.run([sys.executable, "-m", "opdgrid", "--config", str(config), "queue", "worker",
+                           "--gpus", "1", "--max-tasks", "3"], env=env, capture_output=True, text=True, timeout=600, cwd=tmp_path)
+    assert done.returncode == 0, (done.stdout[-1500:], done.stderr[-1500:])
+    pids = [line for line in done.stdout.split("\n") if line.startswith("worker pid ")]
+    assert len(pids) == 2 and pids[0] == pids[1], (pids, done.stdout[-1500:], done.stderr[-1500:])   # one restart
+    assert "STALL " in done.stdout and "Thread" in done.stderr  # stacks of all threads in the worker log
+    ctx = Context(load_config(str(config)), root=tmp_path)
+    hung = next(t for t in build_queue(ctx) if t["id"] == marker.read_text())
+    leases = Leases(ctx.runs)
+    assert leases.failure_count(hung) == 1 and "threading.Event().wait()" in leases.failed_list()[0]["error"]
+    assert ctx.done(hung) and done.stdout.count("done  ") == 3
+    assert not any(leases.root.glob("grid__*"))                 # no lease left behind

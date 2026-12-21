@@ -139,7 +139,9 @@ Line by line:
   several tasks with the same error. Kinds:
   - `STOPPED`: the task failed 2 times and no worker will take it again until `retry-failed`.
   - `restarting`: the task failed once, or its node went silent; the next free worker takes it by itself.
-  - `problem · hung? no progress record for over 30 min`: a running task wrote no progress for 30 minutes.
+  - `problem · hung? no progress record for over 30 min`: a running task wrote no progress for 30 minutes. After 2 hours
+    without a sign of life (`queue.stall_minutes`, default 120) its worker writes the stacks to its log, records a
+    failure with the stack of the hung thread, and restarts itself; the task is then taken again.
   - a line starting with `✗`: the screen's own numbers do not add up.
   - `+N more (M tasks) · status --full`: the list was cut.
 - **nodes**: `working` = nodes with a task on a GPU; `idle` = live worker but no task; `silent >30 min` = no live
@@ -223,7 +225,7 @@ in section 6.
 | `finish ... · N nodes, G GPUs working`, FAILED 0, no attention block (WAITING may be large) | running normally | nothing; report counts when asked |
 | attention: `restarting · ...` | failed once or node went silent; the next free worker resumes it: a training from its last saved update, an evaluation or teacher sampling from its saved responses (section 8.1) | nothing; note it; check again later |
 | attention: `STOPPED · <error>` (FAILED ≥ 1) | failed 2 times; skipped by all workers; tasks that depend on it never start | read `runs-grid/.failures/<key>.json` and the worker log; apply the `retry-failed` rule of section 5, otherwise report |
-| attention: `hung? no progress record for over 30 min` | task is probably stuck | read the last lines of that node's worker log and report; do not kill the worker |
+| attention: `hung? no progress record for over 30 min` | task is probably stuck | read the last lines of that node's worker log and report; do not kill the worker (it restarts itself after 2 hours without a sign of life) |
 | nodes: `silent >30 min (names)` | that node's workers are gone; its tasks are taken over by other workers after 15 minutes without a lease heartbeat | if it is this node, apply the start rule of section 5; otherwise report the node names |
 | nodes: `idle (names)` while tasks are left | live workers found nothing they can take | `status --full` shows the reason per worker; report it |
 | `STOP REQUESTED` | a stop was asked for; workers end after their current task | nothing; do not start `run.sh` (it would delete the request) |
