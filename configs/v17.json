@@ -1,0 +1,10 @@
+{
+  "v17": {
+    "students": ["Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B"],
+    "seeds": [581, 591, 601, 611, 621, 631, 641, 651],
+    "units": ["mgsm-bn", "mgsm-th", "mgsm-zh"],
+    "transfer": "mgsm-ja",
+    "teacher": "Qwen/Qwen3-30B-A3B",
+    "note": "Opt-in only. Short and long training caps 512/2048, evaluation caps 768/2048. First test the original two orders. Then compare scoring rules from the same OPD checkpoint. No change to the default worker queue."
+  }
+}

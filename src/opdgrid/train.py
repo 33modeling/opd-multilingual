@@ -50,6 +50,7 @@ import time
 import torch
 
 from . import lora
+from .v17 import REWARDS as V17_REWARDS, components
 from .tasks import answer_part, score_responses, segments, think_closed
 from .util import length_group, read_json, read_jsonl, sha256_file, sha256_json, stable_seed, write_json, write_jsonl
 
@@ -62,7 +63,7 @@ def grpo_advantages(rewards):
     return (values - values.mean()) / (values.std() + 1e-4)
 
 
-REWARDS = ("strict", "lenient", "random", "strict+lang")
+REWARDS = ("strict", "lenient", "random", "strict+lang", *V17_REWARDS)
 LANGUAGE_REWARD = "strict+lang"
 
 
@@ -415,25 +416,37 @@ class Unit:
         for j, item in enumerate(candidates):
             sub = dict(spec, item=item, cycle=spec.get("cycle", 0) + 1000 * j)
             problem, prompt, samples = self.rollouts(sub)
-            if key == "random":   # design v15: a reward that does not depend on the response (Bernoulli 0.5, seeded)
+            details = {}
+            if key in V17_REWARDS:
+                rewards = [s["score"]["strict"] for s in samples]
+                progress = 0.
+                if key == "adaptive-lang":
+                    budget = self.plan.get("rollout_budget")
+                    if budget_left is None or budget != 512:
+                        raise ValueError("adaptive-lang requires the remaining 512-response training budget")
+                    progress = (budget - budget_left + j * len(samples)) / (budget - len(samples))
+                shaped, details = components(samples, key, progress)
+                details["zero_advantage"] = int(not shaped.any())
+            elif key == "random":   # design v15: a reward that does not depend on the response (Bernoulli 0.5, seeded)
                 rewards = [int(stable_seed(self.plan["seed"], "random-reward", sub["unit"], item, sub["cycle"], k)
                                % 2) for k in range(len(samples))]
             elif key == LANGUAGE_REWARD:   # design v16: strict-correct and reasoning in the question language
                 rewards = [language_reward(s["score"]) for s in samples]
             else:
                 rewards = [s["score"][key] for s in samples]
-            tries.append({"item": item, "rewards": rewards,
+            tries.append({"item": item, "rewards": rewards, **details,
                           **({"strict_rewards": [s["score"]["strict"] for s in samples]} if key != "strict" else {}),
                           **({"language_ok": [language_ok(s["score"]) for s in samples]}
                              if key == LANGUAGE_REWARD else {}),
                           **self._common(samples)})
-            if len(set(rewards)) > 1:
+            informative = bool(shaped.any()) if details else len(set(rewards)) > 1
+            if informative:
                 break
-        advantages = grpo_advantages(rewards)
+        advantages = shaped if details else grpo_advantages(rewards)
         optimizer.zero_grad(set_to_none=True)
         runtime.student.train()
         losses = []
-        zero = len(set(rewards)) == 1
+        zero = not informative
         if not zero:
             for s, a in zip(samples, advantages.tolist()):
                 if not s["response_ids"]:
@@ -454,7 +467,7 @@ class Unit:
         return {"item": item, "scheduled_item": spec["item"], "tries": tries, "unit": spec["unit"],
                 "responses": sum(len(t["rewards"]) for t in tries),
                 "cycle": spec.get("cycle", 0), "rewards": rewards,
-                "reward_mean": sum(rewards) / len(rewards), "advantages": advantages.tolist(), "group": group,
+                "reward_mean": sum(rewards) / len(rewards), "advantages": advantages.tolist(), "group": group, **details,
                 "zero_advantage": int(zero), "loss": sum(losses) / len(losses) if losses else 0.,
                 "gradient_norm": norm, **self._common(samples),
                 **({"reward": key, "strict_rewards": [s["score"]["strict"] for s in samples]}
@@ -484,8 +497,9 @@ def summarize_updates(rows):
                      "reward_mean": sum(r["reward_mean"] for r in rl) / len(rl),
                      "zero_advantage_updates": sum(r["zero_advantage"] for r in rl),
                      "problems_tried": sum(len(r.get("tries", [None])) for r in rl),
-                     "first_try_zero_advantage": sum(len(set(r["tries"][0]["rewards"])) == 1 if r.get("tries")
-                                                     else r["zero_advantage"] for r in rl),
+                     "first_try_zero_advantage": sum(
+                         r["tries"][0].get("zero_advantage", len(set(r["tries"][0]["rewards"])) == 1)
+                         if r.get("tries") else r["zero_advantage"] for r in rl),
                      "per_update_group": groups}
     opd = [r for r in rows if r["method"] == "opd"]
     if opd:

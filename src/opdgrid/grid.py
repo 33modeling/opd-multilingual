@@ -412,6 +412,9 @@ def build_queue(ctx):
             for need in (x["rkl"], x["rl"]):
                 if need not in ids:
                     raise ValueError(f"v16.code: {need} is not in the queue (the analysis reads finished runs)")
+    if cfg.get("v17"):
+        from .v17 import experiment
+        out.extend(experiment(ctx, out)[0])
     return out
 
 
@@ -3896,9 +3899,14 @@ def build_plan(ctx, t):
     if p.get("reward_weight") is not None:   # design v7 rkl_sample_rew: weight of the strict-reward advantage
         plan["reward_weight"] = float(p["reward_weight"])
     if p.get("reward"):                  # design v13: RLVR reward = this score of the response (v3-v12: strict)
-        if p["plan"] != "rl" or p["reward"] not in ("strict", "lenient", "random", "strict+lang"):   # design v15: random
+        from .v17 import REWARDS as additional_rewards
+        if p["plan"] != "rl" or p["reward"] not in ("strict", "lenient", "random", "strict+lang", *additional_rewards):
             raise ValueError(f"{t['id']}: reward {p['reward']!r} (RLVR runs only; strict, lenient, random or "
                              "strict+lang)")
+        if p["reward"] in additional_rewards:
+            if (not script_language_unit(p["unit"]) or p.get("rollout_max_new") != 2048
+                    or p.get("rollout_samples", tr["rl"]["samples"]) != 4):
+                raise ValueError("v17 needs a script-based MGSM unit, four samples and cap 2048")
         if p["reward"] == "strict+lang" and not script_language_unit(p["unit"]):   # design v16
             raise ValueError(f"{t['id']}: reward 'strict+lang' needs an MGSM unit whose language measure is the "
                              f"script rule (no language-identifier model at training time); {p['unit']} is not one")
