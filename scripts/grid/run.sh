@@ -403,6 +403,7 @@ case "$ACTION" in
     ln -sfn "$(basename "$OUT")" "$LOGDIR/grid-report-latest.txt" 2>/dev/null || true
     log "report written: $OUT ($(wc -c < "$OUT") bytes)"
     log "first line: $(head -1 "$OUT")"
+    log "$("$(python_path)" "$REPO/scripts/short_report.py" "$OUT" || echo "(no short copy; the full file is complete)")"
     if [ -n "${OPD_REPORT_TO:-}" ]; then
       tailscale file cp "$OUT" "$OPD_REPORT_TO:" 2>/dev/null || sudo -n tailscale file cp "$OUT" "$OPD_REPORT_TO:" \
         || log "could not send with tailscale; the file is at $OUT"

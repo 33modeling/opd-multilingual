@@ -344,6 +344,14 @@ When:
   6 hours;
 - at `ALL DONE`, once.
 
+**Short copy for Overleaf (user rule, 2026-12-24).** `report` also writes `<report name>-short.txt` next to the full
+file: at most 60 KB, so the human can copy all of it and paste it into Overleaf. The last line that `report` prints
+names it. When the human asks for the report, give this file. `scripts/short_report.py` makes it: it copies lines of
+the full report unchanged (tests and verdicts, status box, failures and the newest study first) and says how many
+lines each part left out. Values it leaves out are in the full file. A new report section must keep its test lines in
+the short copy; the three paper repositories (opd-multilingual, sft-diffusion-rl, offpolicy-misranking) share this
+script, so change all three together.
+
 How (CPU only, starts nothing on GPUs, safe to repeat; never two at the same time; it may take several minutes):
 1. `bash scripts/run.sh report`. It runs the registered analyses, the diagnosis, the tables by task and domain,
    `status --full` and the record checks, rewrites `runs-grid/analysis/`, and writes a new file
