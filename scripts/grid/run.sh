@@ -39,7 +39,9 @@
 # GPU time, new seeds 661-731, configs/v15.json; its tasks run after v14 and before v11) and v16 (RLVR with the
 # language-checking reward on bn, the grid end points of bn at a 2048-token evaluation limit, code properties of stored
 # responses, RLVR started from forward-KL OPD, from reverse-KL OPD with the 8B teacher and from a second SFT stage,
-# the confirmation of the order contrast at seeds 581-651 from the handoffs of the v14 seed setup, configs/v16.json; its tasks run after v13 and before v14) are part of the same queue:
+# the confirmation of the order contrast at seeds 581-651 from the handoffs of the v14 seed setup, configs/v16.json; its tasks run after v13 and before v14) and the order stage of v17 (both orders of reverse-KL OPD
+# and RLVR on bn evaluated again at 2048 tokens, 32 evaluations of finished adapters, no training,
+# configs/v17.json + configs/v17-order.json; its tasks run last) are part of the same queue:
 # the plain commands above run, show and analyse it; the finished v3 runs are its controls. Models are checked before any GPU work.
 # Workers: GPU pairs for the 2-GPU tasks (large student + 30B-A3B teacher) and single-GPU workers on the rest.
 # PAIRS (default 1 per node) = how many GPU pairs; a pair worker takes 2-GPU tasks first and single tasks when none
@@ -111,6 +113,7 @@ CONFIG=$CONFIG,configs/v13.json  # design v13: teacher evaluations, decoding pro
 CONFIG=$CONFIG,configs/v14.json  # design v14: out-of-sample test of the prescription on nine new units (after v13, before v11)
 CONFIG=$CONFIG,configs/v15.json  # design v15: domain teacher (teacher RLVR, OPD from it, RLVR at student / total GPU time; after v14, before v11)
 CONFIG=$CONFIG,configs/v16.json  # design v16: language-checking reward, 2048-token evaluation limit on bn, code properties, RLVR after another stage (after v13, before v14)
+CONFIG=$CONFIG,configs/v17.json,configs/v17-order.json  # design v17, order stage only: 32 evaluations of finished adapters at 2048 tokens (last); the full stage is not in this queue
 # OPD_EXTRA_CONFIG: one more JSON merged last (CPU end-to-end check of this script with tiny models; not for runs)
 CONFIG=$CONFIG${OPD_EXTRA_CONFIG:+,$OPD_EXTRA_CONFIG}
 export OPD_MLOPD_RUNS=${OPD_MLOPD_RUNS:-$OLD_WORK/runs}   # multilingual study runs, read by "v8 --existing" only
@@ -327,6 +330,7 @@ analyze() {
   echo; "$py" -m opdgrid --config "$CONFIG" v14 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v15 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v16 || { [ "$rc" != 0 ] || rc=$?; }
+  echo; "$py" -m opdgrid --config "$CONFIG" v17 || { [ "$rc" != 0 ] || rc=$?; }
   return "$rc"
 }
 
@@ -396,7 +400,7 @@ case "$ACTION" in
         "$(python_path)" -m mlopd --config configs/h100.json export --runs "$OPD_MLOPD_RUNS" \
           --workers-per-gpu 2 2>&1 || echo "(export failed, rc $?)"
       else echo "(no runs folder at $OPD_MLOPD_RUNS)"; fi
-      for J in runs-grid/analysis/domains.json runs-grid/analysis/v16.json runs-grid/analysis/v15.json runs-grid/analysis/v14.json runs-grid/analysis/v13.json runs-grid/analysis/v13-lid-sheet.json runs-grid/analysis/v13-lid-sheet-key.json runs-grid/analysis/v12.json runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
+      for J in runs-grid/analysis/domains.json runs-grid/analysis/v17.json runs-grid/analysis/v16.json runs-grid/analysis/v15.json runs-grid/analysis/v14.json runs-grid/analysis/v13.json runs-grid/analysis/v13-lid-sheet.json runs-grid/analysis/v13-lid-sheet-key.json runs-grid/analysis/v12.json runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
         echo "-- $J"; if [ -f "$J" ]; then head -c 300000 "$J"; else echo "(none)"; fi; done
     } > "$OUT.part" || { echo "report could not be written to $OUT.part" >&2; exit 1; }
     mv "$OUT.part" "$OUT"

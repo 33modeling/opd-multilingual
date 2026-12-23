@@ -143,7 +143,8 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v11-small", "v11 0.6B new seeds", "tasks (training + its evaluation)"),
           ("v11-small-curve", "v11 0.6B curve", "held-out curves"),
           ("v11-family", "v11 Qwen2.5 arms", "tasks (training + its evaluation)"),
-          ("v11-family-curve", "v11 Qwen2.5 curve", "held-out curves"))
+          ("v11-family-curve", "v11 Qwen2.5 curve", "held-out curves"),
+          ("v17-eval", "v17 order, long limit", "evaluations"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}
 ALIVE_SECONDS = 90     # workers rewrite their heartbeat every 15 s
@@ -1226,7 +1227,7 @@ def experiments(recs):
 
 
 UNIT = "one experiment run"
-SOLO_BLOCKS = ("v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam",
+SOLO_BLOCKS = ("v17-eval", "v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam",
                "v16-evallong")   # evaluation-only blocks (grid.V13_SOLO, V14_SOLO, V15_SOLO, V16_SOLO)
 
 

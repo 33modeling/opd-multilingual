@@ -8,6 +8,7 @@
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
   v4 | v5 | ... | v15 | v16   registered analyses of designs v4-v16 (v6-v16 --records:
                         intermediate records export + check; v8 --existing: exploratory r of runs that already exist)
+  v17                   registered order stage of design v17 (both training orders at 768 and 2048 tokens)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   domains               exploratory: paired differences by task and by domain, what is passed on besides accuracy,
                         OPD loss by response segment (runs-grid/analysis/domains.json + text)
@@ -125,6 +126,9 @@ def main(argv=None):
     v16.add_argument("--out", default=None)
     v16.add_argument("--records", action="store_true",
                      help="only export runs-grid/analysis/v16-records.jsonl and verify it (exit 1 on a problem)")
+    v17 = sub.add_parser("v17", help="design v17: registered order stage (both training orders on mgsm-bn at 768 and "
+                                     "2048 evaluation tokens)")
+    v17.add_argument("--out", default=None)
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -407,6 +411,14 @@ def main(argv=None):
             raise SystemExit(1)
         return
 
+    if args.command == "v17":
+        if not cfg.get("v17"):
+            raise SystemExit("this config has no v17 block (add configs/v17.json)")
+        from .v17_report import report, write_v17
+        path, result = write_v17(ctx, args.out)
+        print(report(result))
+        print(path)
+        return
     if args.command == "v16":
         if not cfg.get("v16"):
             raise SystemExit("this config has no v16 block (add configs/v16.json)")

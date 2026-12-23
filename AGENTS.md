@@ -10,7 +10,7 @@ When something you see is not described here, stop and report it to the human in
 ## 1. What is being run
 
 **Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
-development (designs v3 to v16 are all part of this one queue) and the one whose `status` you watch.
+development (designs v3 to v16 and the order stage of v17 are all part of this one queue) and the one whose `status` you watch.
 
 Abbreviations, once:
 - **SFT**: supervised fine-tuning on teacher-written target answers. The "handoff SFT" gives every student one common
@@ -56,7 +56,7 @@ targets and handoffs (`v15-seed-setup`); plus, as separate test families, the gr
 Qwen3 recommended decoding (`v15-decode`) and both scorers checked against a reference checker, tuning parity of the
 two methods (`v15-tune-select`, `v15-tune`), RLVR with a random reward (`v15-reward`) and a contamination probe
 (`v15-contam`), Qwen2.5 and OLMo pairs (`v15-family`) and a 2048-response budget with curves (`v15-long`); v16
-(newest, queued after v13 and before v14) five separate test families, the first four on grid seeds 87-127: RLVR on
+(queued after v13 and before v14) five separate test families, the first four on grid seeds 87-127: RLVR on
 mgsm-bn whose reward also checks the reasoning language (`v16-lang`, reward `strict+lang`), the grid end points of
 mgsm-bn evaluated again with a 2048-token limit (`v16-evallong`, evaluations only), code properties read from stored
 evaluation responses (no task), and RLVR started from other checkpoints than the handoff on mgsm-bn and mgsm-de
@@ -65,10 +65,12 @@ after a second SFT stage trained in `v16-order-sft-setup`, `v16-order-usft` afte
 unit alone trained in `v16-order-usft-setup`, `v16-order-length` with 2048 responses and curves), and
 the registered confirmation of that order contrast for the 1.7B and 4B students at seeds 581-651 (`v16-confirm-rl`,
 `v16-confirm-rkl`, `v16-confirm-relay`; they wait for the handoffs of `v14-seed-setup` and reuse the mgsm-bn RLVR
-runs of `v14-long`).
+runs of `v14-long`); v17 order stage (newest, queued last, `v17-eval`): the 32 final adapters of both training orders on
+mgsm-bn (1.7B and 4B, seeds 581-651) evaluated again with a 2048-token limit, no training. The full v17 stage
+(`configs/v17.json` without `v17-order.json`) is not in the queue.
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
-(`grid.json`, `v4.json` ... `v16.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
+(`grid.json`, `v4.json` ... `v17.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
 points; secondary: strict pass@1 and pass@16. A status screen is not a result. Smoke outputs are not results.
 
 Other experiment families in this checkout (earlier studies, kept unchanged to reproduce earlier results):

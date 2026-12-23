@@ -237,3 +237,35 @@ def test_policy_updates_on_tiny_qwen(grid_env):
         assert out["gradient_norm"] > 0 and rt.policy_hash() != original
         assert out["responses"] == 4 and not out["zero_advantage"]
         json.dumps(out, allow_nan=False)
+
+
+def test_order_stage_in_run_script_and_report(tmp_path, capsys):
+    """The order stage as the user runs it: its config line, the v17 command on an empty tree, and a complete table."""
+    from opdgrid import cli
+    from opdgrid.status import BLOCK_LABEL, SOLO_BLOCKS
+    from opdgrid.util import sha256_file
+    text = open("scripts/grid/run.sh").read()
+    assert "CONFIG=$CONFIG,configs/v17.json,configs/v17-order.json" in text
+    reg = json.load(open("configs/prereg-v17-order.json"))
+    for name, digest in reg["sha256"].items():
+        assert sha256_file(name) == digest, name
+    over = tmp_path / "runs.json"
+    over.write_text(json.dumps({"paths": {"runs": str(tmp_path / "runs")}}))
+    files = f"{CONFIG},configs/v17-order.json,{over}"
+    ctx = grid.Context(grid.load_config(files))
+    added = [t for t in grid.build_queue(ctx) if t["block"].startswith("v17")]
+    assert sorted(t["id"] for t in added) == reg["tasks"] and {t["gpus"] for t in added} == {1}
+    assert {t["block"] for t in added} <= set(BLOCK_LABEL) & set(SOLO_BLOCKS)   # own line on the short screen
+    cli.main(["--config", files, "v17"])
+    out = capsys.readouterr().out
+    assert "evaluations 0 of 64, status incomplete" in out and "tests wait for 64" in out
+    _, keys = v17.experiment(ctx, [t for t in grid.build_queue(ctx) if not t["block"].startswith("v17")])
+    names = ["acc", "strict_joint", "truncated", "match"]
+    vals = {k: dict.fromkeys(names, 50. + (k[1] % 7 + 9) * (k[3] == "or" and k[-1] == 768)) for k in keys}
+    result = {"stage": "order", "expected": 64, "available": 64, "status": "complete", "missing": [],
+              "cells": [{"arm": k[3], "cap": k[-1], **v} for k, v in vals.items()],
+              "tests": v17_report.contrasts(ctx.cfg, vals)}
+    shown = v17_report.report(result)
+    assert shown.count("changes with the limit") == 3 and "cells 16/16" in shown
+    flat = {k: dict.fromkeys(names, 50.) for k in keys}
+    assert v17_report.report(dict(result, tests=v17_report.contrasts(ctx.cfg, flat))).count("no change shown") == 3

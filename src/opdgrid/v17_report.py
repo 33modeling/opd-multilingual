@@ -4,12 +4,13 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import json
+from pathlib import Path
 from statistics import mean
 
 from .grid import Context, PAIR, build_queue, load_config, tag
 from .records import read_rows
 from .stats import holm, noninferiority, paired_t
-from .util import read_json, read_jsonl
+from .util import read_json, read_jsonl, write_json
 from .v17 import ARMS, experiment
 
 
@@ -194,6 +195,51 @@ def analyze(ctx):
     if not missing:
         result["tests"] = contrasts(ctx.cfg, values)
     return result
+
+
+ORDER_NAMES = {"or": "OPD then RLVR", "ro": "RLVR then OPD"}
+
+
+def report(result):
+    """Text of the report. Means are over student-seed cells; the tests pair within seed (two students averaged)."""
+    out = ["== design v17 (order stage: do the two training orders differ in the same way when responses can finish): "
+           "configs/prereg-v17-order.json" if result["stage"] == "order" else "== design v17 (full stage, not registered)",
+           f"evaluations {result['available']} of {result['expected']}, status {result['status']}"]
+    if result["stage"] != "order":
+        return "\n".join(out + ["values: v17.json"])
+    cells = result["cells"]
+    for cap in (768, 2048):
+        for arm in ("or", "ro"):
+            rows = [c for c in cells if c["arm"] == arm and c["cap"] == cap]
+            line = f"  {ORDER_NAMES[arm]:14s} {cap:4d} tokens  cells {len(rows):2d}/16"
+            if rows:
+                line += "  " + "  ".join(f"{k} {mean(c[k] for c in rows):.2f}"
+                                         for k in ("acc", "strict_joint", "match", "truncated"))
+            out.append(line)
+    out.append("  (percent; acc = last number correct, strict_joint = correct on the answer line and explanation in "
+               "Bengali script, match = explanation in Bengali script, truncated = cut at the limit)")
+    tests = result.get("tests")
+    if not tests:
+        return "\n".join(out + [f"tests wait for {len(result['missing'])} evaluations (no partial test)"])
+    out.append("family order (Holm 3; two-sided paired t over 8 seeds): [OPD then RLVR - RLVR then OPD] at 768 minus the "
+               "same at 2048 tokens")
+    for name, t in tests["order"].items():
+        p, h = t["p"], t["holm"]
+        verdict = ("no verdict (p undefined)" if h is None else
+                   "the difference between the orders changes with the limit" if h < 0.05 else
+                   "no change shown (this does not show that the orders differ equally)")
+        num = lambda x: "n/a" if x is None else f"{x:.4f}"    # noqa: E731
+        out.append(f"  {name.split('/')[1]}: mean {t['mean']:+.2f} pp se {t['se']:.2f} seeds {t['n']} "
+                   f"p {num(p)} Holm {num(h)} -> {verdict}")
+    return "\n".join(out)
+
+
+def write_v17(ctx, path=None):
+    out = Path(path) if path else ctx.runs / "analysis" / "v17.json"
+    result = analyze(ctx)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_json(out, result)
+    return out, result
 
 
 def main():

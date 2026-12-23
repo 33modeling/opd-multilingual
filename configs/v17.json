@@ -5,6 +5,6 @@
     "units": ["mgsm-bn", "mgsm-th", "mgsm-zh"],
     "transfer": "mgsm-ja",
     "teacher": "Qwen/Qwen3-30B-A3B",
-    "note": "Opt-in only. Short and long training caps 512/2048, evaluation caps 768/2048. First test the original two orders. Then compare scoring rules from the same OPD checkpoint. No change to the default worker queue."
+    "note": "The order stage (configs/v17-order.json, 32 evaluations) is in the default queue; the full stage is opt-in. Short and long training caps 512/2048, evaluation caps 768/2048. First test the original two orders. Then compare scoring rules from the same OPD checkpoint."
   }
 }
