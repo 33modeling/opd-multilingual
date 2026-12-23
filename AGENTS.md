@@ -2,7 +2,7 @@
 
 > **Before editing** · Read this guide and the [project overview](./README.md). Follow any more specific instructions along the path to each target file. Check the working tree for existing edits and identify the relevant tests before making changes.
 >
-> Read the [code map and focused tests](./docs/agent-code-map.md) for the files you are changing.
+> Changing code: section 10 names the file and the test for each part.
 
 You operate the experiment queue of this repository on H100 nodes. Run every command from the repository root.
 When something you see is not described here, stop and report it to the human instead of guessing.
@@ -138,12 +138,8 @@ Line by line:
 - **needs attention (N tasks)**: one line per task, `<task id> · <node> · <kind> · <error>`, or one line for
   several tasks with the same error. Kinds:
   - `STOPPED`: the task failed 2 times and no worker will take it again until `retry-failed`.
-  - `restarting`: the task failed once, or its node went silent; the next free worker takes it by itself.
-  - `problem · hung? no progress record for over 30 min`: a running task wrote no progress for 30 minutes. After 2 hours
-    without a sign of life (`queue.stall_minutes`, default 120) its worker writes the stacks to its log, records a
-    failure with the stack of the hung thread, and restarts itself; the task is then taken again, by another GPU when a worker
-    is live there. Two stalls in a row in different kinds of task (three in one kind) stop that worker: its GPU is
-    probably broken (`stopping this worker: ...` in its log).
+  - `restarting`: the task failed once, or its node went silent (section 5.1).
+  - `problem · hung? no progress record for over 30 min`: a running task wrote no progress for 30 minutes (section 5.1).
   - a line starting with `✗`: the screen's own numbers do not add up.
   - `+N more (M tasks) · status --full`: the list was cut.
 - **nodes**: `working` = nodes with a task on a GPU; `idle` = live worker but no task; `silent >30 min` = no live
@@ -180,7 +176,7 @@ and `smoke-runs-grid` in the checkout are links into it.
 | `runs-grid/queue-logs/*.jsonl` | one line per finished task (hours, GPUs, peak memory) |
 | `runs-grid/STOP` | stop request |
 | `runs-grid/analysis/*.json`, `*-records.jsonl` | analysis outputs (results) |
-| `$OPD_WORK/logs/queue-<host>-gpu<ids>.log` | worker log of one GPU or GPU pair (lines `start`, `done`, `FAIL`, `WAIT`) |
+| `$OPD_WORK/logs/queue-<host>-gpu<ids>.log` | worker log of one GPU or GPU pair (lines `start`, `done`, `FAIL`, `WAIT`, `stopping this worker: ...`; section 5.1) |
 | `$OPD_WORK/logs/` other | `prefetch-<host>.log`, `grid-report-*.txt` (`cpu-tests-<host>.log`, `v6-ready-<host>.log`: older runs; run.sh runs no CPU tests since 2026-12-20) |
 | `$OPD_WORK/hf`, `.venv-cu126`, `pylib`, `assets`, `model-revisions.json`, `.setup.done`, `.python` | model cache and environment |
 
@@ -220,22 +216,33 @@ after one `retry-failed`; a worker log says `stopping this worker: ...`; `run.sh
 could not be fetched`; or the case is not
 in section 6.
 
+### 5.1 What the queue handles by itself
+
+| What happens | What the queue does | Log line |
+|---|---|---|
+| a task fails once | another live worker on other GPUs takes it, if one is large enough; this worker takes it again only after it has finished a task or when no other can. The second failure makes it STOPPED | `FAIL` |
+| a node dies | its tasks are taken over after 15 minutes without a lease heartbeat | - |
+| a task hangs (2 hours without a sign of life; `queue.stall_minutes`) | the worker writes the stacks to its log, records one failure and restarts itself; the task continues from what it saved | `FAIL`, stacks |
+| a GPU looks bad: 3 failures in a row in 3 different kinds of task, or stalls in a row in 2 kinds (3 when all are one kind) | its worker stops | `stopping this worker: ...` |
+| under 30 GB free disk | it waits and tries again every 60 s; not a failure | `WAIT` |
+| a model is still downloading or cannot be downloaded for now | it does other tasks first; not a failure | `WAIT` |
+
 ## 6. When status shows X, do Y
 
 | Status shows | Meaning | Do |
 |---|---|---|
 | `finish ... · N nodes, G GPUs working`, FAILED 0, no attention block (WAITING may be large) | running normally | nothing; report counts when asked |
-| attention: `restarting · ...` | failed once or node went silent; the next free worker resumes it: a training from its last saved update, an evaluation or teacher sampling from its saved responses (section 8.1) | nothing; note it; check again later |
+| attention: `restarting · ...` | failed once or node went silent; a worker continues it from what it saved (sections 5.1 and 8.1) | nothing; note it; check again later |
 | attention: `STOPPED · <error>` (FAILED ≥ 1) | failed 2 times; skipped by all workers; tasks that depend on it never start | read `runs-grid/.failures/<key>.json` and the worker log; apply the `retry-failed` rule of section 5, otherwise report |
-| attention: `hung? no progress record for over 30 min` | task is probably stuck | read the last lines of that node's worker log and report; do not kill the worker (it restarts itself after 2 hours without a sign of life) |
-| nodes: `silent >30 min (names)` | that node's workers are gone; its tasks are taken over by other workers after 15 minutes without a lease heartbeat | if it is this node, apply the start rule of section 5; otherwise report the node names |
+| attention: `hung? no progress record for over 30 min` | task is probably stuck | read the last lines of that node's worker log and report; do not kill the worker (section 5.1) |
+| nodes: `silent >30 min (names)` | that node's workers are gone; other workers take over its tasks (section 5.1) | if it is this node, apply the start rule of section 5; otherwise report the node names |
 | nodes: `idle (names)` while tasks are left | live workers found nothing they can take | `status --full` shows the reason per worker; report it |
 | `STOP REQUESTED` | a stop was asked for; workers end after their current task | nothing; do not start `run.sh` (it would delete the request) |
 | box: `no node is working · start: ...` | no worker anywhere, tasks left | apply the start rule of section 5 on this node; report other nodes to the human |
 | `2-GPU tasks left but no 2-GPU worker`, or `--full`: `need 2 GPUs but no live worker has 2` | remaining tasks need a GPU pair | report; nodes must be started with `PAIRS=1` (the default) |
 | `--full` health: `runs code X, this checkout is Y` | a node runs another code version | report (the fix involves `git pull`, not yours to do) |
-| `--full` health: disk free with `tasks refuse to start below 30 GB`; worker log `WAIT only ... GB free` | low disk; workers wait and retry every 60 s, not counted as failures | report at once; delete nothing |
-| worker log `WAIT <task>: ...` about a model | a model is still downloading or the download failed for now; the worker does other tasks first | nothing; report if it lasts |
+| `--full` health: disk free with `tasks refuse to start below 30 GB`; worker log `WAIT only ... GB free` | low disk; workers wait (section 5.1) | report at once; delete nothing |
+| worker log `WAIT <task>: ...` about a model | a model is not there yet (section 5.1) | nothing; report if it lasts |
 | `✗ summary does not add up` / `✗ screen counts disagree` | status bug; the queue itself is unchanged | report the exact line |
 | `no task found (queue empty or not readable here)` | queue not readable from this checkout or account | report |
 | `ALL DONE n of N` | every experiment finished | run `report`, then report the file path |
@@ -388,3 +395,20 @@ covers:   <box line of the status part, as printed>
 missing:  <hypotheses printed as incomplete or not run, or "none">
 errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 ```
+
+## 10. Changing the code (not for the operator on a node; section 5 forbids edits there)
+
+| Part | Files | Tests |
+|---|---|---|
+| commands | `scripts/run.sh`, `scripts/grid/run.sh`, `src/opdgrid/cli.py` | `tests_grid/test_grid.py` |
+| queue, broken GPU, hangs, leases | `src/opdgrid/grid.py` (`_run_queue`, `next_task`, `failed_here`, `Health`), `lease.py` | `tests_grid/test_grid.py` (`-k "stall or broken or worker"`) |
+| status screen | `src/opdgrid/status.py`, `status_box.py` | `tests_grid/test_grid.py` (`-k status`), `tests/test_statusbox.py` |
+| save and continue | `src/opdgrid/resume.py`, `train.py` | `tests_grid/test_resume.py` |
+| model downloads | `src/opdgrid/models.py` | `tests_grid/test_grid.py` (`-k download`) |
+| designs v4 to v14 | `src/opdgrid/v<N>.py`, `configs/v<N>.json` | `tests_grid/test_grid.py` (`-k v<N>`) |
+| designs v15 to v17 | the same, `v17_report.py` | `tests_grid/test_v15.py`, `test_v15_fixes.py`, `test_v16.py`, `test_v17.py` |
+| short report | `scripts/short_report.py` | `tests/test_short_report.py` |
+
+The queue, plans and analysis of every earlier design are fingerprinted (`configs/prereg-v<N>.json`; tests
+`-k prereg_fingerprint`). A new design leaves these fingerprints unchanged. Tests run on the CPU with tiny models;
+they say nothing about results on H100.
