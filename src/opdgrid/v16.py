@@ -554,10 +554,12 @@ CONFIRM_POINTS = ("start", "rl", "rkl", "rkl>rl", "rl>rkl")
 
 
 def confirm_plan(ctx):
-    """grid.v16_confirm_plan of the queue (cells, excluded cells with their reason, reused tasks), once per context."""
+    """grid.v16_confirm_plan of the queue (cells, excluded cells with their reason, reused tasks), once per context.
+    The opt-in v17 runs are appended after this plan is made (grid.build_queue) and sit on the same cells, so they
+    are left out here as they are there."""
     if "_v16_confirm" not in ctx.__dict__:
         ctx.__dict__["_v16_confirm"] = v16_confirm_plan(
-            ctx.cfg, [t for t in build_queue(ctx) if not t["block"].startswith("v16-confirm")])
+            ctx.cfg, [t for t in build_queue(ctx) if not t["block"].startswith(("v16-confirm", "v17"))])
     return ctx.__dict__["_v16_confirm"]
 
 

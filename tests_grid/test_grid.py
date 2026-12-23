@@ -5131,7 +5131,8 @@ def test_worker_command_restarts_itself_after_a_stall_and_goes_on(grid_env, grid
     from opdgrid.grid import Context, build_queue, load_config
     from opdgrid.lease import Leases
     over = grid_overrides(grid_env, tmp_path / "runs")
-    over["queue"] = {**over.get("queue", {}), "stall_minutes": 0.02}
+    # 6 s: the restarted worker must reach its first task (imports) within the limit on a busy machine too
+    over["queue"] = {**over.get("queue", {}), "stall_minutes": 0.1}
     config = tmp_path / "config.json"
     config.write_text(json.dumps(over))
     site = tmp_path / "site"

@@ -65,7 +65,7 @@ def collect(ctx, metric="acc"):
     values, runs = {}, {}
     for t in tasks:
         if t["kind"] != "eval" or t["params"].get("curve") or t["params"].get("snapshot") \
-                or t["id"].endswith("/passk") or t["block"].startswith(("v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16")):   # design v7-v14: their modules only
+                or t["id"].endswith("/passk") or t["block"].startswith(("v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17")):   # design v7-v14: their modules only
             continue
         p = t["params"]
         if t["id"].startswith("start/"):

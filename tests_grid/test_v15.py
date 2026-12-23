@@ -316,6 +316,10 @@ def test_v15_reference_checker():
     assert reference_correct("He has 7 apples.\nSo 2 + 5 = 7", "7", "mgsm-en")
     assert not reference_correct("He has 7 apples, not 8", "7", "mgsm-en")
     assert reference_answer("x\n#### 5\nThe end 9") == "5"
+    # a pair or an interval whose second entry has three digits is not a number with a thousands comma
+    assert not reference_correct("So \\boxed{(1,234)}", "1234", "algebra")
+    assert not reference_correct("So \\boxed{12,345}", "(12,345)", "algebra")
+    assert reference_correct("So \\boxed{12,345}", "12345", "algebra")
 
 
 def test_v15_random_reward_ignores_the_response():

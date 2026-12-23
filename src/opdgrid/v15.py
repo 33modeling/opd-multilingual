@@ -489,6 +489,8 @@ def _sym(text):
     import re as _re
     import sympy
     t = str(text).strip().strip("$").replace("\\left", "").replace("\\right", "").replace("\\!", "")
+    if _re.search(r"[(\[][^()\[\]]*,[^()\[\]]*[)\]]", t):   # (1,234), [2,500): a pair or an interval, not 1234
+        return None
     t = _re.sub(r"(?<=\d)(?:,|\{,\})(?=\d{3}(?!\d))", "", t)   # thousands separators only
     if "," in t:   # ordered pairs, intervals, lists of roots: not one value
         return None

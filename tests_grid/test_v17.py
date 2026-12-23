@@ -121,6 +121,15 @@ def test_size_plan_and_guard(tmp_path):
     for bad in ({"unit": "mgsm-de"}, {"rollout_samples": 8}, {"rollout_max_new": 512}):
         with pytest.raises(ValueError, match="v17"):
             grid.build_plan(ctx, dict(t, params={**t["params"], **bad}))
+    # the v17 runs sit on the cells of the v16 confirmation and are added after it: the v16 analysis and the
+    # v3 run records read the queue without them
+    from opdgrid import analysis, v16
+    plain = grid.Context(grid.load_config(CONFIG, {"paths": {"runs": str(tmp_path / "other")}}))
+    assert v16.confirm_plan(plain)["cells"]
+    trained = {t["id"] for t in extra if t["kind"] == "train"}
+    record = {"updates": 128, "responses": 512, "records": {"rollout_truncation_rate": .9}}
+    plain.complete = lambda name: record if name in trained else None
+    assert trained and analysis.run_records(plain) == {}
     cfg["v17"]["seeds"].append(581)
     with pytest.raises(ValueError, match="repeated"):
         grid.build_queue(ctx)

@@ -41,7 +41,7 @@ def collect(ctx, metric="acc"):
     for t in tasks:
         if t["kind"] != "eval" or t["id"].startswith("start/") or t["id"].endswith("/passk") != passk:
             continue
-        if t["block"].startswith(("v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16")):   # design v4-v14 arms: opdgrid.v4-v14, not the v3 Q1-Q3
+        if t["block"].startswith(("v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17")):   # design v4-v14 arms: opdgrid.v4-v14, not the v3 Q1-Q3
             continue
         value = _metric(ctx.complete(t["id"]), metric)
         p = trains.get(t["params"]["adapter"])
@@ -54,7 +54,7 @@ def collect(ctx, metric="acc"):
 def start_acc(ctx):
     out = {}
     for t in build_queue(ctx):
-        if t["id"].startswith("start/") and not t["block"].startswith(("v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16")):   # new-seed / new-unit starts: opdgrid.v6-v14
+        if t["id"].startswith("start/") and not t["block"].startswith(("v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17")):   # new-seed / new-unit starts: opdgrid.v6-v14
             c = ctx.complete(t["id"])
             if c is not None:
                 p = t["params"]
@@ -221,7 +221,7 @@ def run_records(ctx):
     """Per method and student: rollout truncation, updates made, responses used (equal budget check)."""
     out = {}
     for t in build_queue(ctx):
-        if t["kind"] != "train" or t["block"] == "handoff" or t["block"].startswith(("v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16")):   # v9-v14: opdgrid.v9-v14 records
+        if t["kind"] != "train" or t["block"] == "handoff" or t["block"].startswith(("v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17")):   # v9-v14: opdgrid.v9-v14 records
             continue
         c = ctx.complete(t["id"])
         if c is None:
