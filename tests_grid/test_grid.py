@@ -661,9 +661,11 @@ def test_v6_arms_records_curves_analysis_and_isolation(grid_env, tmp_path):
     assert rep["start"]["task"] == "handoff/1.7b/s3" and rep["objective"] == "rkl_sample"
     curve = ctx.complete("opd/0.6b/30b-a3b/T-def+rkl_sample+b16/gsm8k/s1/curve")
     assert sorted(int(k) for k in curve["points"]) == [0, 2, 4, 6, 8] and "acc" not in curve
-    c0 = ctx.complete("opd/1.7b/30b-a3b/T-def+rkl_sample/gsm8k/s3/curve")["points"]["0"]
-    r0 = ctx.complete("rl/1.7b/gsm8k/s3/curve")["points"]["0"]
-    assert c0["rows_sha256"] == r0["rows_sha256"]   # update 0 = the same start adapter, same evaluation seeds
+    # update 0 = the same start adapter, same evaluation seeds (the rows, not the files: gzip stores the write time)
+    from opdgrid.records import read_rows
+    c0, r0 = (read_rows(ctx.runs / "grid" / run / "s3" / "curve" / "curve-u0.rows.jsonl.gz")
+              for run in ("opd/1.7b/30b-a3b/T-def+rkl_sample/gsm8k", "rl/1.7b/gsm8k"))
+    assert c0 and c0 == r0
     # records: export and verify; a removed kept adapter is found
     path, rows = export_records(ctx)
     check = check_records(ctx, path)
@@ -5114,7 +5116,7 @@ def test_worker_takes_a_stalled_task_again_and_finishes_the_queue(grid_env, grid
             return None                     # the hung attempt ends without a result, like the replaced process
         return real(c, t)
     monkeypatch.setattr(grid, "execute", execute)
-    monkeypatch.setattr(grid, "_restart_worker", released.set)
+    monkeypatch.setattr(grid, "_restart_worker", lambda health: released.set())
     lines = []
     run_queue(ctx, log=lines.append, leases=leases, wait=True, poll=0.2, max_tasks=6)
     first = next(t for t in build_queue(ctx) if t["id"] == hung[0])
@@ -5169,3 +5171,155 @@ def test_worker_command_restarts_itself_after_a_stall_and_goes_on(grid_env, grid
     assert leases.failure_count(hung) == 1 and "threading.Event().wait()" in leases.failed_list()[0]["error"]
     assert ctx.done(hung) and done.stdout.count("done  ") == 3
     assert not any(leases.root.glob("grid__*"))                 # no lease left behind
+
+
+def _stall_workers(grid_env, grid_overrides, tmp_path, gpus):
+    """The real worker command, one process per entry of `gpus`; every task hangs for good on GPU 0. Returns
+    (ctx, leases, {gpu: output}, [task ids that hung, in order])."""
+    import json, os, subprocess, sys
+    from pathlib import Path
+    from opdgrid.grid import Context, load_config
+    from opdgrid.lease import Leases
+    over = grid_overrides(grid_env, tmp_path / "runs")
+    over["queue"] = {**over.get("queue", {}), "stall_minutes": 0.1}
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps(over))
+    site = tmp_path / "site"
+    site.mkdir()
+    hangs = tmp_path / "hangs"
+    (site / "sitecustomize.py").write_text(
+        "import os, sys, threading, time\n"
+        "if 'opdgrid' in ' '.join(getattr(sys, 'orig_argv', sys.argv)):\n"
+        "    import conftest\n"
+        "    from opdgrid import grid, lease\n"
+        "    from opdgrid.tasks import register_identifier\n"
+        "    register_identifier('stub', conftest.StubIdentifier())\n"
+        "    lease.Leases.worker_beat = 1.\n"
+        "    real, hangs = grid.execute, " + repr(str(hangs)) + "\n"
+        "    def execute(ctx, t):\n"
+        "        if os.environ['CUDA_VISIBLE_DEVICES'] == '0':\n"
+        "            open(hangs, 'a').write(t['id'] + '\\n')\n"
+        "            threading.Event().wait()          # hangs for good\n"
+        "        while not os.path.exists(hangs):      # the good GPU stays busy until the broken one has a task\n"
+        "            ctx.sign = time.time(); time.sleep(.1)\n"
+        "        return real(ctx, t)\n"
+        "    grid.execute = execute\n")
+    here = Path(__file__).resolve().parent
+    running = {}
+    for gpu in gpus:
+        env = {**os.environ, "CUDA_VISIBLE_DEVICES": gpu,
+               "PYTHONPATH": os.pathsep.join([str(site), str(here), str(here.parent / "src"), *sys.path])}
+        log = open(tmp_path / f"gpu{gpu}.log", "w")
+        running[gpu] = subprocess.Popen(
+            [sys.executable, "-c", "import sys, runpy; from opdgrid import grid; f = grid.run_queue\n"
+             "grid.run_queue = lambda *a, **k: f(*a, **{**k, 'poll': 1.})\n"
+             "sys.argv[0] = 'opdgrid'; runpy.run_module('opdgrid', run_name='__main__')",
+             "--config", str(config), "queue", "worker", "--gpus", "1", "--wait"],
+            env=env, stdout=log, stderr=subprocess.STDOUT, cwd=tmp_path)
+    try:
+        codes = {gpu: p.wait(timeout=300) for gpu, p in running.items()}
+    finally:
+        for p in running.values():
+            p.kill()
+    out = {gpu: (tmp_path / f"gpu{gpu}.log").read_text() for gpu in gpus}
+    assert set(codes.values()) == {0}, (codes, {g: o[-1500:] for g, o in out.items()})
+    ctx = Context(load_config(str(config)), root=tmp_path)
+    return ctx, Leases(ctx.runs), out, hangs.read_text().split()
+
+
+def test_stalls_of_a_broken_gpu_stop_its_worker_and_not_the_tasks(grid_env, grid_overrides, tmp_path):
+    """Two workers, one on a GPU where every task hangs: no task hangs there twice, none ends STOPPED, and the
+    worker on the good GPU finishes the whole queue."""
+    from opdgrid.grid import build_queue
+    ctx, leases, out, hung = _stall_workers(grid_env, grid_overrides, tmp_path, ["1", "0"])
+    tasks = build_queue(ctx)
+    assert 1 <= len(hung) <= 3 and len(hung) == len(set(hung)), hung
+    assert not any(leases.failed(t) for t in tasks)
+    left = [t["id"] for t in tasks if not ctx.done(t)]
+    assert not left, (left[:5], out["1"][-1500:])
+    assert not any(leases.root.glob("grid__*"))
+
+
+def test_a_lone_worker_stops_after_stalls_in_a_row(grid_env, grid_overrides, tmp_path):
+    """No other worker: the health of the worker survives its restarts, so it ends after two or three stalls and
+    does not strike out the queue (before: 16 restarts, every ready task STOPPED)."""
+    ctx, leases, out, hung = _stall_workers(grid_env, grid_overrides, tmp_path, ["0"])
+    assert 2 <= len(hung) <= 3, hung
+    assert "stopping this worker" in out["0"] and "gave no sign of life" in out["0"]
+
+
+def test_failed_task_goes_to_another_live_gpu_until_this_one_has_finished_a_task(tmp_path):
+    import json, time
+    from opdgrid import grid
+    from opdgrid.lease import Leases
+    make = lambda name: Leases(tmp_path, worker=name)  # noqa: E731
+    me, same, other, pair = make("n1:gpu0:pid1"), make("n1:gpu0,1:pid2"), make("n1:gpu2:pid3"), make("n2:gpu0,1:pid4")
+    one = {"pair": "grid", "id": "a", "kind": "eval", "gpus": 1, "params": {}}
+    two = {**one, "id": "b", "gpus": 2}
+    tasks = [one, two]
+    key = lambda t: (t["pair"], t["id"])  # noqa: E731
+    assert grid.failed_here(tasks, me) == set()
+    for t in tasks:
+        me.record_failure(t, RuntimeError("x"))
+    beat = lambda w, gpus, state="running", age=0: (w.beat_worker("stopped", gpus=gpus), _age(w, state, age))  # noqa: E731
+
+    def _age(w, state, age):
+        path = tmp_path / ".workers" / (w.worker.replace(":", "_") + ".json")
+        path.write_text(json.dumps({**json.loads(path.read_text()), "state": state, "time": time.time() - age}))
+    beat(me, 1)
+    beat(same, 2)                                         # shares the GPU: no second opinion
+    assert grid.failed_here(tasks, me) == set()           # nobody else: tried again here at once
+    beat(other, 1, age=600)
+    assert grid.failed_here(tasks, me) == set()           # gone
+    beat(other, 1)
+    assert grid.failed_here(tasks, me) == {key(one)}      # too small for the 2-GPU task
+    beat(pair, 2)
+    assert grid.failed_here(tasks, me) == {key(one), key(two)}
+    assert grid.failed_here(tasks, other) == set()        # the other GPU may take them
+    assert grid.failed_here(tasks, make("n2:gpu0:pid9")) == set()   # same number on another node
+
+
+def test_worker_health_survives_the_restart_of_the_same_process_only(monkeypatch):
+    import json, os
+    from opdgrid.grid import Health
+    a, b = ({"kind": k, "gpus": 1, "params": {"student": "s"}} for k in ("eval", "train"))
+    monkeypatch.setenv(Health.ENV, "null")
+    h = Health()
+    h.failure(a, stall=True)
+    assert h.broken(3) is None
+    h.save()
+    back = Health.load()
+    assert back.__dict__ == h.__dict__ and Health.ENV not in os.environ
+    back.failure(b, stall=True)
+    assert "no sign of life" in back.broken(3)
+    back.success(b)
+    assert back.broken(3) is None and back.streak == 0 and len(back.avoid) == 1
+    for _ in range(3):
+        assert back.broken(3) is None
+        back.failure(a, stall=True)
+    assert back.broken(3)
+    monkeypatch.setenv(Health.ENV, json.dumps({"pid": os.getpid() + 1, "streak": 5, "stalls": 5}))
+    assert Health.load().__dict__ == Health().__dict__
+
+
+def test_errors_on_a_broken_gpu_leave_the_tasks_to_the_other_worker(grid_env, grid_overrides, tmp_path, monkeypatch):
+    """The same with errors in place of hangs: this worker fails every task once and never a second time while
+    another GPU is live."""
+    from opdgrid import grid
+    from opdgrid.grid import Context, build_queue, load_config, run_queue
+    from opdgrid.lease import Leases
+    ctx = Context(load_config(overrides=grid_overrides(grid_env, tmp_path / "runs")), root=tmp_path)
+    bad, good = Leases(ctx.runs, worker="n1:gpu0:pid1"), Leases(ctx.runs, worker="n1:gpu1:pid2")
+    good.beat_worker("running", gpus=1)
+    tried = []
+
+    def execute(c, t):
+        tried.append(t["id"])
+        raise RuntimeError("CUDA error: device lost")
+    monkeypatch.setattr(grid, "execute", execute)
+    try:
+        run_queue(ctx, log=lambda line: None, leases=bad, max_streak=99)
+    finally:
+        good.beat_worker("stopped")
+    assert tried and len(tried) == len(set(tried))
+    assert not any(good.failed(t) for t in build_queue(ctx))

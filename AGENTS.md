@@ -141,7 +141,9 @@ Line by line:
   - `restarting`: the task failed once, or its node went silent; the next free worker takes it by itself.
   - `problem · hung? no progress record for over 30 min`: a running task wrote no progress for 30 minutes. After 2 hours
     without a sign of life (`queue.stall_minutes`, default 120) its worker writes the stacks to its log, records a
-    failure with the stack of the hung thread, and restarts itself; the task is then taken again.
+    failure with the stack of the hung thread, and restarts itself; the task is then taken again, by another GPU when a worker
+    is live there. Two stalls in a row in different kinds of task (three in one kind) stop that worker: its GPU is
+    probably broken (`stopping this worker: ...` in its log).
   - a line starting with `✗`: the screen's own numbers do not add up.
   - `+N more (M tasks) · status --full`: the list was cut.
 - **nodes**: `working` = nodes with a task on a GPU; `idle` = live worker but no task; `silent >30 min` = no live
@@ -214,7 +216,7 @@ You must never:
 - judge a research outcome. You report queue state; the registered analysis decides results.
 
 Stop and report, changing nothing, when: a task is STOPPED and you cannot show the cause is gone, or is STOPPED again
-after one `retry-failed`; a worker log says `stopping this worker: N failures in a row`; `run.sh` ends with `a model
+after one `retry-failed`; a worker log says `stopping this worker: ...`; `run.sh` ends with `a model
 could not be fetched`; or the case is not
 in section 6.
 

@@ -3405,7 +3405,31 @@ def stopped_closure(waiting, leases, max_gpus=None):
     return blocked
 
 
-def idle_reason(ctx, tasks, leases, gpus):
+def _place(worker):
+    """(host, GPU ids) of a worker name `host:gpu0,1:pid7`."""
+    parts = str(worker or "").split(":")
+    return parts[0], frozenset((parts[1] if len(parts) > 1 else "").removeprefix("gpu").split(","))
+
+
+def failed_here(tasks, leases, now=None, alive=90.):
+    """{(pair, id)} of the tasks whose last failure was on this worker's GPU and that another live worker, on other
+    GPUs, is large enough to take. A worker that has finished nothing since a failure leaves them to that worker, so
+    one broken GPU cannot use up both attempts of a task."""
+    now = now or time.time()
+    host, ids = _place(leases.worker)
+
+    def same(worker):
+        other, theirs = _place(worker)
+        return other == host and bool(ids & theirs)
+    mine = {(f.get("pair"), f.get("task")) for f in leases.failed_list() if same(f.get("worker"))}
+    if not mine:
+        return set()
+    others = max((int(w.get("gpus") or 1) for w in leases.workers() if w.get("state") != "stopped"
+                  and now - float(w.get("time", 0)) <= alive and not same(w.get("worker"))), default=0)
+    return {(t["pair"], t["id"]) for t in tasks if (t["pair"], t["id"]) in mine and t["gpus"] <= others}
+
+
+def idle_reason(ctx, tasks, leases, gpus, left_to_others=()):
     """Why a worker has nothing to take, in words (shown by `opdgrid queue status`)."""
     left = [t for t in tasks if not ctx.done(t)]
     if not left:
@@ -3421,6 +3445,9 @@ def idle_reason(ctx, tasks, leases, gpus):
         parts.append(f"{len(held)} running elsewhere")
     if stopped:
         parts.append(f"{len(stopped)} STOPPED after failures")
+    given = [t for t in ready if (t["pair"], t["id"]) in left_to_others]
+    if given:
+        parts.append(f"{len(given)} failed on this GPU, left to another worker")
     return "waiting for work: " + ", ".join(parts)
 
 
@@ -3428,9 +3455,63 @@ class Stalled(RuntimeError):
     """The running task gave no sign of life for the stall limit (a hung GPU call, a deadlock)."""
 
 
-def _restart_worker():
+class Health:
+    """What a worker knows about its own GPU: the failures since its last finished task. Handed to the new process
+    when a stall restarts the worker (environment variable, valid for the same process id only); without it every
+    stall looked like the first one, and a broken GPU stopped one task after the other."""
+    ENV = "OPDGRID_WORKER_HEALTH"
+
+    def __init__(self):
+        self.avoid = set()             # families that failed here: other work first
+        self.streak, self.families = 0, set()            # failures of any kind in a row
+        self.stalls, self.stalled = 0, set()             # stalls among them
+
+    def failure(self, t, stall=False):
+        self.avoid.add(family(t))
+        self.streak += 1
+        self.families.add(family(t))
+        if stall:
+            self.stalls += 1
+            self.stalled.add(family(t))
+
+    def success(self, t):
+        self.avoid.discard(family(t))
+        self.streak, self.stalls = 0, 0
+        self.families.clear()
+        self.stalled.clear()
+
+    def broken(self, max_streak):
+        """Why this GPU or process is judged broken (not one task), or None. A stall costs hours, so two in different
+        kinds of task are enough; three in a row when only one kind is left."""
+        if self.stalls >= 3 or len(self.stalled) >= 2:
+            return f"{self.stalls} tasks in a row gave no sign of life"
+        if self.streak >= max_streak and len(self.families) >= max_streak:
+            return f"{self.streak} failures in a row in {len(self.families)} different kinds of task"
+        return None
+
+    def save(self):
+        os.environ[self.ENV] = json.dumps({"pid": os.getpid(), "streak": self.streak, "stalls": self.stalls, **{
+            k: [list(f) for f in getattr(self, k)] for k in ("avoid", "families", "stalled")}})
+
+    @classmethod
+    def load(cls):
+        health = cls()
+        try:
+            saved = json.loads(os.environ.pop(cls.ENV, "null"))
+            if saved and saved["pid"] == os.getpid():
+                sets = {k: {tuple(f) for f in saved[k]} for k in ("avoid", "families", "stalled")}
+                health.streak, health.stalls = int(saved["streak"]), int(saved["stalls"])
+                health.__dict__.update(sets)
+        except (ValueError, KeyError, TypeError):
+            return cls()
+        return health
+
+
+def _restart_worker(health=None):
     """Replace this worker process by a new one with the same command line, GPUs and process id. A task whose main
     thread hangs inside a GPU call cannot be interrupted from Python; the new process image drops it."""
+    if health is not None:
+        health.save()
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
@@ -3450,10 +3531,13 @@ class StallWatch:
     (2026-12-20: an evaluation sat for 8 hours after loading its weights and stayed 'running'). After `limit`
     seconds without a sign the watch writes the stack of every thread to the worker log, records a failure of the
     task with the stack of the hung thread (after max_failures the task is STOPPED and shows that stack), gives the
-    lease back and restarts the worker process; the task is then taken again like after any failure. A model
+    lease back and restarts the worker process with its Health; the task is then taken again, by another GPU when one
+    is live. A model
     download is not watched here (models.download restarts a download that stops growing)."""
 
-    def __init__(self, ctx, t, lease, leases, *, log=print, limit=7200., tick=None, act=None):
+    def __init__(self, ctx, t, lease, leases, *, log=print, limit=7200., tick=None, act=None,
+                 health=None):
+        self.health = health
         self.ctx, self.t, self.lease, self.leases, self.log = ctx, t, lease, leases, log
         self.limit, self.tick, self.act = float(limit), float(tick or min(60., limit / 4)), act
         self.began = time.time()
@@ -3512,7 +3596,12 @@ class StallWatch:
             self.leases.beat_worker("stopped")
         except Exception:  # noqa: BLE001
             pass
-        (self.act or _restart_worker)()
+        if self.act is not None:
+            self.act()
+            return
+        if self.health is not None:
+            self.health.failure(self.t, stall=True)
+        _restart_worker(self.health)
 
     def stop(self):
         self._stop.set()
@@ -3533,16 +3622,22 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
 
 
 def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_streak):
-    finished, streak, skip, avoid, failed_families = 0, 0, set(), set(), set()
+    finished, skip = 0, set()
+    health = Health.load()
     ctx.log = log
     while max_tasks is None or finished < max_tasks:
         if stop_file and Path(stop_file).exists():
             log(f"stop file {stop_file} found; stopping")
             break
+        broken = health.broken(max_streak) if leases is not None else None
+        if broken:   # this GPU / process is broken, not one cell
+            log(f"stopping this worker: {broken} (broken GPU or environment? details: runs/.failures/)")
+            break
         tasks = build_queue(ctx)
-        t = next_task(ctx, tasks, leases, skip, gpus=gpus, avoid=avoid)
+        others = failed_here(tasks, leases) if leases is not None and health.streak else set()
+        t = next_task(ctx, tasks, leases, skip | others, gpus=gpus, avoid=health.avoid)
         if leases is not None and t is None:
-            leases.beat_worker("idle", gpus=gpus, reason=idle_reason(ctx, tasks, leases, gpus))
+            leases.beat_worker("idle", gpus=gpus, reason=idle_reason(ctx, tasks, leases, gpus, others))
         lease = None
         if t is not None and leases is not None:
             try:
@@ -3581,7 +3676,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         if lease is not None:
             limit = float(ctx.cfg.get("queue", {}).get("stall_minutes", 120)) * 60
             if limit > 0:
-                watch = StallWatch(ctx, t, lease, leases, log=log, limit=limit)
+                watch = StallWatch(ctx, t, lease, leases, log=log, limit=limit, health=health)
         try:
             execute(ctx, t)
         except LowDisk as error:
@@ -3592,7 +3687,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             # another node is downloading this model, or the download failed for now: run other work meanwhile
             log(f"WAIT  {t['id']}: {error} (not counted as a failure; other tasks first)")
             skip.add((t["pair"], t["id"]))
-            avoid.add(family(t))
+            health.avoid.add(family(t))
             continue
         except Exception as error:  # noqa: BLE001 - recorded, then the worker moves on
             if leases is None:
@@ -3601,23 +3696,14 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             log(f"FAIL  {t['id']} ({count}/{leases.max_failures}): {type(error).__name__}: {error}")
             ctx._runtime.clear()
             ctx._gc()
-            avoid.add(family(t))          # other kinds of tasks first; this family is retried only when idle
-            streak += 1
-            failed_families.add(family(t))
-            if streak >= max_streak and len(failed_families) >= max_streak:
-                # consecutive failures in different families: this GPU / process is broken, not one cell
-                log(f"stopping this worker: {streak} failures in a row in {len(failed_families)} different kinds "
-                    "of task (broken GPU or environment? details: runs/.failures/)")
-                break
+            health.failure(t)             # other kinds of tasks first; this family is retried only when idle
             continue
         finally:
             if watch is not None:
                 watch.stop()
             if lease is not None:
                 lease.release()
-        streak = 0
-        failed_families.clear()
-        avoid.discard(family(t))
+        health.success(t)
         skip.clear()
         hours = (time.monotonic() - began) / 3600
         log(f"done  {t['id']} in {hours:.3f}h")
