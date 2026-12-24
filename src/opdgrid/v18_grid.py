@@ -4,7 +4,7 @@ import csv
 import time
 from pathlib import Path
 
-from .util import read_json, sha256_file, sha256_json, write_json
+from .util import read_json, read_jsonl, sha256_file, sha256_json, write_json
 
 OUTPUTS = (
     "training.jsonl",
@@ -158,17 +158,41 @@ def execute(ctx, t, out):
     results = v18_report.export([root], folder, only=only)
     with (folder / "heldout.csv").open() as stream:
         curve = [row for row in csv.DictReader(stream) if row["arm"] == arm]
+    journal = [r for r in read_jsonl(folder / "training.jsonl") if r["arm"] == arm]
+    training = [
+        dict(
+            update=r["update"],
+            strict_batch=sum(r["strict_rewards"]) / r["responses"],
+            language_batch=sum(r["language_ok"]) / r["responses"],
+            opd_queries=len(r["selected"]),
+            seconds=r["seconds"],
+        )
+        for r in journal
+    ]
+    verify_series(training, curve, settings)
     digests = {f.name: sha256_file(f) for f in folder.iterdir() if f.is_file()}
     ctx.still_mine()
     return dict(
         arm=arm,
         seed=seed,
         summary=results[arm],
-        curve=curve,
+        heldout_curve=curve,
+        training_batches=training,
         digests=digests,
         source=read_json(root / "source.json")["head"],
         elapsed_seconds=time.perf_counter() - begin,
     )
+
+
+def verify_series(training, heldout, settings):
+    n, interval = settings["updates"], settings["every"]
+    expected = sorted(set(range(0, n + 1, interval)) | {n})
+    if (
+        not 0 < interval <= 25
+        or [r["update"] for r in training] != list(range(1, n + 1))
+        or [int(r["update"]) for r in heldout] != expected
+    ):
+        raise ValueError("incomplete v18 training or held-out series")
 
 
 def report(ctx, records=False):
@@ -189,6 +213,7 @@ def report(ctx, records=False):
             or not set(OUTPUTS) <= set(done["digests"])
         ):
             raise ValueError(f"inconsistent v18 task: {t['id']}")
+        verify_series(done["training_batches"], done["heldout_curve"], design())
         if records:
             for name, digest in done["digests"].items():
                 if sha256_file(folder / "verified" / name) != digest:

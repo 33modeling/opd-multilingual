@@ -211,12 +211,19 @@ def run_study(rt, data, identifier, root, settings, cfg, seed, start, arms, stud
         validate_lid(lid_model, data, manifest["lid"])
         manifest["code"]["v18_lid.py"] = sha256_file("src/opdgrid/v18_lid.py")
         manifest["lid_model"] = sha256_json(lid_model)
+    if guard is not None:
+        manifest["code"]["v18_grid.py"] = sha256_file("src/opdgrid/v18_grid.py")
     immutable(root / "manifest.json", manifest)
     if lid_path:
         immutable(root / "lid-model.json", lid_model)
     immutable(root / "lexicon.json", words)
-    immutable(root / "source.json", read_json(root / "source.json") if (root / "source.json").exists()
-              else {"head": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()})
+    if not (root / "source.json").exists():
+        try:
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True,
+                                               stderr=subprocess.DEVNULL).strip()
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            revision = None  # Source archive. Keep the manifest's exact file digests.
+        immutable(root / "source.json", {"head": revision})
     print("v18", profile, seed, rt.device, "fixed held-out items", len(panel), flush=True)
     base = root / "initial.pt"
     if not base.exists():

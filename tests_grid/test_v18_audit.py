@@ -339,7 +339,10 @@ def _exercise_grid(grid_env, tmp_path, monkeypatch):
         assert ctx.done(t)
     assert grid.next_task(ctx, tasks) is None
     assert v18_grid.report(ctx, records=True)["finished"] == 12
-    assert v18_grid.report(ctx)["pending"] == []
+    payload = v18_grid.report(ctx)
+    assert payload["pending"] == []
+    assert all(len(r["training_batches"]) == 10 and len(r["heldout_curve"]) == 2 for r in payload["results"])
+    assert read_json(ctx.runs / "analysis/v18.json") == payload
     (ctx.dir(tasks[-1]) / "verified" / "training.jsonl").write_text("")
     with pytest.raises(ValueError, match="stale"):
         v18_grid.report(ctx, records=True)
