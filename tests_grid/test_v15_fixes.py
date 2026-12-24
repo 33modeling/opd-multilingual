@@ -121,6 +121,7 @@ def test_run_train_passes_the_lease_to_the_unit(monkeypatch, tmp_path):
     monkeypatch.setattr(train, "Unit", U)
     monkeypatch.setattr(grid, "build_plan", lambda ctx, t: {"steps": [{}]})
     lease = SimpleNamespace(lost=False)
+    lease.check = lambda: lease.lost   # the guard looks at owner.json itself, not at the last heartbeat
     ctx = SimpleNamespace(dataset=None, executor=None, identifier=None, runtime=lambda **k: None, lease=lease)
     t = {"id": "x", "gpus": 1, "params": {"student": "s", "plan": "rl"}}
     grid.run_train(ctx, t, tmp_path)

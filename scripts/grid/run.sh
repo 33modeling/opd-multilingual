@@ -248,9 +248,49 @@ order = ['0.6B', '1.7B', '4B', '8B', '14B', '30B-A3B']
 m = set(g['students']) | set(g['teachers']) | {g['handoff_teacher']} | ({g['t_en']['teacher']} if g.get('t_en') else set())
 first = [g['handoff_teacher']]   # every task waits on its targets, so the handoff teacher comes first
 print(' '.join(first + sorted(m - set(first), key=lambda r: next((i for i, o in enumerate(order) if r.endswith('-' + o)), 99))))")
-  ( exec setsid nice -n 10 ionice -c3 "$(python_path)" -m opdgrid.models $models ) \
-    > >(trap '' INT; tee -a "$WORK/logs/prefetch-$HOST.log" | sed -u "s/^/[download] /") 2>&1 &
+  local logf=$WORK/logs/prefetch-$HOST.log
+  log_start "$logf"
+  ( exec setsid nice -n 10 ionice -c3 "$(python_path)" -m opdgrid.models $models ) >> "$logf" 2>&1 &
   PREFETCH=$!
+  follow "$logf" "$PREFETCH" download
+}
+
+# Background programs (workers, download, second scoring) write to their log file themselves; the screen only follows
+# the file. A closed terminal or a lost connection ends this script and the screen, not the programs (before
+# 2026-12-25 they wrote through a pipe that died with the terminal, and each worker stopped after its task).
+LOG_FROM=1
+log_start() { touch "$1"; LOG_FROM=$(( $(stat -c %s "$1") + 1 )); }   # byte the next follow starts at
+follow() {   # <log file> <pid> <name on the screen>
+  ( trap '' INT; exec tail -c "+$LOG_FROM" --pid="$2" -f "$1" 2>/dev/null ) | ( trap '' INT; exec sed -u "s/^/[$3] /" ) &
+}
+
+# A program of an earlier start of this script that is still running on this node: <pid file> <words of its command>
+running_pid() {
+  local pid words
+  pid=$(cat "$1" 2>/dev/null) || return 1
+  [ -n "$pid" ] && words=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null) || return 1
+  case "$words" in *"$2"*) echo "$pid" ;; *) return 1 ;; esac
+}
+
+wait_pid() {   # a child of this shell, or a worker of an earlier start
+  local rc=0
+  wait "$1" 2>/dev/null || rc=$?
+  if [ "$rc" = 127 ]; then rc=0; while kill -0 "$1" 2>/dev/null; do sleep 2; done; fi
+  return "$rc"
+}
+
+# Second scoring of the saved responses with the corrected scorers (src/opdgrid/rescore.py): CPU only, lowest
+# priority, few processes, so the GPU workers keep the node; continues where any node stopped.
+RESCORE=
+rescore_start() {
+  local logf=$WORK/logs/rescore-$HOST.log pidf=$RT/rescore.pid
+  if RESCORE=$(running_pid "$pidf" "opdgrid.rescore"); then log "second scoring is already running (pid $RESCORE)"; return; fi
+  log_start "$logf"
+  ( exec setsid env CUDA_VISIBLE_DEVICES= nice -n 19 ionice -c3 "$(python_path)" -m opdgrid.rescore --config "$CONFIG" run ) \
+    >> "$logf" 2>&1 &
+  RESCORE=$!
+  echo "$RESCORE" > "$pidf"
+  follow "$logf" "$RESCORE" rescore
 }
 
 queue_cmd() { local config=$1; shift; "$(python_path)" -m opdgrid --config "$config" queue "$@"; }
@@ -260,6 +300,8 @@ stop_workers() {
   trap - INT TERM
   log "stopping workers on this node"
   for pid in "${PIDS[@]:-}" $PREFETCH; do [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true; done
+  [ -n "$RESCORE" ] && kill -TERM -- "-$RESCORE" 2>/dev/null || true   # its session: the scoring processes too
+  for pid in "${PIDS[@]:-}"; do [ -n "$pid" ] && wait_pid "$pid" || true; done
   wait 2>/dev/null || true
   exit 130
 }
@@ -267,29 +309,47 @@ stop_workers() {
 # The first 2*PAIRS GPUs form pair workers, the rest single workers. Raw log lines on screen with a [gpu..] prefix and
 # in $WORK/logs/<name>-<host>-gpu<ids>.log.
 run_workers() {
-  local config=$1 name=$2 py all pairs=${PAIRS:-1} k=0 ids
+  local config=$1 name=$2 py all pairs=${PAIRS:-1} k=0 ids pid pidf logf free g
   py=$(python_path)
   read -r -a all <<< "$(gpus)"
   PIDS=()
   trap stop_workers INT TERM
+  # workers of an earlier start (its terminal was closed) keep their GPUs: they are followed, not started twice
+  for pidf in "$RT"/worker-gpu*.pid; do
+    pid=$(running_pid "$pidf" "queue worker") || continue
+    ids=${pidf##*/worker-gpu}; ids=${ids%.pid}
+    free=()
+    for g in "${all[@]}"; do case "-$ids-" in *"-$g-"*) ;; *) free+=("$g") ;; esac; done
+    [ ${#free[@]} -lt ${#all[@]} ] || continue
+    all=("${free[@]}")
+    case "$ids" in *-*) pairs=$((pairs - 1)) ;; esac
+    PIDS+=("$pid")
+    logf=$(ls -t "$WORK"/logs/*-"$HOST-gpu$ids.log" 2>/dev/null | head -1)
+    log "GPU $ids: worker $pid of an earlier start is still running; following it"
+    if [ -n "$logf" ]; then log_start "$logf"; follow "$logf" "$pid" "gpu$ids"; fi
+  done
   while [ $k -lt ${#all[@]} ]; do
     if [ $pairs -gt 0 ] && [ $((k + 1)) -lt ${#all[@]} ]; then
       ids="${all[$k]},${all[$((k + 1))]}"; k=$((k + 2)); pairs=$((pairs - 1))
     else
       ids="${all[$k]}"; k=$((k + 1))
     fi
-    local logf=$WORK/logs/$name-$HOST-gpu${ids/,/-}.log
+    logf=$WORK/logs/$name-$HOST-gpu${ids/,/-}.log
+    log_start "$logf"
     # own session: Ctrl-C in the terminal reaches only this script, which then sends each worker one TERM (a
-    # worker hit by SIGINT and TERM at once could leave its task lease behind); the log pipe ignores Ctrl-C so the
-    # workers' last lines are kept
-    ( CUDA_VISIBLE_DEVICES=$ids exec setsid nice -n 5 "$py" -m opdgrid --config "$config" queue worker --wait 2>&1 ) \
-      > >(trap '' INT; tee -a "$logf" | sed -u "s/^/[gpu$ids] /") &
-    PIDS+=($!)
+    # worker hit by SIGINT and TERM at once could leave its task lease behind); follow ignores Ctrl-C so the workers'
+    # last lines are shown
+    ( CUDA_VISIBLE_DEVICES=$ids exec setsid nice -n 5 "$py" -m opdgrid --config "$config" queue worker --wait ) \
+      >> "$logf" 2>&1 &
+    pid=$!
+    PIDS+=("$pid")
+    echo "$pid" > "$RT/worker-gpu${ids/,/-}.pid"
+    follow "$logf" "$pid" "gpu$ids"
     sleep 3   # was 20 s per worker (2+ minutes before the last GPU of a node started)
   done
   log "${#PIDS[@]} workers started ($name); logs: $WORK/logs/$name-$HOST-*"
   local rc=0
-  for pid in "${PIDS[@]}"; do wait "$pid" || rc=$?; done
+  for pid in "${PIDS[@]}"; do wait_pid "$pid" || rc=$?; done
   trap - INT TERM
   return $rc
 }
@@ -334,6 +394,9 @@ analyze() {
   return "$rc"
 }
 
+# registered and corrected results side by side (runs-grid/analysis/rescore-v2.json)
+corrected() { "$(python_path)" -m opdgrid.rescore --config "$CONFIG" compare; }
+
 # every model the queue needs is checked (and fetched if missing) before any GPU work starts; the v3 grid already put
 # all of them in $HF_HUB_CACHE, so this normally takes seconds
 fetch_first() {
@@ -374,10 +437,17 @@ case "$ACTION" in
     { : > "$LOGDIR/.report-write-test.$$" && rm -f "$LOGDIR/.report-write-test.$$"; } 2>/dev/null \
       || { log "cannot write in $LOGDIR; writing the report to $RT instead"; LOGDIR=$RT; }
     OUT="$LOGDIR/grid-report-$HOST-$STAMP.txt"
+    log "report: registered analyses, then up to ${OPD_RESCORE_MINUTES:-20} min of second scoring where it is not finished"
     { echo "== grid report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
       echo; echo "== analysis"; analyze 2>&1 || echo "(analysis failed, rc $?)"
       echo; echo "== diagnosis"; "$(python_path)" -m opdgrid --config "$CONFIG" diagnose 2>&1 || echo "(diagnosis failed, rc $?)"
       echo; "$(python_path)" -m opdgrid --config "$CONFIG" domains 2>&1 || echo "(by task and domain failed, rc $?)"
+      # up to 20 minutes of the second scoring (it continues at the next start or report), then the comparison
+      cores=$(nproc --all)   # plain nproc answers OMP_NUM_THREADS
+      nice -n 10 "$(python_path)" -m opdgrid.rescore --config "$CONFIG" run --minutes "${OPD_RESCORE_MINUTES:-20}" \
+        --workers "$(( cores > 32 ? 16 : (cores + 1) / 2 ))" >> "$WORK/logs/rescore-$HOST.log" 2>&1 \
+        || echo "(second scoring failed, rc $?; see $WORK/logs/rescore-$HOST.log)"
+      echo; corrected 2>&1 || echo "(corrected scorer failed, rc $?)"
       echo; echo "== status"; OPDGRID_STATUS_RESULTS=1 OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status --full 2>&1 || echo "(status failed, rc $?)"
       echo; echo "== measured hours"
       if ls runs-grid/queue-logs/*.jsonl >/dev/null 2>&1 || [ -f runs-grid/queue.log ]; then
@@ -422,12 +492,21 @@ case "$ACTION" in
     if [ "$ACTION" = smoke ] || [ "${SMOKE:-0}" = 1 ]; then smoke; fi
     [ "$ACTION" = smoke ] && exit 0
     log "real queue (config $CONFIG)"
+    rescore_start
     run_workers "$CONFIG" queue || true
     [ -n "$PREFETCH" ] && kill -TERM "$PREFETCH" 2>/dev/null || true
+    if [ -e runs-grid/STOP ]; then kill -TERM -- "-$RESCORE" 2>/dev/null || true; fi   # a stop asks for the whole node
     queue_cmd "$CONFIG" status
     left=$(unfinished "$CONFIG")
     if [ -z "$left" ]; then log "queue finished; analysis"
     else log "$left task(s) not finished (STOPPED ones and what waits on them are listed in status above); analysis of what is done"; fi
-    analyze || true ;;
+    analyze || true
+    if kill -0 "$RESCORE" 2>/dev/null; then
+      log "second scoring of saved responses goes on (CPU only; Ctrl-C stops it, the next start or report continues)"
+      trap stop_workers INT TERM
+      wait_pid "$RESCORE" || true
+      trap - INT TERM
+    fi
+    corrected || true ;;
   *) sed -n '2,24p' "$0"; exit 2 ;;
 esac

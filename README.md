@@ -149,6 +149,8 @@ Design v16 (`configs/v16.json`, registered in `configs/prereg-v16.json`): four g
 
 The [v17 follow-up](docs/v17.md) adds optional controls for language, answer accuracy and token limits. Its order stage (32 evaluations of finished checkpoints at 2,048 tokens, no training, registered in `configs/prereg-v17-order.json`) is part of the default queue, `status` and `report`. The full stage is not.
 
+**Corrected scorers (2026-12-25).** Five faults of the registered scorers were confirmed: a formula at the end of a MATH response read as its last number, a bold answer line, Indian digit grouping (`1,14,200`), unit exponents and `1{,}000` in MGSM responses, and code that ends before its tests. The registered scorers, the training reward and all registered results are unchanged. `src/opdgrid/tasks/*_v2.py` hold the corrected scorers; the same commands (`run.sh`, `report`) score the saved responses again on the CPU, continue where they stopped, and print registered and corrected accuracies and verdicts side by side (`runs-grid/analysis/rescore-v2.json`, AGENTS.md section 4.1). The multilingual and the math-code study do the same in their own `report`.
+
 ## Data licenses
 
 `data/processed/` is built from GSM8K (MIT), MGSM8KInstruct (Apache-2.0) and MGSM (CC BY-SA 4.0); the sources and

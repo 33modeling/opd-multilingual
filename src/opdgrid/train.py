@@ -50,6 +50,7 @@ import time
 import torch
 
 from . import lora
+from .lease import LeaseLost
 from .v17 import REWARDS as V17_REWARDS, components
 from .tasks import answer_part, score_responses, segments, think_closed
 from .util import length_group, read_json, read_jsonl, sha256_file, sha256_json, stable_seed, write_json, write_jsonl
@@ -240,7 +241,7 @@ class Unit:
     def _check_guard(self):
         guard = getattr(self, "guard", None)   # subclasses that skip __init__ have none
         if guard is not None and guard():
-            raise RuntimeError(f"{self.out}: lease taken over by another worker; this run stops without results")
+            raise LeaseLost(f"{self.out}: lease taken over by another worker; this run stops without results")
 
     def _gpu_seconds(self, rows):
         """Training GPU-seconds of this run so far (design v14 gpu_budget): summed update seconds x its GPUs."""

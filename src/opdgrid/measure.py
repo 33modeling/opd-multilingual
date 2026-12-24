@@ -29,6 +29,13 @@ def network(runtime, role):
         raise ValueError(role)
 
 
+def _check_owner(runtime):
+    """Stops a worker whose task another worker took over, before it writes over that worker's files."""
+    guard = getattr(runtime, "guard", None)
+    if guard is not None:
+        guard()
+
+
 def generate(runtime, problems, *, role, condition="T-def", samples, max_new, seed_fn, executor=None,
              identifier=None, batch_seqs=32, keep_ids=False, greedy=False, stats=False, partial=None, temperature=None,
              top_p=None, top_k=None):
@@ -80,6 +87,7 @@ def evaluate(runtime, problems, *, role, eval_seed, samples, max_new, out_dir, n
                              identifier=identifier, batch_seqs=batch_seqs,
                              seed_fn=lambda p, j: stable_seed(eval_seed, "eval", p["unit"], p["id"], j), **more)
     out_dir = Path(out_dir)
+    _check_owner(runtime)
     write_rows(out_dir / f"{name}.rows.jsonl.gz", rows)
     summary = {**(meta or {}), "eval_seed": eval_seed, "samples": samples, "max_new_tokens": max_new,
                **seconds, **summarize_eval(rows, ks)}
@@ -98,6 +106,7 @@ def sample_teacher(runtime, problems, *, condition, samples, max_new, label, out
                              keep_ids=True,
                              seed_fn=lambda p, j: stable_seed(label, "teacher", condition, p["unit"], p["id"], j))
     out_dir = Path(out_dir)
+    _check_owner(runtime)
     write_rows(out_dir / f"{name}.rows.jsonl.gz", rows)
     write_json(out_dir / f"{name}.json", {"condition": condition, "samples": samples, "max_new_tokens": max_new,
                                           **seconds, "summary": summarize(rows)})

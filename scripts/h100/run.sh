@@ -325,6 +325,17 @@ analyze() {
   "$(python_path)" -m mlopd --config "$CONFIG" analyze
 }
 
+# Second scoring of the saved responses with the corrected scorers (src/opdgrid/rescore.py of this repository) and the
+# registered and corrected results side by side (runs/analysis/rescore-v2.json). CPU only, registered files unchanged;
+# up to $OPD_RESCORE_MINUTES minutes (default 20) per call, the next call continues.
+corrected() {
+  local cores; cores=$(nproc --all)   # plain nproc answers OMP_NUM_THREADS
+  PYTHONPATH=$REPO/src:$PYTHONPATH CUDA_VISIBLE_DEVICES= nice -n 10 "$(python_path)" -m opdgrid.rescore --study mlopd \
+    --config "$CONFIG" run --minutes "${OPD_RESCORE_MINUTES:-20}" --workers "$(( cores > 32 ? 16 : (cores + 1) / 2 ))" \
+    >> "$WORK/logs/rescore-$HOST.log" 2>&1 || echo "(second scoring failed, rc $?; see $WORK/logs/rescore-$HOST.log)"
+  PYTHONPATH=$REPO/src:$PYTHONPATH "$(python_path)" -m opdgrid.rescore --study mlopd --config "$CONFIG" compare
+}
+
 case "$ACTION" in
   status) queue_cmd "$CONFIG" status "${@:2}" ;;
   retry-failed) queue_cmd "$CONFIG" retry-failed ;;
@@ -336,6 +347,7 @@ case "$ACTION" in
     OUT="$WORK/logs/report-$HOST.txt"
     { echo "== report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
       echo; echo "== verdicts"; analyze 2>&1
+      echo; corrected 2>&1 || echo "(corrected scorer failed, rc $?)"
       echo; echo "== status"; queue_cmd "$CONFIG" status --full 2>&1
       echo; echo "== rl-check"; "$(python_path)" scripts/h100/rl_check.py "$CONFIG" 2>&1
       echo; echo "== gates"; "$(python_path)" -m mlopd --config "$CONFIG" gates 2>&1 | head -c 200000
@@ -365,6 +377,7 @@ case "$ACTION" in
     if [ -z "$(unfinished "$CONFIG")" ]; then
       log "queue finished; analysis"
       analyze
+      corrected || true
     else
       log "queue not finished on this node's view (failed tasks or gates); see status above"
     fi

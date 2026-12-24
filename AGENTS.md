@@ -96,9 +96,13 @@ Do not start or change these unless the human asks. The rest of this file is abo
   shared), a CPU check of the recording code, a model check, then one worker per GPU or GPU pair on **every GPU of
   this node** (`GPUS=0,1` limits the GPUs, `PAIRS` = number of 2-GPU workers, default 1), then the analyses. It also
   deletes a pending STOP request. Ctrl-C (or TERM to the script) stops this node's workers and releases their tasks.
+  A closed terminal does not stop them: the workers write to their log files and go on. The next `bash scripts/run.sh`
+  on that node follows the running workers and starts only the missing ones; to free the GPUs, start it and press Ctrl-C.
+  Next to the workers it scores the saved responses again with the corrected scorers (section 4.1), CPU only.
 - `report` runs the analyses, `status --full` and the record checks and writes a new file
   `$OPD_WORK/logs/grid-report-<host>-<UTC time>.txt`; `grid-report-latest.txt` points to it. It rewrites the
   files in `runs-grid/analysis/`.
+  It also continues the second scoring of saved responses for up to 20 minutes (section 4.1).
 - `retry-failed` deletes **all** failure records, so every STOPPED task becomes startable again.
 - `stop` creates `runs-grid/STOP`: every worker on every node stops after its current task.
 - Other actions (`smoke`, `workers`, `analyze`, `diagnose`, `records`, `existing`): only when the human asks.
@@ -185,6 +189,23 @@ and `smoke-runs-grid` in the checkout are links into it.
 Safe to read: everything above, plus `configs/`, `README.md`, `src/opdgrid/README.md`. Use `tail` or `head` on
 large files; never open `*.pt` or `*.rows.jsonl.gz` files.
 
+### 4.1 Registered and corrected scorers
+
+Five faults of the registered scorers were confirmed on 2026-12-25 (a formula at the end read as its last number, a bold
+answer line, Indian digit grouping, unit exponents and `1{,}000`, code that ends before its tests). The registered
+scorers, the training reward and every registered number stay as they are. The corrected scorers (version 2) score the
+saved responses again, and their results stand in files of their own:
+
+| Path | Content |
+|---|---|
+| `runs-grid/analysis/rescore-v2/<task id>/<name>.json` | one evaluation file scored again (corrected means, changed rows); a file that exists is finished |
+| `runs-grid/analysis/rescore-v2/progress.json` | count shown on the second line of `status` |
+| `runs-grid/analysis/rescore-v2.json` | accuracy per method and unit and every test, registered and corrected |
+
+`report` prints them in the part `== corrected scorer v2`. `FLIP` = the verdict of that test changes with the corrected
+scorer, `wait` = some of its evaluations are not scored again yet. These lines are not registered results: quote them with
+the word `corrected`, next to the registered line, and never in its place.
+
 ## 5. Rules
 
 You may, without asking:
@@ -227,6 +248,8 @@ in section 6.
 | a task hangs (2 hours without a sign of life; `queue.stall_minutes`) | the worker writes the stacks to its log, records one failure and restarts itself; the task continues from what it saved | `FAIL`, stacks |
 | a GPU looks bad: 3 failures in a row in 3 different kinds of task, or stalls in a row in 2 kinds (3 when all are one kind) | its worker stops | `stopping this worker: ...` |
 | under 30 GB free disk | it waits and tries again every 60 s; not a failure | `WAIT` |
+| a node was frozen for over 15 minutes and another node took its task | it notices before it writes, leaves the other node's result alone and takes the next task; not a failure | `LOST` |
+| the terminal of `run.sh` is closed | the workers go on; the next `run.sh` on that node follows them | - |
 | a model is still downloading or cannot be downloaded for now | it does other tasks first; not a failure | `WAIT` |
 
 ## 6. When status shows X, do Y
@@ -409,6 +432,8 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | model downloads | `src/opdgrid/models.py` | `tests_grid/test_grid.py` (`-k download`) |
 | designs v4 to v14 | `src/opdgrid/v<N>.py`, `configs/v<N>.json` | `tests_grid/test_grid.py` (`-k v<N>`) |
 | designs v15 to v17 | the same, `v17_report.py` | `tests_grid/test_v15.py`, `test_v15_fixes.py`, `test_v16.py`, `test_v17.py` |
+| corrected scorers, second scoring | `src/opdgrid/rescore.py`, `src/opdgrid/tasks/*_v2.py` (all three studies); the registered `mc_scoring.py`, `mgsm_scoring.py`, `codeexec.py` and their copies are never changed | `tests_grid/test_rescore.py` |
+| frozen worker, closed terminal | `lease.py` (`Lease.check`), `scripts/grid/run.sh` (`follow`, `running_pid`) | `tests_grid/test_rescore.py` |
 | short report | `scripts/short_report.py` | `tests/test_short_report.py` |
 
 The queue, plans and analysis of every earlier design are fingerprinted (`configs/prereg-v<N>.json`; tests

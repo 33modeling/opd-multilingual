@@ -29,6 +29,10 @@ def worker_name():
     return f"{socket.gethostname()}:gpu{gpu}:pid{os.getpid()}"
 
 
+class LeaseLost(RuntimeError):
+    """Another worker took the task over (this one was silent for longer than `stale`). Not a failure of the task."""
+
+
 class Leases:
     def __init__(self, runs, *, worker=None, beat=60., stale=900., max_failures=2):
         self.root = Path(runs) / ".leases"
@@ -207,16 +211,38 @@ class Lease:
     def __init__(self, leases, path, t):
         self.leases, self.path, self.task = leases, path, t
         self.lost = False
+        self._mine = False       # true once this worker's owner.json was written
         self._stop = threading.Event()
         self._write()
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
+    def _gone(self):
+        """owner.json is really not there (a read error of the shared volume does not count)."""
+        try:
+            os.stat(self.path / "owner.json")
+        except FileNotFoundError:
+            return True
+        except OSError:
+            pass
+        return False
+
+    def check(self):
+        """True when this worker no longer holds the task. A worker that was frozen for longer than `stale` finds the
+        new owner's name, or, when the new owner has already finished and removed the lease, no owner.json at all."""
+        if not self.lost:
+            current = self.leases._owner(self.path)
+            if current is not None:
+                self.lost = current.get("worker") != self.leases.worker
+            elif self._mine and self._gone():
+                time.sleep(min(1., self.leases.beat / 10))   # look twice before a long task is given up
+                self.lost = self._gone()
+            if self.lost:
+                self._stop.set()
+        return self.lost
+
     def _write(self):
-        current = self.leases._owner(self.path)
-        if current is not None and current.get("worker") != self.leases.worker:
-            self.lost = True  # taken over after a stall: the task must not write its results (execute checks)
-            self._stop.set()
+        if self.check():   # taken over after a stall: the task must not write its results (execute checks)
             return
         info = {"worker": self.leases.worker, "task": self.task["id"], "pair": self.task["pair"],
                 "kind": self.task["kind"], "block": self.task["block"], "est_hours": self.task.get("hours"),
@@ -229,8 +255,9 @@ class Lease:
         try:
             tmp.write_text(json.dumps(info))
             os.replace(tmp, self.path / "owner.json")
+            self._mine = True
         except OSError:
-            pass  # lease removed by another worker that judged it stale; the task re-checks COMPLETE.json
+            pass  # a removed lease is found by the next check
 
     def _loop(self):
         while not self._stop.wait(self.leases.beat):
@@ -239,8 +266,7 @@ class Lease:
     def release(self):
         self._stop.set()
         self._thread.join(timeout=5)
-        owner = self.leases._owner(self.path)
-        if owner is None or owner.get("worker") == self.leases.worker:  # never remove a lease taken over by another
+        if not self.check():  # never remove a lease taken over by another
             shutil.rmtree(self.path, ignore_errors=True)
 
     def __enter__(self):

@@ -96,3 +96,7 @@ bash scripts/h100/run.sh status   # done / running / ready / waiting / failed pe
 
 GSM8K (MIT), MATH (MIT), MBPP (CC BY 4.0), HumanEval (MIT), KodCode-Light-RL-10K (CC BY-NC 4.0, research use; the
 kc-* units keep that license).
+
+## Corrected scorers (2026-12-25)
+
+`scoring.py` and `codeexec.py` are the registered scorers and stay unchanged. `bash scripts/h100/run.sh report` also scores the saved responses again with the corrected scorers in `../src/opdgrid/tasks/*_v2.py` (CPU only, up to 20 minutes per call, the next call continues) and prints registered and corrected accuracies and verdicts side by side; files: `runs/analysis/rescore-v2/` and `runs/analysis/rescore-v2.json`.

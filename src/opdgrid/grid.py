@@ -66,6 +66,7 @@ import time
 import traceback
 
 from .data import Dataset
+from .lease import LeaseLost
 from .util import domain_of, length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
 
 PAIR = "grid"
@@ -135,6 +136,18 @@ class Context:
                 write_json(self.progress, {**info, "time": time.time()})
             except OSError:
                 pass
+
+    def _on_batch(self, done, total):
+        lease = getattr(self, "lease", None)
+        if lease is not None and lease.lost:
+            raise LeaseLost(f"{lease.task['id']}: lease taken over by another worker; sampling stops")
+        self.report(stage="sampling", done=done, total=total)
+
+    def still_mine(self):
+        """Raises LeaseLost when another worker took the running task over or has already finished it."""
+        lease = getattr(self, "lease", None)
+        if lease is not None and (lease.check() or (self.dir(lease.task) / "COMPLETE.json").exists()):
+            raise LeaseLost(f"{lease.task['id']}: lease taken over by another worker during the run; results not written")
 
     @property
     def dataset(self):
@@ -245,7 +258,8 @@ class Context:
             self._runtime[key] = Runtime(models, settings, adapter_seed=stable_seed(0, "adapter"),
                                          load_student=student is not None, load_teacher=teacher is not None, gpus=gpus,
                                          frozen=frozen_state, **extra)
-        self._runtime[key].on_batch = lambda done, total: self.report(stage="sampling", done=done, total=total)
+        self._runtime[key].on_batch = self._on_batch
+        self._runtime[key].guard = self.still_mine   # called before an evaluation writes its rows (measure.py)
         self._runtime[key].thinking = bool(thinking)
         return self._runtime[key]
 
@@ -3587,8 +3601,11 @@ class StallWatch:
         except Exception:  # noqa: BLE001
             pass
         try:
-            count = self.leases.record_failure(self.t, Stalled(message))
-            self.log(f"FAIL  {self.t['id']} ({count}/{self.leases.max_failures}): Stalled")
+            if self.lease.check():   # this process was frozen and the task has a new owner: not a failure of the task
+                self.log(f"LOST  {self.t['id']}: another worker has it; this worker restarts")
+            else:
+                count = self.leases.record_failure(self.t, Stalled(message))
+                self.log(f"FAIL  {self.t['id']} ({count}/{self.leases.max_failures}): Stalled")
         except Exception as error:  # noqa: BLE001
             self.log(f"could not record the stall of {self.t['id']}: {error}")
         try:
@@ -3689,6 +3706,9 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             skip.add((t["pair"], t["id"]))
             health.avoid.add(family(t))
             continue
+        except LeaseLost as error:
+            log(f"LOST  {error} (not counted as a failure)")
+            continue
         except Exception as error:  # noqa: BLE001 - recorded, then the worker moves on
             if leases is None:
                 raise
@@ -3781,8 +3801,10 @@ def execute(ctx, t):
              "gate": run_gate}[t["kind"]]
         result = run(ctx, t, out)
     lease = getattr(ctx, "lease", None)
-    if lease is not None and lease.lost:
-        raise RuntimeError(f"{t['id']}: lease taken over by another worker during the run; results not written")
+    if lease is not None and t["kind"] == "train" and lease.check():   # train.Unit wrote its COMPLETE.json under its guard
+        raise LeaseLost(f"{t['id']}: lease taken over by another worker during the run; results not written")
+    if t["kind"] != "train":
+        ctx.still_mine()
     write_json(out / "COMPLETE.json", {**result, "task": t["id"], "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
     return result
 
@@ -4061,7 +4083,7 @@ def run_train(ctx, t, out):
                           thinking=p.get("thinking", False), **extra)
     lease = getattr(ctx, "lease", None)   # a run whose lease was taken over stops before writing COMPLETE.json
     return Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier,
-                guard=(lambda: lease.lost) if lease is not None else None).run()
+                guard=(lambda: lease.check() or (out / "COMPLETE.json").exists()) if lease is not None else None).run()
 
 
 def curve_points(complete):

@@ -194,8 +194,11 @@ def main(argv=None):
             screen.COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
 
             def show():
-                return format_status(status(ctx, leases, log_dir=os.environ.get("OPDGRID_LOG_DIR")),
+                from .rescore import progress_line
+                text = format_status(status(ctx, leases, log_dir=os.environ.get("OPDGRID_LOG_DIR")),
                                      all_nodes=args.all_nodes, full=args.full or args.all_nodes)
+                second = progress_line(ctx.runs)   # after the title line; the box stays last
+                return text.replace("\n", f"\n{second}\n", 1) if second else text
             if args.watch is None:
                 sys.stdout.write(show())
                 return
