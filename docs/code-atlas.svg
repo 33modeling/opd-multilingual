@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="label" width="1000" height="912" viewBox="0 0 1000 912" font-family="DejaVu Sans Mono, Noto Sans CJK KR, monospace"><title id="label">opd-multilingual · Maintenance review</title><rect width="100%" height="100%" rx="12" fill="#f4f8fa"/>
 <text x="28" y="40" fill="#152f45" font-size="23" font-weight="650">opd-multilingual</text>
-<text x="797" y="39" fill="#425e70" font-size="17" font-weight="450">Git / 877b92db73</text>
+<text x="797" y="39" fill="#425e70" font-size="17" font-weight="450">Git / 98329ba517</text>
 <path d="M28 60L972 60" stroke="#b8ccd5" stroke-width="1.8"/>
 <text x="28" y="94" fill="#05635d" font-size="16" font-weight="650">01</text>
 <text x="75" y="94" fill="#152f45" font-size="19" font-weight="650">Where data enters, changes and leaves</text>
@@ -84,10 +84,10 @@
 <text x="32" y="819" fill="#425e70" font-size="16" font-weight="450">Test files</text>
 <text x="32" y="853" fill="#152f45" font-size="24" font-weight="650">33</text>
 <text x="270" y="819" fill="#425e70" font-size="16" font-weight="450">Cycles</text>
-<text x="270" y="853" fill="#a44019" font-size="24" font-weight="650">4</text>
+<text x="270" y="853" fill="#a44019" font-size="24" font-weight="650">3</text>
 <text x="508" y="819" fill="#425e70" font-size="16" font-weight="450">Exact copies</text>
 <text x="508" y="853" fill="#a44019" font-size="24" font-weight="650">4</text>
 <text x="746" y="819" fill="#425e70" font-size="16" font-weight="450">Over 80 lines</text>
-<text x="746" y="853" fill="#a44019" font-size="24" font-weight="650">34</text>
+<text x="746" y="853" fill="#a44019" font-size="24" font-weight="650">35</text>
 <text x="30" y="888" fill="#425e70" font-size="16" font-weight="450">Static sample · Branches, nesting and async execution can change call order.</text>
 </svg>

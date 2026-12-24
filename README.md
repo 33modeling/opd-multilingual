@@ -21,32 +21,32 @@ solve rate).
 
 ![opd-multilingual · Code structure](./docs/code-structure.svg)
 
-[Full-size SVG](./docs/code-structure.svg) · [Source tree `877b92db73`](https://github.com/33modeling/opd-multilingual/tree/877b92db7335ad9d4a359595ca2cb50fc8b06515)
+[Full-size SVG](./docs/code-structure.svg) · [Source tree `98329ba517`](https://github.com/33modeling/opd-multilingual/tree/98329ba5174023b173070bd34509e4a8e8010347)
 
 <details>
 <summary>Source paths and references</summary>
 
-- [`./`](https://github.com/33modeling/opd-multilingual/tree/877b92db7335ad9d4a359595ca2cb50fc8b06515)
-  - contains → [`src/`](https://github.com/33modeling/opd-multilingual/tree/877b92db7335ad9d4a359595ca2cb50fc8b06515/src)
-  - contains → [`mathcode/`](https://github.com/33modeling/opd-multilingual/tree/877b92db7335ad9d4a359595ca2cb50fc8b06515/mathcode)
-  - contains → [`tests_grid/`](https://github.com/33modeling/opd-multilingual/tree/877b92db7335ad9d4a359595ca2cb50fc8b06515/tests_grid)
-- [`src/mlopd/cli.py`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/cli.py)
-  - [L50](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/cli.py#L50) imports → [`src/mlopd/experiment.py`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/experiment.py)
-  - [L53](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/cli.py#L53) imports → [`src/mlopd/prompts.py`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/prompts.py)
-  - [L57](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/cli.py#L57) imports → [`src/mlopd/data.py`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/data.py)
-- [`src/opdgrid/cli.py`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/opdgrid/cli.py)
-  - [L135](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/opdgrid/cli.py#L135) imports → [`src/opdgrid/grid.py`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/opdgrid/grid.py)
-  - [L138](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/opdgrid/cli.py#L138) imports → [`src/opdgrid/tasks/mc_prompts.py`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/opdgrid/tasks/mc_prompts.py)
-  - [L139](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/opdgrid/cli.py#L139) imports → [`src/opdgrid/tasks/mgsm_prompts.py`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/opdgrid/tasks/mgsm_prompts.py)
-- [`src/mlopd/data.py:228`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/data.py#L228) · [`build`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/data.py#L228)
-  - [L230](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/data.py#L230) calls → [`fetch_all`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/data.py#L115)
-  - [L233](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/data.py#L233) calls → [`parse_parallel`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/data.py#L148)
-  - [L234](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/data.py#L234) calls → [`parallel_pool`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/data.py#L193)
+- [`./`](https://github.com/33modeling/opd-multilingual/tree/98329ba5174023b173070bd34509e4a8e8010347)
+  - contains → [`src/`](https://github.com/33modeling/opd-multilingual/tree/98329ba5174023b173070bd34509e4a8e8010347/src)
+  - contains → [`mathcode/`](https://github.com/33modeling/opd-multilingual/tree/98329ba5174023b173070bd34509e4a8e8010347/mathcode)
+  - contains → [`tests_grid/`](https://github.com/33modeling/opd-multilingual/tree/98329ba5174023b173070bd34509e4a8e8010347/tests_grid)
+- [`src/mlopd/cli.py`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/cli.py)
+  - [L50](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/cli.py#L50) imports → [`src/mlopd/experiment.py`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/experiment.py)
+  - [L53](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/cli.py#L53) imports → [`src/mlopd/prompts.py`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/prompts.py)
+  - [L57](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/cli.py#L57) imports → [`src/mlopd/data.py`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/data.py)
+- [`src/opdgrid/cli.py`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/opdgrid/cli.py)
+  - [L137](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/opdgrid/cli.py#L137) imports → [`src/opdgrid/grid.py`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/opdgrid/grid.py)
+  - [L140](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/opdgrid/cli.py#L140) imports → [`src/opdgrid/tasks/mc_prompts.py`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/opdgrid/tasks/mc_prompts.py)
+  - [L141](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/opdgrid/cli.py#L141) imports → [`src/opdgrid/tasks/mgsm_prompts.py`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/opdgrid/tasks/mgsm_prompts.py)
+- [`src/mlopd/data.py:228`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/data.py#L228) · [`build`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/data.py#L228)
+  - [L230](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/data.py#L230) calls → [`fetch_all`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/data.py#L115)
+  - [L233](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/data.py#L233) calls → [`parse_parallel`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/data.py#L148)
+  - [L234](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/data.py#L234) calls → [`parallel_pool`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/data.py#L193)
 
 Related tests
 
-- [`tests/test_data.py:64`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/tests/test_data.py#L64) → [`src/mlopd/data.py`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/data.py)
-- [`tests/test_export.py:33`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/tests/test_export.py#L33) → [`src/mlopd/cli.py`](https://github.com/33modeling/opd-multilingual/blob/877b92db7335ad9d4a359595ca2cb50fc8b06515/src/mlopd/cli.py)
+- [`tests/test_data.py:64`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/tests/test_data.py#L64) → [`src/mlopd/data.py`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/data.py)
+- [`tests/test_export.py:33`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/tests/test_export.py#L33) → [`src/mlopd/cli.py`](https://github.com/33modeling/opd-multilingual/blob/98329ba5174023b173070bd34509e4a8e8010347/src/mlopd/cli.py)
 
 [AGENTS.md](./AGENTS.md)
 
