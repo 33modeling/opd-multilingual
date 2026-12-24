@@ -129,6 +129,8 @@ def main(argv=None):
     v17 = sub.add_parser("v17", help="design v17: registered order stage (both training orders on mgsm-bn at 768 and "
                                      "2048 evaluation tokens)")
     v17.add_argument("--out", default=None)
+    v18 = sub.add_parser("v18", help="v18 language selection results and verified intermediate records")
+    v18.add_argument("--records", action="store_true")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -414,6 +416,10 @@ def main(argv=None):
             raise SystemExit(1)
         return
 
+    if args.command == "v18":
+        from .v18_grid import report
+        report(ctx, records=args.records)
+        return
     if args.command == "v17":
         if not cfg.get("v17"):
             raise SystemExit("this config has no v17 block (add configs/v17.json)")

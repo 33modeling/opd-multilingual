@@ -10,7 +10,7 @@ When something you see is not described here, stop and report it to the human in
 ## 1. What is being run
 
 **Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
-development (designs v3 to v16 and the order stage of v17 are all part of this one queue) and the one whose `status` you watch.
+development (designs v3 to v16, the order stage of v17 and the 48 v18 tasks share this queue) and the one whose `status` you watch.
 
 Abbreviations, once:
 - **SFT**: supervised fine-tuning on teacher-written target answers. The "handoff SFT" gives every student one common
@@ -65,9 +65,14 @@ after a second SFT stage trained in `v16-order-sft-setup`, `v16-order-usft` afte
 unit alone trained in `v16-order-usft-setup`, `v16-order-length` with 2048 responses and curves), and
 the registered confirmation of that order contrast for the 1.7B and 4B students at seeds 581-651 (`v16-confirm-rl`,
 `v16-confirm-rkl`, `v16-confirm-relay`; they wait for the handoffs of `v14-seed-setup` and reuse the mgsm-bn RLVR
-runs of `v14-long`); v17 order stage (newest, queued last, `v17-eval`): the 32 final adapters of both training orders on
+runs of `v14-long`); v17 order stage (`v17-eval`): the 32 final adapters of both training orders on
 mgsm-bn (1.7B and 4B, seeds 581-651) evaluated again with a 2048-token limit, no training. The full v17 stage
 (`configs/v17.json` without `v17-order.json`) is not in the queue.
+
+The default `bash scripts/run.sh` also runs v18. Use the same command for future experiment additions.
+Include new tasks in the default queue, status, records and report. Verify that reruns skip completed tasks.
+For v18, the 12 conditions share a Qwen3-1.7B SFT start per seed (87, 97, 117, 127) and use a Qwen3-4B
+teacher where applicable. See [v18](docs/v18.md) for dependencies, metrics and records.
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
 (`grid.json`, `v4.json` ... `v17.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage

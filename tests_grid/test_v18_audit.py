@@ -292,6 +292,7 @@ def test_all_arms_default_and_cached_replay(grid_env, tmp_path, monkeypatch):
         assert len(read_jsonl(tmp_path / "report/training.jsonl")) == 120
         with (tmp_path / "report/gate_replay.csv").open() as stream:
             assert len(list(csv.DictReader(stream))) == 80
+        _exercise_grid(grid_env, tmp_path, monkeypatch)
         with pytest.raises(ValueError, match="duplicate"):
             v18_report.export([out, out], tmp_path / "other")
     finally:
@@ -307,3 +308,64 @@ def test_all_arms_default_and_cached_replay(grid_env, tmp_path, monkeypatch):
             strict=True,
         ):
             f(value)
+
+
+def _exercise_grid(grid_env, tmp_path, monkeypatch):
+    from opdgrid import grid, v18_grid
+
+    cfg = grid.load_config("configs/v18-grid.json")
+    cfg["paths"]["runs"] = str(tmp_path / "grid")
+    cfg["runtime"].update(device="cpu", dtype="float32", vocab_chunk=4, gradient_checkpointing=False)
+    student = str(grid_env["models"]["Qwen3-0.6B"])
+    teacher = str(grid_env["models"]["Qwen3-1.7B"])
+    gate = tmp_path / "gate.json"
+    cfg["v18"].update(
+        student=student, teacher=teacher, seeds=[87], gate=str(gate), gate_sha256=sha256_json(read_json(gate))
+    )
+    ctx = grid.Context(cfg)
+    rt = ctx.runtime(student=student, teacher=teacher, gpus=1)
+    start = ctx.runs / grid.PAIR / "handoff" / grid.tag(student) / "s87"
+    plan = dict(kind="handoff", student=student, seed=87)
+    write_json(start / "plan.json", plan)
+    digest = train.save_adapter(start / "adapter.pt", rt, dict(plan_hash=sha256_json(plan)))
+    write_json(start / "COMPLETE.json", dict(adapter_sha256=digest, plan_hash=sha256_json(plan)))
+    settings = dict(v18_grid.design(), updates=10, holdout_per_language=2, samples=1, eval_cap=4, train_cap=4)
+    monkeypatch.setattr(v18_grid, "design", lambda: settings)
+    tasks = v18_grid.experiment(ctx)
+    assert len(tasks) == 12 and len(v18_grid.report(ctx)["pending"]) == 12
+    for t in tasks:
+        assert all(ctx.complete(x) for x in t["deps"])
+        grid.execute(ctx, t)
+        assert ctx.done(t)
+    assert grid.next_task(ctx, tasks) is None
+    assert v18_grid.report(ctx, records=True)["finished"] == 12
+    assert v18_grid.report(ctx)["pending"] == []
+    (ctx.dir(tasks[-1]) / "verified" / "training.jsonl").write_text("")
+    with pytest.raises(ValueError, match="stale"):
+        v18_grid.report(ctx, records=True)
+
+
+def test_default_run_sh_v18_tasks(tmp_path):
+    from opdgrid import grid, v18_grid
+    from opdgrid.status import BLOCK_LABEL, SOLO_BLOCKS
+
+    script = Path("scripts/grid/run.sh").read_text()
+    assert "ACTION=${1:-all}" in script
+    assert "CONFIG=$CONFIG,configs/v18-grid.json" in script
+    assert 'run_workers "$CONFIG" queue' in script
+    assert "v18 --records" in script and "analysis/v18.json" in script
+    assert "v18" in BLOCK_LABEL and "v18" in SOLO_BLOCKS
+    cfg = grid.load_config("configs/v18-grid.json")
+    cfg["paths"]["runs"] = str(tmp_path)
+    ctx = grid.Context(cfg)
+    tasks = grid.build_queue(ctx)
+    added = [t for t in tasks if t["block"] == "v18"]
+    assert len(added) == len({t["id"] for t in added}) == 48
+    assert set(t["params"]["arm"] for t in added) == set(v18_run.teacher_arms(True))
+    assert added == v18_grid.experiment(ctx)
+    assert all(t["gpus"] == 1 for t in added)
+    assert sha256_json(read_json("configs/v18-lid.json")) == cfg["v18"]["gate_sha256"]
+    before = {t["id"] for t in tasks if t["block"] != "v18"}
+    for t in added:
+        assert set(t["deps"]) <= before
+        before.add(t["id"])

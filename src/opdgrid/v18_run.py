@@ -1,4 +1,4 @@
-"""Standalone matched v18 experiments. Does not read or alter the worker queue."""
+"""Shared v18 training and holdout engine for the grid and small local regression fixtures."""
 import argparse
 import importlib.metadata
 import math
@@ -89,6 +89,8 @@ def evaluate(rt, holdout, settings, identifier, folder, policy, step):
     for r in rows:
         corrected = score(r["text"], gold[r["unit"], r["id"]], truncated=r["truncated"])
         r.update(strict_v2=corrected["strict"], lenient_v2=corrected["lenient_norm"])
+    if getattr(rt, "guard", None):
+        rt.guard()
     write_rows(raw, rows)
     write_json(info, dict(**check, **timing, resumed=resumed, sha256=sha256_file(raw)))
     (folder / (stem + ".partial.jsonl")).unlink(missing_ok=True)
@@ -166,13 +168,23 @@ def main():
                  adapter_seed=adapter_seed, load_teacher=teaching)
     data = Dataset.load(cfg["paths"]["mgsm_data"], splits=cfg["splits"])
     identifier = default_identifier()
+    run_study(rt, data, identifier, root, settings, cfg, seed, start, arms, model_name(model), files,
+              teacher=model_name(a.teacher.resolve()) if teaching else None,
+              teacher_files=teacher_files if teaching else None, swap=a.swap, lid_path=a.lid_model,
+              profile=profile, begin=begin)
+
+
+def run_study(rt, data, identifier, root, settings, cfg, seed, start, arms, student, files, *,
+              teacher, teacher_files, swap, lid_path, profile, begin, guard=None):
+    teaching = teacher is not None
+    adapter_seed = stable_seed(seed, "adapter")
     words = v18.lexicon(data, rt.tokenizer)
     steps = schedule(data, seed, settings["updates"])
     panel = [p for lang in L10 for p in data.eval_problems("mgsm-" + lang, settings["holdout_per_language"])]
     if len(panel) != len(L10) * settings["holdout_per_language"]:
         raise ValueError("incomplete holdout panel")
     train.start_adapter(rt, {"start": start, "adapter_seed": adapter_seed})
-    manifest = dict(profile=profile, seed=seed, model=model_name(model), files=files, start=start, settings=settings,
+    manifest = dict(profile=profile, seed=seed, model=student, files=files, start=start, settings=settings,
                     policy=rt.policy_hash(), dataset=data.sha256, lexicon=sha256_json(words),
                     heldout=sha256_json(panel), steps=steps, torch=str(torch.__version__),
                     transformers=transformers.__version__, lid=sha256_file(os.environ["MLOPD_LID_MODEL"]),
@@ -185,7 +197,7 @@ def main():
             classifier = importlib.metadata.version("fasttext-wheel")
         except importlib.metadata.PackageNotFoundError:
             classifier = importlib.metadata.version("fasttext")
-        manifest.update(teacher=model_name(a.teacher.resolve()), teacher_files=teacher_files, swap=a.swap,
+        manifest.update(teacher=teacher, teacher_files=teacher_files, swap=swap,
                         classifier=classifier,
                         second=schedule(data, seed, 2*len(steps))[len(steps):])
         manifest["code"]["v18_teacher.py"] = sha256_file("src/opdgrid/v18_teacher.py")
@@ -194,13 +206,13 @@ def main():
     for name in ("data.py", "resume.py", "lora.py", "records.py", "util.py", "v17.py",
                  "tasks/__init__.py", "tasks/langid.py", "tasks/mgsm_scoring.py", "tasks/mgsm_scoring_v2.py"):
         manifest["code"][name] = sha256_file(Path("src/opdgrid") / name)
-    if a.lid_model:
-        lid_model = read_json(a.lid_model)
+    if lid_path:
+        lid_model = read_json(lid_path)
         validate_lid(lid_model, data, manifest["lid"])
         manifest["code"]["v18_lid.py"] = sha256_file("src/opdgrid/v18_lid.py")
         manifest["lid_model"] = sha256_json(lid_model)
     immutable(root / "manifest.json", manifest)
-    if a.lid_model:
+    if lid_path:
         immutable(root / "lid-model.json", lid_model)
     immutable(root / "lexicon.json", words)
     immutable(root / "source.json", read_json(root / "source.json") if (root / "source.json").exists()
@@ -216,13 +228,13 @@ def main():
     for arm in arms:
         print("training", arm, flush=True)
         folder = root / arm
-        plan = dict(kind="rl", seed=seed, student=model_name(model), arm=arm, start=start, adapter_seed=adapter_seed,
+        plan = dict(kind="rl", seed=seed, student=student, arm=arm, start=start, adapter_seed=adapter_seed,
                     manifest=sha256_json(manifest), checkpoint_every=1, snapshot_every=settings["every"],
                     lr=settings["lr"], clip=cfg["train"]["clip"], steps=steps, sample_batch=settings["batch"],
                     rollout_budget=4 * len(steps), rollout={"samples": 4, "tag": "r0", "max_new": settings["train_cap"]})
         expected_start = manifest["policy"]
         if teaching:
-            plan["swap"] = a.swap
+            plan["swap"] = swap
             if arm in teach.DECISIONS:
                 plan["lid_model"] = lid_model
                 if arm.startswith("teacher-"):
@@ -247,7 +259,7 @@ def main():
         immutable(folder / "plan.json", plan)
         labels = v18.cue_vector(words, rt._head(rt.student)[0].shape[0], seed, arm == "shuffle")
         unit = teach.TeacherUnit if teaching else v18.MultilingualUnit
-        done = unit(rt, data, plan, folder, identifier=identifier, labels=labels).run()
+        done = unit(rt, data, plan, folder, identifier=identifier, labels=labels, guard=guard).run()
         if done["plan_hash"] != sha256_json(plan) or done["start_policy_hash"] != expected_start:
             raise ValueError("unmatched start")
         from .v18_report import points

@@ -6,7 +6,7 @@ Small-student staged post-training (SFT, on-policy distillation, RL with verifia
 what each method imprints (answer format, reasoning language) and when each method helps (teacher gap, student
 solve rate).
 
-[v18 multilingual teacher selection](docs/v18.md) runs 12 conditions separately from the registered grid and exports timing, training rewards and fixed evaluation curves.
+`bash scripts/run.sh` includes [v18 multilingual teacher selection](docs/v18.md) automatically. The same queue runs 12 conditions on four SFT starts and verifies timing, training rewards and fixed evaluation curves.
 
 | Folder | Contents |
 |---|---|

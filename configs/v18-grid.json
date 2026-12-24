@@ -1,0 +1,10 @@
+{
+  "v18": {
+    "student": "Qwen/Qwen3-1.7B",
+    "teacher": "Qwen/Qwen3-4B",
+    "seeds": [87, 97, 117, 127],
+    "arms": ["rl", "mismatch", "random", "all", "opd", "opd-then-rl", "opd-then-project", "opd-project", "all-project", "teacher-ratio", "teacher-decision", "question-decision"],
+    "gate": "configs/v18-lid.json",
+    "gate_sha256": "6cc15bfb866f769b787e776720eead8c1daef6dcac04072f3d3853ce44e9e578"
+  }
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The command of this project. Every project uses the same path and the same words:
-#   bash scripts/run.sh                 start on a node (setup once, then the queue)
+#   bash scripts/run.sh                 start on a node (setup once, then the shared queue including v18)
 #   bash scripts/run.sh status          progress
 #   bash scripts/run.sh report          results as one text file
 #   bash scripts/run.sh retry-failed    start stopped tasks again

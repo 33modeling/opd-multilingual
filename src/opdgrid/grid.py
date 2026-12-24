@@ -429,6 +429,9 @@ def build_queue(ctx):
     if cfg.get("v17"):
         from .v17 import experiment
         out.extend(experiment(ctx, out)[0])
+    if cfg.get("v18"):
+        from .v18_grid import experiment as v18_tasks
+        out.extend(v18_tasks(ctx, out))
     return out
 
 
@@ -3790,7 +3793,9 @@ def execute(ctx, t):
         result = {"skipped": reason}
     else:
         special = None
-        if t["kind"] == "eval":   # design v6 curve; design v13 teacher-only evaluation and decoding probe
+        if t["kind"] == "v18":
+            from .v18_grid import execute as special
+        elif t["kind"] == "eval":   # design v6 curve; design v13 teacher-only evaluation and decoding probe
             q = t["params"]
             special = run_curve if q.get("curve") else run_probe if q.get("probe") else \
                 run_teacher_eval if q.get("role") == "teacher" else run_completion if q.get("completion") else None

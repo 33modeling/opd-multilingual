@@ -254,7 +254,7 @@ def replay_gate(root, reference, model, identifier, m):
     return observations
 
 
-def export(roots, out, *, require_all=True, cross_revision=False):
+def export(roots, out, *, require_all=True, cross_revision=False, only=None):
     cfg = read_json("configs/grid.json")
     data = Dataset.load(cfg["paths"]["mgsm_data"], splits=cfg["splits"])
     identifier = langid.default_identifier()
@@ -300,6 +300,8 @@ def export(roots, out, *, require_all=True, cross_revision=False):
             verify_code(origin["head"], m["code"])
         provenance.append(origin)
         for arm in m["settings"]["arms"]:
+            if only is not None and arm not in only:
+                continue
             folder = root / arm
             if not (folder / "plan.json").exists():
                 continue
@@ -402,7 +404,7 @@ def export(roots, out, *, require_all=True, cross_revision=False):
                 decision_ms=sum(r.get("decision_ms", 0.0) for r in updates),
                 zero_advantage=sum(r["zero_advantage"] for r in updates),
             )
-    required = teach.ARMS + teach.DECISIONS if "teacher" in base else settings["arms"]
+    required = only or (teach.ARMS + teach.DECISIONS if "teacher" in base else settings["arms"])
     check(
         results and (not require_all or set(results) == set(required)),
         f"missing {set(required) - set(results)}",
