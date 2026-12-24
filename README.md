@@ -6,6 +6,8 @@ Small-student staged post-training (SFT, on-policy distillation, RL with verifia
 what each method imprints (answer format, reasoning language) and when each method helps (teacher gap, student
 solve rate).
 
+[v18 multilingual teacher selection](docs/v18.md) runs 12 conditions separately from the registered grid and exports timing, training rewards and fixed evaluation curves.
+
 | Folder | Contents |
 |---|---|
 | `src/mlopd/` | experiment code (data, scoring, language ratio, SFT/OPD/RL, evaluation, stage 0, gates, analysis) |

@@ -1,22 +1,25 @@
 """Standalone matched v18 experiments. Does not read or alter the worker queue."""
 import argparse
+import importlib.metadata
+import math
 import os
-from pathlib import Path
 import random
-import time
 import subprocess
+import time
+from pathlib import Path
 
 import torch
 import transformers
 
-from . import train, v18, v18_lid, v18_teacher as teach
+from . import train, v18, v18_lid
+from . import v18_teacher as teach
 from .data import Dataset
 from .measure import generate
 from .records import write_rows
 from .runtime import Runtime
 from .tasks.langid import default_identifier
 from .tasks.mgsm_scoring_v2 import score
-from .util import (L10, read_json, sha256_json, sha256_file, stable_seed, write_json)
+from .util import L10, read_json, sha256_file, sha256_json, stable_seed, write_json
 
 
 def schedule(data, seed, n):
@@ -31,7 +34,29 @@ def schedule(data, seed, n):
     for _ in range(n // len(L10)):
         order.extend(rng.sample(L10, len(L10)))
     return [{"method": "rl", "item": item, "unit": "mgsm-" + lang, "cycle": 0}
-            for item, lang in zip(items, order)]
+            for item, lang in zip(items[:n], order, strict=True)]
+
+
+def teacher_arms(with_model):
+    return [*teach.ARMS, *(teach.DECISIONS if with_model else ())]
+
+
+def model_name(model):
+    # HF snapshots are named after a revision inside models--org--repo/snapshots.
+    repo = model.parent.parent.name
+    if model.parent.name == "snapshots" and repo.startswith("models--"):
+        return repo.rsplit("--", 1)[-1]
+    return model.name
+
+
+def validate_lid(model, data, lid_hash):
+    weights = [*model["coef"], model["cutoff"], model["intercept"]]
+    ids = data.splits(0, "mgsm-en")["S0"]
+    if (model["data"] != data.sha256 or model["lid"] != lid_hash or len(weights) != 11
+            or not all(math.isfinite(x) for x in weights)
+            or model["fit_ids"] != ids[:128] or model["tune_ids"] != ids[128:192]
+            or model["test_ids"] != ids[192:] or len(set(ids)) != 256):
+        raise ValueError("decision model, features or calibration split mismatch")
 
 
 def immutable(path, obj):
@@ -54,16 +79,18 @@ def evaluate(rt, holdout, settings, identifier, folder, policy, step):
         return
     if rt.policy_hash() != policy:
         raise ValueError("evaluation policy differs from checkpoint")
+    partial = folder / (stem + ".partial.jsonl")
+    resumed = partial.exists() and partial.stat().st_size > 0
     rows, timing = generate(rt, holdout, role="student", samples=settings["samples"],
                             max_new=settings["eval_cap"], batch_seqs=settings["batch"],
-                            identifier=identifier, partial=folder / (stem + ".partial.jsonl"),
+                            identifier=identifier, partial=partial,
                             seed_fn=lambda p, j: stable_seed(settings["eval_seed"], "eval", p["unit"], p["id"], j))
     gold = {(p["unit"], p["id"]): p["gold"] for p in holdout}
     for r in rows:
         corrected = score(r["text"], gold[r["unit"], r["id"]], truncated=r["truncated"])
         r.update(strict_v2=corrected["strict"], lenient_v2=corrected["lenient_norm"])
     write_rows(raw, rows)
-    write_json(info, dict(**check, **timing, sha256=sha256_file(raw)))
+    write_json(info, dict(**check, **timing, resumed=resumed, sha256=sha256_file(raw)))
     (folder / (stem + ".partial.jsonl")).unlink(missing_ok=True)
 
 
@@ -98,18 +125,21 @@ def main():
     settings = {k: v for k, v in experiment.items() if not isinstance(v, dict)}
     settings.update(experiment[profile])
     if teaching:
-        settings.update(arms=list(teach.ARMS))
-        if a.lid_model:
-            settings["arms"] = (["rl", "mismatch", *teach.DECISIONS] if profile == "screen"
-                                else [*teach.ARMS, *teach.DECISIONS])
+        settings["arms"] = teacher_arms(bool(a.lid_model))
+    elif a.lid_model:
+        p.error("--lid-model requires screen or confirm")
     seed = a.seed if a.seed is not None else settings.get("seed")
     if profile in ("study", "confirm") and (seed is None or not a.start):
-        p.error("study requires a grid start and seed")
+        p.error(f"{profile} requires a grid start and seed")
     if profile in ("pilot", "screen") and (a.start or seed != settings["seed"]):
-        p.error("pilot uses the frozen seed and a fresh adapter")
+        p.error(f"{profile} uses the frozen seed and a fresh adapter")
     arms = a.arms or settings["arms"]
     if len(set(arms)) != len(arms) or set(arms) - set(settings["arms"]):
         p.error("invalid or repeated arms")
+    for arm in arms:
+        need = "opd" if arm in teach.AFTER else "mismatch" if arm == "random" else None
+        if need and need not in arms[:arms.index(arm)] and not (root/need/"COMPLETE.json").is_file():
+            p.error(f"run {need} before {arm}")
     start = None
     model = a.model.resolve()
     files = {f.name: sha256_file(f) for f in sorted(model.iterdir())
@@ -120,7 +150,8 @@ def main():
         init = read_json(a.start / "COMPLETE.json")
         plan = read_json(a.start / "plan.json")
         if (plan["seed"] != seed or plan["kind"] not in ("handoff", "opd")
-                or plan["student"].split("/")[-1] != model.name or sha256_json(plan) != init["plan_hash"]):
+                or plan["student"].split("/")[-1] != model_name(model) or sha256_json(plan) != init["plan_hash"]
+                or init["adapter_sha256"] != sha256_file(a.start/"adapter.pt")):
             p.error("incompatible grid start")
         start = dict(adapter=str((a.start / "adapter.pt").resolve()), sha256=init["adapter_sha256"],
                      plan_hash=init["plan_hash"], kind=plan["kind"])
@@ -141,7 +172,7 @@ def main():
     if len(panel) != len(L10) * settings["holdout_per_language"]:
         raise ValueError("incomplete holdout panel")
     train.start_adapter(rt, {"start": start, "adapter_seed": adapter_seed})
-    manifest = dict(profile=profile, seed=seed, model=model.name, files=files, start=start, settings=settings,
+    manifest = dict(profile=profile, seed=seed, model=model_name(model), files=files, start=start, settings=settings,
                     policy=rt.policy_hash(), dataset=data.sha256, lexicon=sha256_json(words),
                     heldout=sha256_json(panel), steps=steps, torch=str(torch.__version__),
                     transformers=transformers.__version__, lid=sha256_file(os.environ["MLOPD_LID_MODEL"]),
@@ -150,20 +181,27 @@ def main():
                           if f.name in ("v18.py", "v18_run.py", "train.py", "runtime.py", "measure.py")},
                     grid=sha256_json(cfg))
     if teaching:
-        import importlib.metadata
-        manifest.update(teacher=a.teacher.name, teacher_files=teacher_files, swap=a.swap,
-                        classifier=importlib.metadata.version("fasttext-wheel"),
+        try:
+            classifier = importlib.metadata.version("fasttext-wheel")
+        except importlib.metadata.PackageNotFoundError:
+            classifier = importlib.metadata.version("fasttext")
+        manifest.update(teacher=model_name(a.teacher.resolve()), teacher_files=teacher_files, swap=a.swap,
+                        classifier=classifier,
                         second=schedule(data, seed, 2*len(steps))[len(steps):])
         manifest["code"]["v18_teacher.py"] = sha256_file("src/opdgrid/v18_teacher.py")
         if not (root / "setup.json").exists():
             write_json(root / "setup.json", {"seconds": time.perf_counter()-begin})
+    for name in ("data.py", "resume.py", "lora.py", "records.py", "util.py", "v17.py",
+                 "tasks/__init__.py", "tasks/langid.py", "tasks/mgsm_scoring.py", "tasks/mgsm_scoring_v2.py"):
+        manifest["code"][name] = sha256_file(Path("src/opdgrid") / name)
     if a.lid_model:
         lid_model = read_json(a.lid_model)
-        if not teaching or lid_model["data"] != data.sha256 or lid_model["lid"] != manifest["lid"]:
-            p.error("decision calibration data or LID mismatch")
+        validate_lid(lid_model, data, manifest["lid"])
         manifest["code"]["v18_lid.py"] = sha256_file("src/opdgrid/v18_lid.py")
         manifest["lid_model"] = sha256_json(lid_model)
     immutable(root / "manifest.json", manifest)
+    if a.lid_model:
+        immutable(root / "lid-model.json", lid_model)
     immutable(root / "lexicon.json", words)
     immutable(root / "source.json", read_json(root / "source.json") if (root / "source.json").exists()
               else {"head": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()})
@@ -178,7 +216,7 @@ def main():
     for arm in arms:
         print("training", arm, flush=True)
         folder = root / arm
-        plan = dict(kind="rl", seed=seed, student=model.name, arm=arm, start=start, adapter_seed=adapter_seed,
+        plan = dict(kind="rl", seed=seed, student=model_name(model), arm=arm, start=start, adapter_seed=adapter_seed,
                     manifest=sha256_json(manifest), checkpoint_every=1, snapshot_every=settings["every"],
                     lr=settings["lr"], clip=cfg["train"]["clip"], steps=steps, sample_batch=settings["batch"],
                     rollout_budget=4 * len(steps), rollout={"samples": 4, "tag": "r0", "max_new": settings["train_cap"]})
@@ -199,7 +237,7 @@ def main():
                 rows = read_jsonl(source / "updates.jsonl")
                 if [(x["item"], x["unit"]) for x in rows] != [(x["item"], x["unit"]) for x in steps]:
                     raise ValueError("invalid reference schedule")
-                plan["steps"] = [dict(x, calls=len(y["selected"])) for x, y in zip(steps, rows)]
+                plan["steps"] = [dict(x, calls=len(y["selected"])) for x, y in zip(steps, rows, strict=True)]
             if arm in teach.AFTER:
                 source = root / "opd"
                 prev = read_json(source / "COMPLETE.json")
@@ -212,12 +250,13 @@ def main():
         done = unit(rt, data, plan, folder, identifier=identifier, labels=labels).run()
         if done["plan_hash"] != sha256_json(plan) or done["start_policy_hash"] != expected_start:
             raise ValueError("unmatched start")
-        for k in sorted(set(map(int, done["update_snapshots"])) | {done["updates"]}):
+        from .v18_report import points
+        for k, expected in points(done, settings, folder).items():
             final = k == done["updates"]
             item = done if final else done["update_snapshots"][str(k)]
             saved = train.load_adapter(folder / ("adapter.pt" if final else f"adapter@u{k}.pt"), rt,
                                        sha256=item["adapter_sha256"])
-            if saved["plan_hash"] != done["plan_hash"]:
+            if saved["plan_hash"] != done["plan_hash"] or saved["policy_hash"] != expected:
                 raise ValueError("checkpoint plan mismatch")
             evaluate(rt, panel, settings, identifier, folder, saved["policy_hash"], k)
         print("completed", arm, done["updates"], "steps", done["responses"], "rollouts", flush=True)
