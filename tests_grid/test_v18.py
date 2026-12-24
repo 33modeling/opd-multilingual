@@ -131,3 +131,24 @@ def test_sampled_opd_gradient():
         assert torch.allclose(delta, q - logp.detach())
         assert torch.allclose(torch.autograd.grad(value.sum(), h)[0],
                               torch.autograd.grad(ref.sum(), h)[0], atol=2e-6)
+
+
+def test_target_is_teacher_even_when_not_question():
+    from opdgrid import v18_lid as lid
+
+    class Fixed:
+        def predict(self, text):
+            return "fr" if text.startswith("Donc") else "en"
+
+    group = [{"text": text} for text in ("Donc il y en a deux.", "Thus two.", "#### 2", "Donc deux.")]
+    chosen, r = lid.classify("teacher-ratio", group, "en", "fr", Fixed(), None)
+    assert chosen == [1] and r == [1, 0, None, 1]
+    assert lid.classify("teacher-ratio", group, "en", None, Fixed(), None)[0] == []
+
+
+def test_learnt_gate_not_math_condition(monkeypatch):
+    from opdgrid import v18_lid as lid
+    monkeypatch.setattr(lid, "decide", lambda _, text, ref, model: float(text != ref))
+    group = [dict(text=t, score={"strict": int(i%2)}) for i, t in enumerate(["es", "es", "fr", "fr"])]
+    for arm, chosen in (("teacher-decision", [0, 1]), ("question-decision", [2, 3])):
+        assert lid.classify(arm, group, "es", "fr", None, {"cutoff": .2})[0] == chosen

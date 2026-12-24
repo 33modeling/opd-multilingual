@@ -11,6 +11,7 @@ from . import train, v18
 from .tasks.langid import language_metrics, MATCH_THRESHOLD
 from .util import L10, language_of, stable_seed, write_json
 
+DECISIONS = ("teacher-ratio", "teacher-decision", "question-decision")
 TEACH_ALL = {"all", "all-project", "opd", "opd-project"}
 AFTER = {"opd-then-rl", "opd-then-project"}
 ARMS = ("rl", "mismatch", "random", "all", "opd", "opd-then-rl", "opd-then-project",
@@ -95,7 +96,15 @@ class TeacherUnit(v18.MultilingualUnit):
         # Re-time exactly the language pass included in ordinary grid scoring.
         began = time.perf_counter_ns()
         ratios = [language_metrics(s["text"], lang, identifier=self.identifier)["r"] for s in samples]
-        chosen = select(arm, ratios, self.plan["seed"], spec, spec.get("calls"))
+        extra = {}
+        if arm in DECISIONS:
+            from .v18_lid import classify
+            before = time.perf_counter_ns()
+            chosen, values = classify(arm, samples, lang, spec.get("reference"), self.identifier, self.plan["lid_model"])
+            extra = dict(decision_ms=(time.perf_counter_ns()-before)/1e6, decision_scores=values,
+                         reference=spec.get("reference"))
+        else:
+            chosen = select(arm, ratios, self.plan["seed"], spec, spec.get("calls"))
         identify_ms = (time.perf_counter_ns() - began) / 1e6
         if ratios != [s["score"]["r"] for s in samples]:
             raise ValueError("LID replay mismatch")
@@ -135,4 +144,4 @@ class TeacherUnit(v18.MultilingualUnit):
                     strict_in_objective=not pure, selected=chosen, teacher_input_tokens=cost,
                     prompt_tokens=len(prompt), teacher_seconds=seconds, lid_replay_ms=identify_ms,
                     opd_mean_delta=means, gradient_norm=norm, loss=sum(values)/4,
-                    **dict(zip(v18.DIAG, diag.tolist())), **self._common(samples))
+                    **dict(zip(v18.DIAG, diag.tolist())), **extra, **self._common(samples))

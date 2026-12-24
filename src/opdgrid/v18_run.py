@@ -9,7 +9,7 @@ import subprocess
 import torch
 import transformers
 
-from . import train, v18, v18_teacher as teach
+from . import train, v18, v18_lid, v18_teacher as teach
 from .data import Dataset
 from .measure import generate
 from .records import write_rows
@@ -74,7 +74,8 @@ def main():
     p.add_argument("--out", type=Path, required=True, help="dedicated output outside runs-grid")
     p.add_argument("--seed", type=int)
     p.add_argument("--start", type=Path, help="completed same-seed grid SFT or OPD task folder for study")
-    p.add_argument("--arms", nargs="+", choices=v18.ARMS + teach.ARMS)
+    p.add_argument("--arms", nargs="+", choices=v18.ARMS + teach.ARMS + teach.DECISIONS)
+    p.add_argument("--lid-model", type=Path, help="add the teacher/reference decision comparison")
     p.add_argument("--teacher", type=Path)
     p.add_argument("--swap", action="store_true", help="park frozen student weights for teacher scoring")
     a = p.parse_args()
@@ -98,6 +99,9 @@ def main():
     settings.update(experiment[profile])
     if teaching:
         settings.update(arms=list(teach.ARMS))
+        if a.lid_model:
+            settings["arms"] = (["rl", "mismatch", *teach.DECISIONS] if profile == "screen"
+                                else [*teach.ARMS, *teach.DECISIONS])
     seed = a.seed if a.seed is not None else settings.get("seed")
     if profile in ("study", "confirm") and (seed is None or not a.start):
         p.error("study requires a grid start and seed")
@@ -153,6 +157,12 @@ def main():
         manifest["code"]["v18_teacher.py"] = sha256_file("src/opdgrid/v18_teacher.py")
         if not (root / "setup.json").exists():
             write_json(root / "setup.json", {"seconds": time.perf_counter()-begin})
+    if a.lid_model:
+        lid_model = read_json(a.lid_model)
+        if not teaching or lid_model["data"] != data.sha256 or lid_model["lid"] != manifest["lid"]:
+            p.error("decision calibration data or LID mismatch")
+        manifest["code"]["v18_lid.py"] = sha256_file("src/opdgrid/v18_lid.py")
+        manifest["lid_model"] = sha256_json(lid_model)
     immutable(root / "manifest.json", manifest)
     immutable(root / "lexicon.json", words)
     immutable(root / "source.json", read_json(root / "source.json") if (root / "source.json").exists()
@@ -175,6 +185,12 @@ def main():
         expected_start = manifest["policy"]
         if teaching:
             plan["swap"] = a.swap
+            if arm in teach.DECISIONS:
+                plan["lid_model"] = lid_model
+                if arm.startswith("teacher-"):
+                    panel_ref = v18_lid.reference_panel(rt, data, manifest, identifier, root/"references.json")
+                    plan["reference_hash"] = sha256_json(panel_ref)
+                    plan["steps"] = [dict(x, reference=panel_ref["references"][x["item"]]["lang"]) for x in steps]
             if arm == "random":
                 from .util import read_jsonl
                 source = root / "mismatch"
