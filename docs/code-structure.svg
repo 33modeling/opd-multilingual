@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 982" width="940" height="982" role="img" aria-labelledby="title description">
+<title id="title">opd-multilingual · Code structure</title>
+<desc id="description">./ · src/mlopd/cli.py · src/opdgrid/cli.py · build</desc>
+<rect width="940" height="982" rx="12" fill="#f5f8fa"/>
+<path d="M24 69H916" stroke="#b8cbd4"/>
+<text x="25" y="42" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="23" font-weight="700" text-anchor="start" fill="#0f2e41">opd-multilingual</text>
+<text x="915" y="41" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="16" font-weight="500" text-anchor="end" fill="#3c5869">Git  /  866c4a3e4d</text>
+<rect x="24" y="150" width="342" height="56" rx="7" fill="#0d5357" stroke="#0d5357"/>
+<text x="38" y="173" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#ffffff">opd-multilingual</text>
+<text x="38" y="195" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#c4e2ea">Repository root</text>
+<text x="354" y="174" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#b0eadf">ROOT</text>
+<path d="M366 178 H397 M397 112 V244" stroke="#0b7774" stroke-width="2" fill="none"/>
+<circle cx="397" cy="178" r="3.5" fill="#0b7774"/>
+<path d="M397 112H516" stroke="#0b7774" stroke-width="1.8"/><path d="M514 107l10 5-10 5Z" fill="#0b7774"/>
+<text x="457" y="103" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#0b7774">contains</text>
+<rect x="526" y="84" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="107" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">src/</text>
+<text x="540" y="129" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">./</text>
+<text x="904" y="108" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">DIR</text>
+<path d="M397 178H516" stroke="#0b7774" stroke-width="1.8"/><path d="M514 173l10 5-10 5Z" fill="#0b7774"/>
+<text x="457" y="169" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#0b7774">contains</text>
+<rect x="526" y="150" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="173" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">mathcode/</text>
+<text x="540" y="195" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">./</text>
+<text x="904" y="174" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">DIR</text>
+<path d="M397 244H516" stroke="#0b7774" stroke-width="1.8"/><path d="M514 239l10 5-10 5Z" fill="#0b7774"/>
+<text x="457" y="235" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#0b7774">contains</text>
+<rect x="526" y="216" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="239" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">tests_grid/</text>
+<text x="540" y="261" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">./</text>
+<text x="904" y="240" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">DIR</text>
+<path d="M24 286H916" stroke="#cedae0" stroke-dasharray="3 5"/>
+<rect x="24" y="366" width="342" height="56" rx="7" fill="#152f45" stroke="#152f45"/>
+<text x="38" y="389" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#ffffff">cli.py</text>
+<text x="38" y="411" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#c4e2ea">src/mlopd/</text>
+<text x="354" y="390" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#b0eadf">PY</text>
+<path d="M366 394 H397 M397 328 V460" stroke="#386581" stroke-width="2" fill="none"/>
+<circle cx="397" cy="394" r="3.5" fill="#386581"/>
+<path d="M397 328H516" stroke="#386581" stroke-width="1.8"/><path d="M514 323l10 5-10 5Z" fill="#386581"/>
+<text x="457" y="319" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
+<rect x="526" y="300" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="323" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">experiment.py</text>
+<text x="540" y="345" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/mlopd/</text>
+<text x="904" y="324" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
+<path d="M397 394H516" stroke="#386581" stroke-width="1.8"/><path d="M514 389l10 5-10 5Z" fill="#386581"/>
+<text x="457" y="385" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
+<rect x="526" y="366" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="389" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">prompts.py</text>
+<text x="540" y="411" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/mlopd/</text>
+<text x="904" y="390" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
+<path d="M397 460H516" stroke="#386581" stroke-width="1.8"/><path d="M514 455l10 5-10 5Z" fill="#386581"/>
+<text x="457" y="451" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
+<rect x="526" y="432" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="455" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">data.py</text>
+<text x="540" y="477" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/mlopd/</text>
+<text x="904" y="456" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
+<path d="M24 502H916" stroke="#cedae0" stroke-dasharray="3 5"/>
+<rect x="24" y="582" width="342" height="56" rx="7" fill="#152f45" stroke="#152f45"/>
+<text x="38" y="605" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#ffffff">cli.py</text>
+<text x="38" y="627" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#c4e2ea">src/opdgrid/</text>
+<text x="354" y="606" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#b0eadf">PY</text>
+<path d="M366 610 H397 M397 544 V676" stroke="#386581" stroke-width="2" fill="none"/>
+<circle cx="397" cy="610" r="3.5" fill="#386581"/>
+<path d="M397 544H516" stroke="#386581" stroke-width="1.8"/><path d="M514 539l10 5-10 5Z" fill="#386581"/>
+<text x="457" y="535" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
+<rect x="526" y="516" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="539" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">grid.py</text>
+<text x="540" y="561" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/opdgrid/</text>
+<text x="904" y="540" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
+<path d="M397 610H516" stroke="#386581" stroke-width="1.8"/><path d="M514 605l10 5-10 5Z" fill="#386581"/>
+<text x="457" y="601" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
+<rect x="526" y="582" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="605" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">mc_prompts.py</text>
+<text x="540" y="627" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/opdgrid/tasks/</text>
+<text x="904" y="606" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
+<path d="M397 676H516" stroke="#386581" stroke-width="1.8"/><path d="M514 671l10 5-10 5Z" fill="#386581"/>
+<text x="457" y="667" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
+<rect x="526" y="648" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="671" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">mgsm_prompts.py</text>
+<text x="540" y="693" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/opdgrid/tasks/</text>
+<text x="904" y="672" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
+<path d="M24 718H916" stroke="#cedae0" stroke-dasharray="3 5"/>
+<rect x="24" y="798" width="342" height="56" rx="7" fill="#0d5357" stroke="#0d5357"/>
+<text x="38" y="821" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#ffffff">build()</text>
+<text x="38" y="843" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#c4e2ea">src/mlopd/data.py</text>
+<text x="354" y="822" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#b0eadf">FN</text>
+<path d="M366 826 H397 M397 760 V892" stroke="#0b7774" stroke-width="2" fill="none"/>
+<circle cx="397" cy="826" r="3.5" fill="#0b7774"/>
+<path d="M397 760H516" stroke="#0b7774" stroke-width="1.8"/><path d="M514 755l10 5-10 5Z" fill="#0b7774"/>
+<text x="457" y="751" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#0b7774">calls</text>
+<rect x="526" y="732" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="755" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">fetch_all()</text>
+<text x="540" y="777" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/mlopd/data.py</text>
+<text x="904" y="756" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">FN</text>
+<path d="M397 826H516" stroke="#0b7774" stroke-width="1.8"/><path d="M514 821l10 5-10 5Z" fill="#0b7774"/>
+<text x="457" y="817" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#0b7774">calls</text>
+<rect x="526" y="798" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="821" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">parse_parallel()</text>
+<text x="540" y="843" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/mlopd/data.py</text>
+<text x="904" y="822" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">FN</text>
+<path d="M397 892H516" stroke="#0b7774" stroke-width="1.8"/><path d="M514 887l10 5-10 5Z" fill="#0b7774"/>
+<text x="457" y="883" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#0b7774">calls</text>
+<rect x="526" y="864" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
+<text x="540" y="887" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">parallel_pool()</text>
+<text x="540" y="909" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/mlopd/data.py</text>
+<text x="904" y="888" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">FN</text>
+<path d="M24 934H916" stroke="#b8cbd4"/>
+<text x="24" y="963" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="15" font-weight="500" text-anchor="start" fill="#3e5968">Selected paths  ·  Each arrow names the relationship it shows.</text>
+<text x="915" y="963" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="500" text-anchor="end" fill="#3e5968">33modeling</text>
+</svg>
