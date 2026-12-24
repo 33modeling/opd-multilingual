@@ -104,3 +104,30 @@ def test_tiny_actual_optimizer_and_interval(grid_env, tmp_path):
             assert result["update_snapshots"]["25"]["adapter_sha256"] == sha256_file(path / "adapter@u25.pt")
             assert rows[0]["corrected"] and rows[0]["harm_after"] < 1e-5
             assert unit.run() == result
+
+
+def test_selection_before_query():
+    from opdgrid import v18_teacher as teacher
+    spec = dict(unit="mgsm-sw", item="train:0")
+    assert teacher.select("mismatch", [None, .5, .499, 0], 1, spec) == [2, 3]
+    assert teacher.select("mismatch", [1, 1, 1, 1], 1, spec) == []
+    assert teacher.query(None, None, None, [], False) == ({}, 0, 0.)
+    assert len(teacher.select("random", [None, .5, .2, 1], 1, spec, 2)) == 2
+    for flags in product((None, 0., .5, 1.), repeat=4):
+        assert teacher.select("mismatch", flags, 1, spec) == [i for i, x in enumerate(flags) if x == 0.]
+    with pytest.raises(ValueError):
+        teacher.select("mismatch", [float("nan")]*4, 1, spec)
+
+
+def test_sampled_opd_gradient():
+    from opdgrid.v18_teacher import _term
+    h = torch.randn(6, 4, requires_grad=True)
+    w, tokens, q = torch.randn(7, 4), torch.arange(6), torch.randn(6)
+    labels = torch.tensor([1, 1, 2, 3, 2, -1, -1])
+    for a in (0., .9, -.3):
+        logp = (h @ w.T).log_softmax(-1).gather(1, tokens[:, None]).flatten()
+        ref = (a + q - logp.detach()) * logp
+        value, _, delta = _term(h, w, None, tokens, q, a, labels, 2, False)
+        assert torch.allclose(delta, q - logp.detach())
+        assert torch.allclose(torch.autograd.grad(value.sum(), h)[0],
+                              torch.autograd.grad(ref.sum(), h)[0], atol=2e-6)

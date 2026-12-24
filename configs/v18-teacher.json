@@ -1,0 +1,5 @@
+{
+  "screen": {"updates":10, "train_cap":256, "eval_cap":256, "holdout_per_language":4, "samples":1, "seed":781},
+  "confirm": {"updates":50, "train_cap":512, "eval_cap":768, "holdout_per_language":500, "samples":4},
+  "eval_seed":20261201, "lr":0.0001, "batch":12, "chunk":32, "every":25
+}

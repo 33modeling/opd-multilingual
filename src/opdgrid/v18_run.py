@@ -3,12 +3,13 @@ import argparse
 import os
 from pathlib import Path
 import random
+import time
 import subprocess
 
 import torch
 import transformers
 
-from . import train, v18
+from . import train, v18, v18_teacher as teach
 from .data import Dataset
 from .measure import generate
 from .records import write_rows
@@ -68,25 +69,39 @@ def evaluate(rt, holdout, settings, identifier, folder, policy, step):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--profile", choices=("pilot", "study"), required=True)
+    p.add_argument("--profile", choices=("pilot", "study", "screen", "confirm"), required=True)
     p.add_argument("--model", type=Path, required=True, help="local Qwen3 model directory")
     p.add_argument("--out", type=Path, required=True, help="dedicated output outside runs-grid")
     p.add_argument("--seed", type=int)
     p.add_argument("--start", type=Path, help="completed same-seed grid SFT or OPD task folder for study")
-    p.add_argument("--arms", nargs="+", choices=v18.ARMS)
+    p.add_argument("--arms", nargs="+", choices=v18.ARMS + teach.ARMS)
+    p.add_argument("--teacher", type=Path)
+    p.add_argument("--swap", action="store_true", help="park frozen student weights for teacher scoring")
     a = p.parse_args()
+    teaching = a.profile in ("screen", "confirm")
+    if teaching != bool(a.teacher) or (a.swap and not teaching):
+        p.error("screen and confirm require --teacher, other profiles are student-only")
+    if teaching:
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+        torch.use_deterministic_algorithms(True)
+        torch.backends.cuda.enable_flash_sdp(False)
+        torch.backends.cuda.enable_mem_efficient_sdp(False)
+        torch.backends.cuda.enable_cudnn_sdp(False)
+    begin = time.perf_counter()
     root = a.out.resolve()
     if root.is_relative_to(Path("runs-grid").resolve()) or root.is_relative_to(Path("src").resolve()):
         p.error("use a separate experiment folder")
     profile = a.profile
     cfg = read_json("configs/grid.json")
-    experiment = read_json("configs/v18.json")
+    experiment = read_json("configs/v18-teacher.json" if teaching else "configs/v18.json")
     settings = {k: v for k, v in experiment.items() if not isinstance(v, dict)}
     settings.update(experiment[profile])
+    if teaching:
+        settings.update(arms=list(teach.ARMS))
     seed = a.seed if a.seed is not None else settings.get("seed")
-    if profile == "study" and (seed is None or not a.start):
+    if profile in ("study", "confirm") and (seed is None or not a.start):
         p.error("study requires a grid start and seed")
-    if profile == "pilot" and (a.start or seed != settings["seed"]):
+    if profile in ("pilot", "screen") and (a.start or seed != settings["seed"]):
         p.error("pilot uses the frozen seed and a fresh adapter")
     arms = a.arms or settings["arms"]
     if len(set(arms)) != len(arms) or set(arms) - set(settings["arms"]):
@@ -107,8 +122,13 @@ def main():
                      plan_hash=init["plan_hash"], kind=plan["kind"])
     torch.manual_seed(seed)
     adapter_seed = stable_seed(seed, "adapter")
-    rt = Runtime({"student": str(model)}, dict(cfg["runtime"], vocab_chunk=settings["chunk"]),
-                 adapter_seed=adapter_seed, load_teacher=False)
+    models = {"student": str(model)}
+    if teaching:
+        models["teacher"] = str(a.teacher.resolve())
+        teacher_files = {f.name: sha256_file(f) for f in sorted(a.teacher.iterdir())
+                         if f.suffix in (".safetensors", ".json", ".txt") and f.name != "SOURCE.json"}
+    rt = Runtime(models, dict(cfg["runtime"], vocab_chunk=settings["chunk"]),
+                 adapter_seed=adapter_seed, load_teacher=teaching)
     data = Dataset.load(cfg["paths"]["mgsm_data"], splits=cfg["splits"])
     identifier = default_identifier()
     words = v18.lexicon(data, rt.tokenizer)
@@ -125,6 +145,14 @@ def main():
                     code={f.name: sha256_file(f) for f in Path("src/opdgrid").glob("*.py")
                           if f.name in ("v18.py", "v18_run.py", "train.py", "runtime.py", "measure.py")},
                     grid=sha256_json(cfg))
+    if teaching:
+        import importlib.metadata
+        manifest.update(teacher=a.teacher.name, teacher_files=teacher_files, swap=a.swap,
+                        classifier=importlib.metadata.version("fasttext-wheel"),
+                        second=schedule(data, seed, 2*len(steps))[len(steps):])
+        manifest["code"]["v18_teacher.py"] = sha256_file("src/opdgrid/v18_teacher.py")
+        if not (root / "setup.json").exists():
+            write_json(root / "setup.json", {"seconds": time.perf_counter()-begin})
     immutable(root / "manifest.json", manifest)
     immutable(root / "lexicon.json", words)
     immutable(root / "source.json", read_json(root / "source.json") if (root / "source.json").exists()
@@ -144,10 +172,29 @@ def main():
                     manifest=sha256_json(manifest), checkpoint_every=1, snapshot_every=settings["every"],
                     lr=settings["lr"], clip=cfg["train"]["clip"], steps=steps, sample_batch=settings["batch"],
                     rollout_budget=4 * len(steps), rollout={"samples": 4, "tag": "r0", "max_new": settings["train_cap"]})
+        expected_start = manifest["policy"]
+        if teaching:
+            plan["swap"] = a.swap
+            if arm == "random":
+                from .util import read_jsonl
+                source = root / "mismatch"
+                if not (source / "COMPLETE.json").exists():
+                    raise ValueError("run mismatch before matched random")
+                rows = read_jsonl(source / "updates.jsonl")
+                if [(x["item"], x["unit"]) for x in rows] != [(x["item"], x["unit"]) for x in steps]:
+                    raise ValueError("invalid reference schedule")
+                plan["steps"] = [dict(x, calls=len(y["selected"])) for x, y in zip(steps, rows)]
+            if arm in teach.AFTER:
+                source = root / "opd"
+                prev = read_json(source / "COMPLETE.json")
+                expected_start = prev["final_policy_hash"]
+                plan["start"] = dict(adapter=str(source / "adapter.pt"), sha256=prev["adapter_sha256"], task="opd")
+                plan["steps"] = manifest["second"]
         immutable(folder / "plan.json", plan)
         labels = v18.cue_vector(words, rt._head(rt.student)[0].shape[0], seed, arm == "shuffle")
-        done = v18.MultilingualUnit(rt, data, plan, folder, identifier=identifier, labels=labels).run()
-        if done["plan_hash"] != sha256_json(plan) or done["start_policy_hash"] != manifest["policy"]:
+        unit = teach.TeacherUnit if teaching else v18.MultilingualUnit
+        done = unit(rt, data, plan, folder, identifier=identifier, labels=labels).run()
+        if done["plan_hash"] != sha256_json(plan) or done["start_policy_hash"] != expected_start:
             raise ValueError("unmatched start")
         for k in sorted(set(map(int, done["update_snapshots"])) | {done["updates"]}):
             final = k == done["updates"]

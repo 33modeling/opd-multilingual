@@ -61,7 +61,7 @@ def objective(z, tokens, advantage, labels, target, intervene):
         # g = A(e_y - p) is the unscaled ascent gradient at a position.
         g = -logp.exp()
         g.scatter_add_(1, tokens[:, None], torch.ones_like(base[:, None]))
-        g.mul_(advantage)
+        g.mul_(advantage[:, None] if isinstance(advantage, torch.Tensor) and advantage.ndim else advantage)
         inner = (direction * g).sum(1)
         eligible = labels[tokens] >= 0
         bad = eligible & (inner < 0)
