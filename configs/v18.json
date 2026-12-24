@@ -1,0 +1,7 @@
+{
+  "pilot": {"updates":10, "train_cap":256, "eval_cap":256, "holdout_per_language":2, "samples":1,
+            "arms":["strict","project","shuffle","gate","papo"], "seed":781},
+  "study": {"updates":100, "train_cap":512, "eval_cap":768, "holdout_per_language":500, "samples":4,
+            "arms":["strict","project","shuffle","gate","papo","within","random-within"]},
+  "eval_seed":20261201, "lr":0.0001, "batch":12, "chunk":32, "every":25
+}
