@@ -358,6 +358,9 @@ def tests_of(tree, path=()):
     """{path: test} of every tested or estimated contrast in an analysis result."""
     out = {}
     if isinstance(tree, dict):
+        names = tree.get("tests")
+        if isinstance(names, list) and names and all(isinstance(x, str) for x in names) and "verdict" not in tree:
+            return out   # a Holm family: its "holm" is the number of tests, not a p value
         test = isinstance(tree.get("verdict"), str) or number(tree, ("p_holm", "holm")) is not None or \
             (isinstance(tree.get("status"), str) and ("test" in tree or "estimate" in tree)) or \
             ("D" in tree and "test" in tree)

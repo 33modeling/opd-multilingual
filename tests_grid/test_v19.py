@@ -103,6 +103,15 @@ def test_registered_tests_on_synthetic_records(tmp_path):
     assert res["tests"]["L1"]["pairs"] == 31 and "incomplete" in res["tests"]["L2"]["verdict"]
 
 
+def test_the_second_scoring_compares_the_four_tests_and_not_the_families(tmp_path):
+    from opdgrid.rescore import compare_tests, tests_of
+    ctx = _ctx(tmp_path)
+    _synthetic(ctx)
+    res = v19.analyze(ctx)
+    assert set(tests_of(res)) == {("tests", k) for k in ("L1", "L2", "O1", "O2")}
+    assert [(x["flip"], x["waits"]) for x in compare_tests(res, res)] == [(False, False)] * 4
+
+
 def test_joint_success_reads_one_response_at_a_time(tmp_path):
     from opdgrid.records import write_rows
     ctx = _ctx(tmp_path)
