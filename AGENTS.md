@@ -10,7 +10,7 @@ When something you see is not described here, stop and report it to the human in
 ## 1. What is being run
 
 **Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
-development (designs v3 to v16, the order stage of v17 and the 48 v18 tasks share this queue) and the one whose `status` you watch.
+development (designs v3 to v16, the order stage of v17, the 48 v18 tasks and v19 share this queue) and the one whose `status` you watch.
 
 Abbreviations, once:
 - **SFT**: supervised fine-tuning on teacher-written target answers. The "handoff SFT" gives every student one common
@@ -73,9 +73,11 @@ The default `bash scripts/run.sh` also runs v18. Use the same command for future
 Include new tasks in the default queue, status, records and report. Verify that reruns skip completed tasks.
 For v18, the 12 conditions share a Qwen3-1.7B SFT start per seed (87, 97, 117, 127) and use a Qwen3-4B
 teacher where applicable. See [v18](docs/v18.md) for dependencies, metrics and records.
+v19 (`v19-languages`, `v19-olmo`, 224 tasks after v18) trains both orders of reverse-KL OPD and RLVR on `mgsm-zh` and
+`mgsm-es` (Qwen3 1.7B, 4B) and on `mgsm-bn` with OLMo 3 7B. It reuses finished v9 and v14 runs. See [v19](docs/v19.md).
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
-(`grid.json`, `v4.json` ... `v17.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
+(`grid.json`, `v4.json` ... `v19.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
 points; secondary: strict pass@1 and pass@16. A status screen is not a result. Smoke outputs are not results.
 
 Other experiment families in this checkout (earlier studies, kept unchanged to reproduce earlier results):
@@ -436,6 +438,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | save and continue | `src/opdgrid/resume.py`, `train.py` | `tests_grid/test_resume.py` |
 | model downloads | `src/opdgrid/models.py` | `tests_grid/test_grid.py` (`-k download`) |
 | designs v4 to v14 | `src/opdgrid/v<N>.py`, `configs/v<N>.json` | `tests_grid/test_grid.py` (`-k v<N>`) |
+| design v19 | `src/opdgrid/v19.py`, `configs/v19.json`, `configs/prereg-v19.json` | `tests_grid/test_v19.py` |
 | designs v15 to v17 | the same, `v17_report.py` | `tests_grid/test_v15.py`, `test_v15_fixes.py`, `test_v16.py`, `test_v17.py` |
 | corrected scorers, second scoring | `src/opdgrid/rescore.py`, `src/opdgrid/tasks/*_v2.py` (all three studies); the registered `mc_scoring.py`, `mgsm_scoring.py`, `codeexec.py` and their copies are never changed | `tests_grid/test_rescore.py` |
 | frozen worker, closed terminal | `lease.py` (`Lease.check`), `scripts/grid/run.sh` (`follow`, `running_pid`) | `tests_grid/test_rescore.py` |

@@ -145,6 +145,8 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v11-family", "v11 Qwen2.5 arms", "tasks (training + its evaluation)"),
           ("v11-family-curve", "v11 Qwen2.5 curve", "held-out curves"),
           ("v17-eval", "v17 order, long limit", "evaluations"),
+          ("v19-languages", "v19 orders zh, es", "tasks (training + its evaluation)"),
+          ("v19-olmo", "v19 orders OLMo bn", "tasks (training + its evaluation)"),
           ("v18", "v18 language selection", "conditions"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}

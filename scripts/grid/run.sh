@@ -14,7 +14,7 @@
 #                                       (logs/grid-report-<host>-<UTC time>.txt, logs/grid-report-latest.txt points to it);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
-#   bash scripts/grid/run.sh records    design v6-v16 and v18 intermediate records: export runs-grid/analysis/v6-records.jsonl,
+#   bash scripts/grid/run.sh records    design v6-v16, v18 and v19 intermediate records: export runs-grid/analysis/v6-records.jsonl,
 #                                       v7- to v16-records.jsonl and verify them (every update, adapters and
 #                                       held-out points every <= 25 updates; v8/v9 MGSM runs: r in every measured point)
 #   bash scripts/grid/run.sh existing   design v8 step 1 (exploratory): target-language ratio r before / after stage 2
@@ -41,7 +41,7 @@
 # responses, RLVR started from forward-KL OPD, from reverse-KL OPD with the 8B teacher and from a second SFT stage,
 # the confirmation of the order contrast at seeds 581-651 from the handoffs of the v14 seed setup, configs/v16.json; its tasks run after v13 and before v14) and the order stage of v17 (both orders of reverse-KL OPD
 # and RLVR on bn evaluated again at 2048 tokens, 32 evaluations of finished adapters, no training,
-# configs/v17.json + configs/v17-order.json) and v18 (12 conditions x 4 seeds) are part of the same queue:
+# configs/v17.json + configs/v17-order.json), v18 (12 conditions x 4 seeds) and v19 (both training orders on zh and es, and with OLMo 3 on bn) are part of the same queue:
 # the plain commands above run, show and analyse it; the finished v3 runs are its controls. Models are checked before any GPU work.
 # Workers: GPU pairs for the 2-GPU tasks (large student + 30B-A3B teacher) and single-GPU workers on the rest.
 # PAIRS (default 1 per node) = how many GPU pairs; a pair worker takes 2-GPU tasks first and single tasks when none
@@ -115,6 +115,7 @@ CONFIG=$CONFIG,configs/v15.json  # design v15: domain teacher (teacher RLVR, OPD
 CONFIG=$CONFIG,configs/v16.json  # design v16: language-checking reward, 2048-token evaluation limit on bn, code properties, RLVR after another stage (after v13, before v14)
 CONFIG=$CONFIG,configs/v17.json,configs/v17-order.json  # design v17, order stage only: 32 evaluations of finished adapters at 2048 tokens; the full stage is not in this queue
 CONFIG=$CONFIG,configs/v18-grid.json  # all 12 v18 conditions in the ordinary leased worker queue
+CONFIG=$CONFIG,configs/v19.json  # design v19: both training orders on zh and es (Qwen3) and on bn (OLMo 3), after v18
 # OPD_EXTRA_CONFIG: one more JSON merged last (CPU end-to-end check of this script with tiny models; not for runs)
 CONFIG=$CONFIG${OPD_EXTRA_CONFIG:+,$OPD_EXTRA_CONFIG}
 export OPD_MLOPD_RUNS=${OPD_MLOPD_RUNS:-$OLD_WORK/runs}   # multilingual study runs, read by "v8 --existing" only
@@ -393,6 +394,7 @@ analyze() {
   echo; "$py" -m opdgrid --config "$CONFIG" v16 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v17 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v18 || { [ "$rc" != 0 ] || rc=$?; }
+  echo; "$py" -m opdgrid --config "$CONFIG" v19 || { [ "$rc" != 0 ] || rc=$?; }
   return "$rc"
 }
 
@@ -430,7 +432,8 @@ case "$ACTION" in
            "$(python_path)" -m opdgrid --config "$CONFIG" v14 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v15 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v16 --records || rc=$?
-           "$(python_path)" -m opdgrid --config "$CONFIG" v18 --records || rc=$?; exit $rc ;;
+           "$(python_path)" -m opdgrid --config "$CONFIG" v18 --records || rc=$?
+           "$(python_path)" -m opdgrid --config "$CONFIG" v19 --records || rc=$?; exit $rc ;;
   existing) "$(python_path)" -m opdgrid --config "$CONFIG" v8 --existing ;;
   report)
     # A new file per report (UTC time in the name): with one fixed name per host an old report could be sent again
@@ -469,12 +472,13 @@ case "$ACTION" in
       echo; echo "== v15 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v15 --records 2>&1 | tail -20 || true
       echo; echo "== v16 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v16 --records 2>&1 | tail -20 || true
       echo; echo "== v18 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v18 --records 2>&1 || echo "v18 record verification failed"
+      echo; echo "== v19 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v19 --records 2>&1 | tail -20 || true
       echo; echo "== pending paper values (multilingual study, mlopd export of $OPD_MLOPD_RUNS)"
       if [ -d "$OPD_MLOPD_RUNS" ]; then
         "$(python_path)" -m mlopd --config configs/h100.json export --runs "$OPD_MLOPD_RUNS" \
           --workers-per-gpu 2 2>&1 || echo "(export failed, rc $?)"
       else echo "(no runs folder at $OPD_MLOPD_RUNS)"; fi
-      for J in runs-grid/analysis/v18.json runs-grid/analysis/domains.json runs-grid/analysis/v17.json runs-grid/analysis/v16.json runs-grid/analysis/v15.json runs-grid/analysis/v14.json runs-grid/analysis/v13.json runs-grid/analysis/v13-lid-sheet.json runs-grid/analysis/v13-lid-sheet-key.json runs-grid/analysis/v12.json runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
+      for J in runs-grid/analysis/v19.json runs-grid/analysis/v18.json runs-grid/analysis/domains.json runs-grid/analysis/v17.json runs-grid/analysis/v16.json runs-grid/analysis/v15.json runs-grid/analysis/v14.json runs-grid/analysis/v13.json runs-grid/analysis/v13-lid-sheet.json runs-grid/analysis/v13-lid-sheet-key.json runs-grid/analysis/v12.json runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
         echo "-- $J"; if [ -f "$J" ]; then head -c 300000 "$J"; else echo "(none)"; fi; done
     } > "$OUT.part" || { echo "report could not be written to $OUT.part" >&2; exit 1; }
     mv "$OUT.part" "$OUT"

@@ -432,6 +432,9 @@ def build_queue(ctx):
     if cfg.get("v18"):
         from .v18_grid import experiment as v18_tasks
         out.extend(v18_tasks(ctx, out))
+    if cfg.get("v19"):
+        from .v19 import experiment as v19_tasks
+        out.extend(v19_tasks(ctx, out))
     return out
 
 

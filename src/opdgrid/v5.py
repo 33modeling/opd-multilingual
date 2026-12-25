@@ -39,7 +39,7 @@ def collect(ctx, metric="acc"):
     trains = {t["id"]: t["params"] for t in tasks if t["kind"] == "train"}
     out = {}
     for t in tasks:
-        if t["block"].startswith(("v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17")):   # design v6-v14 tasks are read by opdgrid.v6-v14 only
+        if t["block"].startswith(("v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v19")):   # design v6-v14 tasks are read by opdgrid.v6-v14 only
             continue
         arm = arm_of(t, trains)
         if arm not in ARMS:

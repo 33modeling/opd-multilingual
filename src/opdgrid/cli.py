@@ -8,6 +8,7 @@
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
   v4 | v5 | ... | v15 | v16   registered analyses of designs v4-v16 (v6-v16 --records:
                         intermediate records export + check; v8 --existing: exploratory r of runs that already exist)
+  v19 [--records]       registered analysis of design v19 (both training orders: zh, es; OLMo 3 on bn)
   v17                   registered order stage of design v17 (both training orders at 768 and 2048 tokens)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   domains               exploratory: paired differences by task and by domain, what is passed on besides accuracy,
@@ -131,6 +132,11 @@ def main(argv=None):
     v17.add_argument("--out", default=None)
     v18 = sub.add_parser("v18", help="v18 language selection results and verified intermediate records")
     v18.add_argument("--records", action="store_true")
+    v19 = sub.add_parser("v19", help="design v19: registered analysis (both training orders on zh and es with Qwen3 "
+                                     "and on bn with OLMo 3)")
+    v19.add_argument("--out", default=None)
+    v19.add_argument("--records", action="store_true",
+                     help="only export runs-grid/analysis/v19-records.jsonl and verify it (exit 1 on a problem)")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -416,6 +422,24 @@ def main(argv=None):
             raise SystemExit(1)
         return
 
+    if args.command == "v19":
+        if not cfg.get("v19"):
+            raise SystemExit("this config has no v19 block (add configs/v19.json)")
+        from .v19 import records, report, write_v19
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v19(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v19 records: {check['runs']} runs, {check['finished']} finished, {check['missing']} not finished "
+              f"(status missing); file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
     if args.command == "v18":
         from .v18_grid import report
         report(ctx, records=args.records)

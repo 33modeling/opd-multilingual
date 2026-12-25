@@ -559,7 +559,7 @@ def confirm_plan(ctx):
     are left out here as they are there."""
     if "_v16_confirm" not in ctx.__dict__:
         ctx.__dict__["_v16_confirm"] = v16_confirm_plan(
-            ctx.cfg, [t for t in build_queue(ctx) if not t["block"].startswith(("v16-confirm", "v17"))])
+            ctx.cfg, [t for t in build_queue(ctx) if not t["block"].startswith(("v16-confirm", "v17", "v19"))])
     return ctx.__dict__["_v16_confirm"]
 
 

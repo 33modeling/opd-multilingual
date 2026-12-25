@@ -1,0 +1,11 @@
+{"v19": {
+ "design": "configs/prereg-v19.json",
+ "note": "Both training orders (reverse-KL OPD then RLVR, RLVR then reverse-KL OPD) outside the two languages and the one model family of the v16 confirmation. Grid plans of 512 responses, second stages with the v12 settings. Stage-1 runs that an earlier design already trained are reused, never trained again.",
+ "record": {"snapshot_every": 25, "max_gap_updates": 25},
+ "margin_keep_pp": 10,
+ "groups": {
+  "languages": {"students": ["Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B"], "teacher": "Qwen/Qwen3-30B-A3B",
+                "units": ["mgsm-zh", "mgsm-es"], "seeds": [581, 591, 601, 611, 621, 631, 641, 651]},
+  "olmo": {"students": ["allenai/Olmo-3-7B-Instruct"], "teacher": "allenai/Olmo-3.1-32B-Instruct",
+           "units": ["mgsm-bn"], "seeds": [87, 97, 117, 127, 501, 511, 521, 531]}
+ }}}
