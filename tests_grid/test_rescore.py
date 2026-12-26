@@ -372,6 +372,50 @@ def test_worker_outlives_the_terminal_and_is_followed_by_the_next_start(tmp_path
     assert "done  task" in next((tmp_path / "work" / "logs").glob("queue-*-gpu0.log")).read_text()
 
 
+def test_worker_of_an_older_queue_is_replaced_after_git_pull(tmp_path):
+    """The terminal was closed, then `git pull` added a design and run.sh is started again: a worker that was started
+    with the old config list does not know the new tasks, so it is stopped and the GPU gets a new worker."""
+    for name in ("scripts", "configs"):
+        shutil.copytree(ROOT / name, tmp_path / "repo" / name)
+    script = tmp_path / "repo" / "scripts" / "grid" / "run.sh"
+    new = script.read_text()
+    old = "".join(x for x in new.splitlines(True) if not x.startswith("CONFIG=$CONFIG,configs/v19.json"))
+    assert old != new
+    script.write_text(old)
+    (tmp_path / "worker.py").write_text(WORKER.replace("range(12)", "range(400 if 'v19' not in ' '.join(sys.argv) else 2)"))
+    (tmp_path / "python").write_text(PYTHON.format(python=sys.executable, here=tmp_path))
+    (tmp_path / "python").chmod(0o755)
+    (tmp_path / "marks").mkdir()
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / ".setup.done").write_text("done")
+    marks = lambda kind: {p.name.split("-")[1] for p in (tmp_path / "marks").glob(f"{kind}-*")}    # noqa: E731
+    first = set()
+    try:
+        with open(tmp_path / "one.log", "w") as log:
+            run = _start_run_sh(tmp_path, log)
+            assert _until(lambda: marks("started")), (tmp_path / "one.log").read_text()
+            first = marks("started")
+            time.sleep(1)
+            os.killpg(run.pid, signal.SIGHUP)
+            run.wait(20)
+        script.write_text(new)
+        with open(tmp_path / "two.log", "w") as log:
+            again = _start_run_sh(tmp_path, log)
+            try:
+                again.wait(30)
+            except subprocess.TimeoutExpired:
+                again.send_signal(signal.SIGTERM)
+                again.wait(20)
+                raise AssertionError((tmp_path / "two.log").read_text())
+        text = (tmp_path / "two.log").read_text()
+        assert marks("finished") == marks("started") - first and len(marks("finished")) == 1, text
+        assert "older queue" in text and not Path(f"/proc/{min(first)}").exists()
+    finally:
+        for pid in first:
+            if Path(f"/proc/{pid}").exists():
+                os.kill(int(pid), signal.SIGKILL)
+
+
 def test_ctrl_c_still_stops_the_workers(tmp_path):
     for name in ("scripts", "configs"):
         shutil.copytree(ROOT / name, tmp_path / "repo" / name)

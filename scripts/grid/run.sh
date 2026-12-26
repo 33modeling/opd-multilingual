@@ -274,6 +274,19 @@ running_pid() {
   case "$words" in *"$2"*) echo "$pid" ;; *) return 1 ;; esac
 }
 
+# A program started before a `git pull` that added a design keeps the config list of its start and never sees the new
+# tasks. It is stopped here and started again with the present list; the task it ran goes on from its last checkpoint.
+stop_older() {   # <pid> <config list of this start> <name>; false when the program already has this list
+  local k words
+  words=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null) || return 0
+  case "$words" in *"--config $2 "*) return 1 ;; esac
+  log "$3 $1 was started with an older queue; replacing it"
+  kill -TERM -- "-$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null || true
+  for ((k = 0; k < 120; k++)); do kill -0 "$1" 2>/dev/null || return 0; sleep 1; done
+  kill -KILL -- "-$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null || true   # its lease is seen as dead on this node
+  sleep 2
+}
+
 wait_pid() {   # a child of this shell, or a worker of an earlier start
   local rc=0
   wait "$1" 2>/dev/null || rc=$?
@@ -286,7 +299,7 @@ wait_pid() {   # a child of this shell, or a worker of an earlier start
 RESCORE=
 rescore_start() {
   local logf=$WORK/logs/rescore-$HOST.log pidf=$RT/rescore.pid
-  if RESCORE=$(running_pid "$pidf" "opdgrid.rescore"); then log "second scoring is already running (pid $RESCORE)"; return; fi
+  if RESCORE=$(running_pid "$pidf" "opdgrid.rescore") && ! stop_older "$RESCORE" "$CONFIG" "second scoring"; then log "second scoring is already running (pid $RESCORE)"; return; fi
   log_start "$logf"
   ( exec setsid env CUDA_VISIBLE_DEVICES= nice -n 19 ionice -c3 "$(python_path)" -m opdgrid.rescore --config "$CONFIG" run ) \
     >> "$logf" 2>&1 &
@@ -320,13 +333,14 @@ run_workers() {
   for pidf in "$RT"/worker-gpu*.pid; do
     pid=$(running_pid "$pidf" "queue worker") || continue
     ids=${pidf##*/worker-gpu}; ids=${ids%.pid}
+    if stop_older "$pid" "$config" "GPU $ids: worker"; then continue; fi
     free=()
     for g in "${all[@]}"; do case "-$ids-" in *"-$g-"*) ;; *) free+=("$g") ;; esac; done
     [ ${#free[@]} -lt ${#all[@]} ] || continue
     all=("${free[@]}")
     case "$ids" in *-*) pairs=$((pairs - 1)) ;; esac
     PIDS+=("$pid")
-    logf=$(ls -t "$WORK"/logs/*-"$HOST-gpu$ids.log" 2>/dev/null | head -1)
+    logf=$(ls -t "$WORK"/logs/*-"$HOST-gpu$ids.log" 2>/dev/null | head -1 || true)
     log "GPU $ids: worker $pid of an earlier start is still running; following it"
     if [ -n "$logf" ]; then log_start "$logf"; follow "$logf" "$pid" "gpu$ids"; fi
   done
