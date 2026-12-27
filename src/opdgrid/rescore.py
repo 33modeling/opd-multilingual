@@ -36,8 +36,8 @@ from .util import mean, read_json, sha256_file, write_json
 
 VERSION = 2
 NAME = "rescore-v2"
-GRID_DESIGNS = ("v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v19", "v20")
-PATCHED = ("analysis", "records", "domains", "models", "v17_report") + GRID_DESIGNS
+GRID_DESIGNS = ("v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v19", "v20", "v21")
+PATCHED = ("analysis", "records", "domains", "models", "v17_report", "v21_report") + GRID_DESIGNS
 OPEN = re.compile(r"partial|incomplete|insufficient|no verdict|no test|no data|not finished")
 
 
@@ -335,7 +335,7 @@ def analyses(study):
     for v in GRID_DESIGNS:
         if not study.ctx.cfg.get(v):
             continue
-        module = of("v17_report" if v == "v17" else v)
+        module = of({"v17": "v17_report", "v21": "v21_report"}.get(v, v))
         if v in ("v4", "v5", "v6"):
             out[v] = lambda ctx, m=module: {metric: m.analyze(ctx, metric) for metric in ("acc", "strict_acc")}
         elif v == "v9":

@@ -10,6 +10,7 @@
                         intermediate records export + check; v8 --existing: exploratory r of runs that already exist)
   v19 [--records]       registered analysis of design v19 (both training orders: zh, es; OLMo 3 on bn)
   v20 [--records]       registered analysis of design v20 (both training orders: ja, th, ru, fr, sw)
+  v21 [--records]       registered analysis of design v21 (docs/v21.md)
   v17                   registered order stage of design v17 (both training orders at 768 and 2048 tokens)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   domains               exploratory: paired differences by task and by domain, what is passed on besides accuracy,
@@ -142,6 +143,11 @@ def main(argv=None):
     v20.add_argument("--out", default=None)
     v20.add_argument("--records", action="store_true",
                      help="only export runs-grid/analysis/v20-records.jsonl and verify it (exit 1 on a problem)")
+    v21 = sub.add_parser("v21", help="design v21: registered analysis (joint success, first stage, matched starts, one "
+                                     "update, instructions, reward rules, 2048 responses, cost)")
+    v21.add_argument("--out", default=None)
+    v21.add_argument("--records", action="store_true",
+                     help="only export runs-grid/analysis/v21-records*.jsonl and verify them (exit 1 on a problem)")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -457,6 +463,24 @@ def main(argv=None):
             print(path)
             check = result["records"]
         print(f"v20 records: {check['runs']} runs, {check['finished']} finished, {check['missing']} not finished "
+              f"(status missing); file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
+    if args.command == "v21":
+        if not cfg.get("v21"):
+            raise SystemExit("this config has no v21 block (add configs/v21.json)")
+        from .v21_report import records, report, write_v21
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v21(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v21 records: {check['runs']} runs, {check['finished']} finished, {check['missing']} not finished "
               f"(status missing); file {check['file']}")
         for problem in check["problems"][:50]:
             print("PROBLEM", problem)

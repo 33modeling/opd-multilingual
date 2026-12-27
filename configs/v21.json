@@ -1,0 +1,22 @@
+{"v21": {
+ "design": "configs/prereg-v21.json",
+ "note": "The experiments of the OPD plan of 2026-12-27 (docs/v21.md) that no earlier design contains.",
+ "students": ["Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B"],
+ "teacher": "Qwen/Qwen3-30B-A3B",
+ "seeds": [581, 591, 601, 611, 621, 631, 641, 651],
+ "confirm_seeds": [661, 671, 681, 691, 701, 711, 721, 731],
+ "units": ["mgsm-bn", "mgsm-de"],
+ "main_unit": "mgsm-bn",
+ "teacher_units": ["mgsm-ru", "mgsm-fr"],
+ "record": {"snapshot_every": 25, "max_gap_updates": 25},
+ "solutions": {"split": "U", "samples": 8, "keep": 4},
+ "source": {"max_updates": 512, "group": 4},
+ "match": {"snapshot_every": 16, "items": 256, "samples": 4, "tolerance_pp": 1.0, "points": [128, 256, 384]},
+ "step": {"groups": 8, "scan": 64, "items": 32, "samples": 4},
+ "prompt": {"lines": ["control_language", "solve_native"], "limits": [768, 2048]},
+ "credit": {"rules": ["bounded-lang", "pooled-time", "matched-time"], "rollout_max_new": 2048, "limits": [768, 2048]},
+ "long": {"budget": 2048, "updates": 512, "points": [512, 1024, 1536], "recover_points": [128, 256, 384]},
+ "judge": {"per_cell": 50, "random": 30, "low": 0.4, "high": 0.6},
+ "thresholds": [0.3, 0.5, 0.7],
+ "power": {"effect_pp": 1.0, "power": 0.8}
+}}

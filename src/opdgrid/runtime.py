@@ -132,9 +132,11 @@ class Runtime:
         return self.tokenizer.encode(text, add_special_tokens=False)
 
     def student_prompt(self, problem, extra_line=None):
+        """extra_line (design v21 prompt comparison, evaluations only): one line after the instruction."""
+        messages = student_messages(problem)
         if extra_line:
-            raise ValueError("the size grid has no extra student lines")
-        return self.render(student_messages(problem))
+            messages = messages[:-1] + [dict(messages[-1], content=messages[-1]["content"] + "\n" + extra_line)]
+        return self.render(messages)
 
     def teacher_prompt(self, problem, condition):
         return self.render(teacher_messages(problem, condition))

@@ -148,6 +148,15 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v19-languages", "v19 orders zh, es", "tasks (training + its evaluation)"),
           ("v19-olmo", "v19 orders OLMo bn", "tasks (training + its evaluation)"),
           ("v20-languages", "v20 orders 5 langs", "tasks (training + its evaluation)"),
+          ("v21-setup", "v21 setup", "tasks"), ("v21-teacher", "v21 teacher ru, fr", "evaluations"),
+          ("v21-confirm", "v21 orders new seeds", "tasks (training + its evaluation)"),
+          ("v21-source", "v21 first stage", "tasks (training + its evaluation)"),
+          ("v21-step", "v21 one update", "probes"),
+          ("v21-match", "v21 matched starts", "tasks (training + its evaluations)"),
+          ("v21-long", "v21 2048 responses", "tasks (training + its evaluations)"),
+          ("v21-cost", "v21 same method twice", "tasks (training + its evaluation)"),
+          ("v21-credit", "v21 reward rules", "tasks (training + its evaluations)"),
+          ("v21-prompt", "v21 prompts, limits", "evaluations"),
           ("v18", "v18 language selection", "conditions"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}
@@ -1231,7 +1240,7 @@ def experiments(recs):
 
 
 UNIT = "one experiment run"
-SOLO_BLOCKS = ("v18", "v17-eval", "v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam",
+SOLO_BLOCKS = ("v18", "v21-step", "v21-prompt", "v21-teacher", "v17-eval", "v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam",
                "v16-evallong")   # evaluation-only blocks (grid.V13_SOLO, V14_SOLO, V15_SOLO, V16_SOLO)
 
 

@@ -38,6 +38,11 @@ reward 1 only when the response is strict-correct and its reasoning is in the qu
 the response's own r, the measure the evaluation reports, is at least 0.5). The update row and every try store the
 strict scores ("strict_rewards") and the language condition of each response ("language_ok") next to the reward.
 
+Design v21: method "fixed" trains on stored teacher solutions of one problem per update (sampled-token cross-entropy
+or forward KL to the teacher on the same tokens; loss = the mean over the solutions of their per-token means, as in
+opd_step); plan["token_budget"] = {"target_tokens", "source"} stops a run before the next update once the tokens that
+carried a loss reach the target; plan["record_cost"] adds the prompt tokens to every update row.
+
 Rollout seeds are stable_seed(seed, tag, item, unit, cycle, j), so two arms with the same seed, items, order and
 rollout tag draw from the same seeds (the first update of an OPD and an RL arm sees identical samples).
 """
@@ -169,11 +174,14 @@ class Unit:
         snapshots = {int(x) for x in self.plan.get("snapshot_responses") or ()}
         snap_every = int(self.plan.get("snapshot_every") or 0)   # design v6: kept adapter every N updates
         gpu_budget = self.plan.get("gpu_budget")   # design v14: stop once this run's GPU-seconds reach the target
+        token_budget = self.plan.get("token_budget")   # design v21: stop once the tokens with a loss reach the target
         while step < len(steps):
             left = None if budget is None else budget - sum(r.get("responses", 0) for r in rows)
             if left is not None and left < self.plan["rollout"]["samples"]:
                 break
             if gpu_budget and self._gpu_seconds(rows) >= gpu_budget["target_gpu_seconds"]:
+                break
+            if token_budget and loss_tokens(rows) >= token_budget["target_tokens"]:
                 break
             row = self.step(optimizer, step, steps[step], budget_left=left)
             self._check_guard()
@@ -232,6 +240,10 @@ class Unit:
                                      "spent_gpu_seconds": round(spent, 3),
                                      "reached": spent >= gpu_budget["target_gpu_seconds"],
                                      "capped": spent < gpu_budget["target_gpu_seconds"]}
+        if token_budget:
+            spent = loss_tokens(rows)
+            summary["token_budget"] = {**token_budget, "spent_tokens": spent,
+                                       "reached": spent >= token_budget["target_tokens"]}
         self._check_guard()
         write_json(complete, summary)
         for name in ("latest.pt", "latest.json", "latest.next.json"):
@@ -280,6 +292,8 @@ class Unit:
             row = self.opd_step(optimizer, spec)
         elif method == "rl":
             row = self.rl_step(optimizer, spec, budget_left=budget_left)
+        elif method == "fixed":
+            row = self.fixed_step(optimizer, spec)
         else:
             raise ValueError(f"unknown method {method}")
         row["method"], row["seconds"] = method, time.monotonic() - began
@@ -312,6 +326,20 @@ class Unit:
         norm = self._finish(optimizer)
         return {"loss": total, "tokens": tokens, "sequences": len(targets), "gradient_norm": norm,
                 "items": [[t["item"], t["unit"]] for t in targets]}
+
+    # ---------------------------------------------------------------- stored teacher solutions (design v21)
+    def fixed_step(self, optimizer, spec):
+        runtime = self.runtime
+        problem = self.dataset.problem(spec["item"], spec["unit"])
+        ids = [self.plan["targets"][i]["response_ids"] for i in spec["targets"]]
+        optimizer.zero_grad(set_to_none=True)
+        runtime.student.train()
+        prompt, losses = fixed_backward(runtime, problem, ids, self.plan["objective"])
+        norm = self._finish(optimizer)
+        return {"item": spec["item"], "unit": spec["unit"], "cycle": spec.get("cycle", 0),
+                "objective": self.plan["objective"], "responses": 0, "sequences": len(ids),
+                "target_tokens": [len(x) for x in ids], "prompt_tokens": prompt, "loss": sum(losses) / len(losses),
+                "gradient_norm": norm}
 
     # ---------------------------------------------------------------- rollouts
     def rollouts(self, spec):
@@ -396,7 +424,9 @@ class Unit:
                "kl_mean": sum(kl_means) / len(kl_means) if kl_means else None,
                "kl_by_segment": kl_seg, "tokens_by_segment": tok_seg,
                "teacher_mass": [x for x in mass if x is not None],
-               "strict_rewards": rewards, "gradient_norm": norm, **self._common(samples)}
+               "strict_rewards": rewards, "gradient_norm": norm, **self._common(samples),
+               **({"prompt_tokens": len(prompt), "teacher_prompt_tokens": len(teacher_prompt)}
+                  if self.plan.get("record_cost") else {})}
         if name == "rkl_sample_rew":   # design v7 records: |a_t| mean, |A_hat| mean, rewards mixed in the group
             row.update(reward_weight=weight, advantages=advantages,
                        token_advantage_abs_mean=sum(token_adv) / len(token_adv) if token_adv else None,
@@ -439,6 +469,7 @@ class Unit:
                           **({"strict_rewards": [s["score"]["strict"] for s in samples]} if key != "strict" else {}),
                           **({"language_ok": [language_ok(s["score"]) for s in samples]}
                              if key == LANGUAGE_REWARD else {}),
+                          **({"prompt_tokens": len(prompt)} if self.plan.get("record_cost") else {}),
                           **self._common(samples)})
             informative = bool(shaped.any()) if details else len(set(rewards)) > 1
             if informative:
@@ -474,6 +505,32 @@ class Unit:
                 **({"reward": key, "strict_rewards": [s["score"]["strict"] for s in samples]}
                    if key != "strict" else {}),
                 **({"language_ok": [language_ok(s["score"]) for s in samples]} if key == LANGUAGE_REWARD else {})}
+
+
+def fixed_backward(runtime, problem, ids, objective):
+    """Backward pass on stored responses `ids` of one problem: "ce" = -log p of the stored tokens, "fkl" / "rkl_sample"
+    = the OPD objectives on the same tokens (the runtime needs its teacher). Per-response token means, averaged over
+    the responses. Returns (prompt tokens, losses)."""
+    prompt = runtime.student_prompt(problem)
+    if objective == "ce":
+        teacher = [None] * len(ids)
+    else:
+        with runtime.teacher_ready():
+            teacher = [runtime.teacher_logprobs(runtime.teacher_prompt(problem, "T-def"), x)[0] for x in ids]
+    losses = []
+    for x, logq in zip(ids, teacher):
+        if objective == "ce":
+            each = -runtime.student_logprob_and_kl(prompt, x)[0]
+        else:
+            each, _ = runtime.student_objective(prompt, x, logq, objective)
+        (each.mean() / len(ids)).backward()
+        losses.append(float(each.detach().mean()))
+    return len(prompt), losses
+
+
+def loss_tokens(rows):
+    """Response tokens that carried a loss: the student's (OPD) or the stored solutions' (design v21 "fixed")."""
+    return sum(sum(r.get("target_tokens") or r.get("response_tokens") or []) for r in rows)
 
 
 def summarize_updates(rows):

@@ -438,6 +438,9 @@ def build_queue(ctx):
     if cfg.get("v20"):
         from .v20 import experiment as v20_tasks
         out.extend(v20_tasks(ctx, out))
+    if cfg.get("v21"):
+        from .v21 import experiment as v21_tasks
+        out.extend(v21_tasks(ctx, out))
     return out
 
 
@@ -3805,6 +3808,13 @@ def execute(ctx, t):
             q = t["params"]
             special = run_curve if q.get("curve") else run_probe if q.get("probe") else \
                 run_teacher_eval if q.get("role") == "teacher" else run_completion if q.get("completion") else None
+            if q.get("step_probe") or q.get("states"):   # design v21: one-update probe; states of a run on S0
+                from . import v21
+                special = v21.run_step if q.get("step_probe") else v21.run_states
+        elif t["kind"] == "gate" and t["params"].get("match"):   # design v21: states with the same r and accuracy
+            from .v21 import run_match as special
+        elif t["kind"] == "teacher_targets" and t["params"].get("keep"):   # design v21: several verified solutions
+            from .v21 import run_solutions as special
         elif t["kind"] == "select" and t["params"].get("configs"):   # design v15 tuning: best configuration
             special = run_config_select
         run = special or \
@@ -3989,6 +3999,9 @@ def build_plan(ctx, t):
                          for k in range(len(sequence) // h["batch"])]
         plan["composition"] = {u: sum(1 for _, m in sequence if m == u) for u in p["units"]}
         return plan
+    if p["plan"] == "fixed":             # design v21: stored teacher solutions, stopped at the OPD run's loss tokens
+        from .v21 import fixed_plan
+        return fixed_plan(ctx, t, plan)
     if p.get("lr_select"):               # design v7 seed-B runs: the lr picked on S0 by the selection task
         chosen = (ctx.complete(p["lr_select"]) or {}).get("lr")
         if chosen is None:
@@ -4007,6 +4020,11 @@ def build_plan(ctx, t):
         plan["lora"] = p["lora"]
     else:
         plan["start"] = {"task": p["start"], "adapter": start["adapter"], "sha256": start["adapter_sha256"]}
+    if p.get("start_match"):             # design v21: start from the kept adapter the matching task chose
+        from .v21 import matched_state
+        plan["start"] = matched_state(ctx, p["start"], p["start_match"])
+    if p.get("record_cost"):
+        plan["record_cost"] = True
     if p.get("lr") is not None:
         plan["lr"] = p["lr"]
     if p.get("objective") is not None:   # v3 plans carry no key (their plan hashes stay the same)
@@ -4059,6 +4077,10 @@ def build_plan(ctx, t):
         # design v15: "sources" = several finished runs whose GPU-seconds are summed
         plan["gpu_budget"] = (v15_gpu_budget if "sources" in p["gpu_budget"] else v14_gpu_budget)(ctx, p["gpu_budget"])
         updates = plan["gpu_budget"]["max_updates"]
+    elif p.get("token_budget"):          # design v21: OPD that stops at another run's loss tokens
+        from .v21 import token_target
+        plan["token_budget"] = token_target(ctx, p["token_budget"])
+        updates = int(p["updates"])
     else:
         updates = int(p.get("updates") or m["updates"])
     if p.get("config_select"):           # design v15 tuning: the configuration picked on S0 by the selection task
@@ -4089,7 +4111,7 @@ def run_train(ctx, t, out):
         raise RuntimeError(f"{t['id']}: no steps (no verified targets?)")
     p = t["params"]
     extra = {"teacher_frozen": p["teacher_adapter"]} if p.get("teacher_adapter") and p["plan"] == "opd" else {}
-    runtime = ctx.runtime(student=p["student"], teacher=p.get("teacher") if p["plan"] == "opd" else None,
+    runtime = ctx.runtime(student=p["student"], teacher=p.get("teacher") if p["plan"] in ("opd", "fixed") else None,
                           gpus=t["gpus"], lora=p.get("lora"), frozen=p.get("frozen"),
                           thinking=p.get("thinking", False), **extra)
     lease = getattr(ctx, "lease", None)   # a run whose lease was taken over stops before writing COMPLETE.json
@@ -4161,6 +4183,11 @@ def run_eval(ctx, t, out):
         snap = complete["snapshots"][p["snapshot"]]
         load_adapter(snap["adapter"], runtime, sha256=snap["adapter_sha256"])
         complete = dict(complete, final_policy_hash=snap["policy_hash"])
+    elif p.get("start_match"):   # design v21: the kept adapter the matching task chose
+        from .v21 import matched_state
+        snap = matched_state(ctx, p["adapter"], p["start_match"])
+        load_adapter(snap["adapter"], runtime, sha256=snap["sha256"])
+        complete = dict(complete, final_policy_hash=snap["policy_hash"])
     else:
         load_adapter(complete["adapter"], runtime, sha256=complete["adapter_sha256"])
     if p.get("split") == "dev" and p.get("dev_exclude_seeds"):   # design v15 tuning: F/U of its selection seeds
@@ -4173,13 +4200,17 @@ def run_eval(ctx, t, out):
     samples = p["samples"]
     D = p.get("decoding") or {}   # design v15: recommended decoding (temperature, top_p, top_k, own sampling seed)
     dec = {k: D[k] for k in ("temperature", "top_p", "top_k") if D.get(k) is not None}
+    if p.get("prompt_line"):   # design v21: one of the instruction lines of the initial prompt comparison
+        from .v21 import line_text
+        dec["prompt_line"] = line_text(p["prompt_line"], p["unit"])
     summary = evaluate(runtime, problems, role="student", eval_seed=D.get("eval_seed", cfg["eval"]["eval_seed"]),
                        samples=samples,
                        max_new=task_max_new(cfg, "eval", p), out_dir=out, name="eval", executor=ctx.executor,
                        identifier=ctx.identifier, batch_seqs=cfg["runtime"]["sample_batch"],
                        ks=tuple(k for k in (1, 4, 16) if k <= samples),
                        meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"],
-                             "policy_hash": complete["final_policy_hash"], **({"decoding": D} if D else {})},
+                             "policy_hash": complete["final_policy_hash"], **({"decoding": D} if D else {}),
+                             **({"prompt_line": dec["prompt_line"]} if p.get("prompt_line") else {})},
                        **dec)
     c = summary["combined"]
     result = {"acc": c["acc"], "strict_acc": c["strict_acc"], "combined": c, "per_set": summary["per_set"],
