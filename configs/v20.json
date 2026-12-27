@@ -1,0 +1,38 @@
+{
+ "v20": {
+  "design": "configs/prereg-v20.json",
+  "note": "Both training orders (reverse-KL OPD then RLVR, RLVR then reverse-KL OPD) in the MGSM languages that no order experiment covers. Plans, students, teacher and seeds of the v16 confirmation and of v19. Stage-1 runs that an earlier design already trained are reused.",
+  "record": {
+   "snapshot_every": 25,
+   "max_gap_updates": 25
+  },
+  "students": [
+   "Qwen/Qwen3-1.7B",
+   "Qwen/Qwen3-4B"
+  ],
+  "teacher": "Qwen/Qwen3-30B-A3B",
+  "tested_units": [
+   "mgsm-ja",
+   "mgsm-th",
+   "mgsm-ru",
+   "mgsm-fr"
+  ],
+  "measured_units": [
+   "mgsm-sw"
+  ],
+  "seeds": [
+   581,
+   591,
+   601,
+   611,
+   621,
+   631,
+   641,
+   651
+  ],
+  "relay_variant": {
+   "mgsm-th": "+after-rkl_sample+n512",
+   "mgsm-sw": "+after-rkl_sample+n512"
+  }
+ }
+}

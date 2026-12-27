@@ -9,6 +9,7 @@
   v4 | v5 | ... | v15 | v16   registered analyses of designs v4-v16 (v6-v16 --records:
                         intermediate records export + check; v8 --existing: exploratory r of runs that already exist)
   v19 [--records]       registered analysis of design v19 (both training orders: zh, es; OLMo 3 on bn)
+  v20 [--records]       registered analysis of design v20 (both training orders: ja, th, ru, fr, sw)
   v17                   registered order stage of design v17 (both training orders at 768 and 2048 tokens)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
   domains               exploratory: paired differences by task and by domain, what is passed on besides accuracy,
@@ -137,6 +138,10 @@ def main(argv=None):
     v19.add_argument("--out", default=None)
     v19.add_argument("--records", action="store_true",
                      help="only export runs-grid/analysis/v19-records.jsonl and verify it (exit 1 on a problem)")
+    v20 = sub.add_parser("v20", help="design v20: registered analysis (both training orders on ja, th, ru, fr and sw)")
+    v20.add_argument("--out", default=None)
+    v20.add_argument("--records", action="store_true",
+                     help="only export runs-grid/analysis/v20-records.jsonl and verify it (exit 1 on a problem)")
     sub.add_parser("prompts")
     args = parser.parse_args(argv)
 
@@ -434,6 +439,24 @@ def main(argv=None):
             print(path)
             check = result["records"]
         print(f"v19 records: {check['runs']} runs, {check['finished']} finished, {check['missing']} not finished "
+              f"(status missing); file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
+    if args.command == "v20":
+        if not cfg.get("v20"):
+            raise SystemExit("this config has no v20 block (add configs/v20.json)")
+        from .v20 import records, report, write_v20
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v20(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v20 records: {check['runs']} runs, {check['finished']} finished, {check['missing']} not finished "
               f"(status missing); file {check['file']}")
         for problem in check["problems"][:50]:
             print("PROBLEM", problem)
