@@ -36,7 +36,7 @@ from .util import mean, read_json, sha256_file, write_json
 
 VERSION = 2
 NAME = "rescore-v2"
-GRID_DESIGNS = ("v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v19", "v20", "v21", "v22", "v24")
+GRID_DESIGNS = ("v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v19", "v20", "v21", "v22", "v23", "v24")
 PATCHED = ("analysis", "records", "domains", "models", "v17_report", "v21_report") + GRID_DESIGNS
 OPEN = re.compile(r"partial|incomplete|insufficient|no verdict|no test|no data|not finished")
 
@@ -406,7 +406,7 @@ def compare_tests(registered, corrected):
 
 def method_of(task_id):
     """The method and variant in a task id: seeds, units, model sizes and the evaluation's own name left out."""
-    skip = re.compile(r"^(eval.*|curve.*|probe.*|s\d+(-u\d+)?|[\d.]+b(-a3b|-instruct)?|(qwen|olmo).*|mgsm-.*|gsm8k|algebra|"
+    skip = re.compile(r"^(eval.*|curve.*|probe.*|s\d+(-u\d+)?|[\d.]+b(-a3b|-instruct)?|(qwen|olmo|gemma|llama|granite).*|mgsm-.*|gsm8k|algebra|"
                       r"prealgebra|number_theory|counting_and_probability|geometry|mbpp|kc-.*|humaneval|(?!rl)[a-z]{2}|max\d+|"
                       r"u?\d+)$")
     parts = [re.sub(r"-(gsm8k|algebra|prealgebra|number_theory|counting_and_probability|geometry|mbpp|kc-[a-z]+|[a-z]{2})"

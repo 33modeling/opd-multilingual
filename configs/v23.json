@@ -1,0 +1,36 @@
+{
+ "model_settings": {
+  "unsloth/Llama-3.2-3B-Instruct": {"template_from": "unsloth/Llama-3.1-8B-Instruct"},
+  "google/gemma-4-31B-it": {"same_vocabulary": true, "teacher_own_template": true}
+ },
+ "model_revisions": {
+  "google/gemma-4-E4B-it": "4ecc2ba63bcac23ba4a767fc87025b1450f84c9c",
+  "google/gemma-4-31B-it": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+  "unsloth/Llama-3.2-3B-Instruct": "006f5dcd1393c3add266de40994ba96225e9689d",
+  "unsloth/Llama-3.1-8B-Instruct": "4699cc75b550f9c6f3173fb80f4703b62d946aa5",
+  "ibm-granite/granite-4.1-3b": "c0650403e44e78ec0262dab1c90914c65b196c4e",
+  "ibm-granite/granite-4.1-8b": "1504002f650e656a0a3789d99574df12e3e94ed0"
+ },
+ "v23": {
+  "design": "configs/prereg-v23.json",
+  "note": "Both training orders (reverse-KL OPD then RLVR, RLVR then reverse-KL OPD) for six more model pairs on the same nine languages, problems and eight seeds as the finished Qwen3 1.7B and 4B cells (v16, v19, v20). Llama: the 3.2 template writes today's date into every prompt, so the 3.1 template with its fixed date is used for both models. Gemma: E4B and 31B give every id the same token but list a few different merges; the student's token ids are scored, and the 31B teacher reads them after its own template.",
+  "record": {"snapshot_every": 25, "max_gap_updates": 25},
+  "tested_units": ["mgsm-bn", "mgsm-de", "mgsm-zh", "mgsm-es", "mgsm-ja", "mgsm-th", "mgsm-ru", "mgsm-fr"],
+  "measured_units": ["mgsm-sw"],
+  "seeds": [581, 591, 601, 611, 621, 631, 641, 651],
+  "pairs": {
+   "olmo3-7b": {"student": "allenai/Olmo-3-7B-Instruct", "teacher": "allenai/Olmo-3.1-32B-Instruct", "setup": true},
+   "gemma4-e4b": {"student": "google/gemma-4-E4B-it", "teacher": "google/gemma-4-31B-it", "setup": true},
+   "llama3-3b": {"student": "unsloth/Llama-3.2-3B-Instruct", "teacher": "unsloth/Llama-3.1-8B-Instruct", "setup": true},
+   "qwen2.5-1.5b": {"student": "Qwen/Qwen2.5-1.5B-Instruct", "teacher": "Qwen/Qwen2.5-7B-Instruct", "setup": true},
+   "granite4-3b": {"student": "ibm-granite/granite-4.1-3b", "teacher": "ibm-granite/granite-4.1-8b", "setup": true},
+   "qwen3-8b": {"student": "Qwen/Qwen3-8B", "teacher": "Qwen/Qwen3-30B-A3B", "setup": false}
+  },
+  "known_pairs": {
+   "qwen3-1.7b": {"student": "Qwen/Qwen3-1.7B", "teacher": "Qwen/Qwen3-30B-A3B"},
+   "qwen3-4b": {"student": "Qwen/Qwen3-4B", "teacher": "Qwen/Qwen3-30B-A3B"}
+  },
+  "relay_variant": {"mgsm-th": "+after-rkl_sample+n512", "mgsm-sw": "+after-rkl_sample+n512"},
+  "long": {"units": ["mgsm-bn", "mgsm-th"], "points": ["rkl>rl", "rl>rkl"], "max_new": 2048}
+ }
+}

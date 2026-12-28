@@ -166,6 +166,14 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v22-opd", "v22 teachers, OPD, RL", "tasks (training + its evaluations)"),
           ("v22-algorithm", "v22 GRPO and RLOO", "tasks (training + its evaluations)"),
           ("v22-adapters", "v22 adapters", "tasks (training + its evaluations)"),
+          ("v23-setup", "v23 teachers and SFT", "tasks (teacher targets and evaluations, SFT starts)"),
+          ("v23-olmo3-7b", "v23 OLMo 3 7B", "tasks (training + its evaluation)"),
+          ("v23-gemma4-e4b", "v23 Gemma 4 E4B", "tasks (training + its evaluation)"),
+          ("v23-llama3-3b", "v23 Llama 3.2 3B", "tasks (training + its evaluation)"),
+          ("v23-qwen2.5-1.5b", "v23 Qwen2.5 1.5B", "tasks (training + its evaluation)"),
+          ("v23-granite4-3b", "v23 Granite 4.1 3B", "tasks (training + its evaluation)"),
+          ("v23-qwen3-8b", "v23 Qwen3 8B", "tasks (training + its evaluation)"),
+          ("v23-long", "v23 2048-token evals", "evaluations"),
           ("v18", "v18 language selection", "conditions"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}

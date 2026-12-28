@@ -46,9 +46,9 @@ def length_group(unit):
 
 
 def model_size(name):
-    """Parameter count in billions read from a Qwen model name ("Qwen/Qwen3-30B-A3B" -> 30.0, "...-0.6B" -> 0.6)."""
+    """Parameter count in billions read from a model name ("Qwen/Qwen3-30B-A3B" -> 30.0, "...-0.6B" -> 0.6)."""
     import re
-    match = re.search(r"-(\d+(?:\.\d+)?)B(?:-|$)", name.split("/")[-1])
+    match = re.search(r"-E?(\d+(?:\.\d+)?)B(?:-|$)", name.split("/")[-1], re.IGNORECASE)
     if not match:
         raise ValueError(f"no size in model name {name}")
     return float(match.group(1))

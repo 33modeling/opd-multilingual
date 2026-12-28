@@ -51,6 +51,45 @@ def truncate_logits(logits, top_k=None, top_p=None):
     return out
 
 
+def same_vocabulary(a, b):
+    """Design v23: the two tokenizers give every id the same token (their merge lists may still differ)."""
+    special = lambda t: {i: (str(x), x.special) for i, x in t.added_tokens_decoder.items()}  # noqa: E731
+    return a.get_vocab() == b.get_vocab() and special(a) == special(b)
+
+
+def text_config(network):
+    c = network.config
+    return c.get_text_config() if hasattr(c, "get_text_config") else c
+
+
+def drop_towers(network):
+    """Design v23: only text is used, so the image and audio parts of a multimodal checkpoint are removed (they hold
+    memory, and their attention has q_proj / v_proj modules that the adapter would wrap)."""
+    base = getattr(network, network.base_model_prefix, None)
+    for name in ("vision_tower", "audio_tower", "embed_vision", "embed_audio"):
+        if getattr(base, name, None) is not None:
+            setattr(base, name, None)
+
+
+def output_rule(network):
+    """Design v23: (divisor, cap) that a model family applies to its logits after the output matrix (Granite
+    logits_scaling, Gemma final_logit_softcapping); None for the families without one."""
+    c = text_config(network)
+    divisor, cap = getattr(c, "logits_scaling", None), getattr(c, "final_logit_softcapping", None)
+    return None if divisor in (None, 1, 1.0) and cap is None else (divisor or 1., cap)
+
+
+def output_logits(h, weight, bias, rule=None):
+    logits = F.linear(h, weight, bias)
+    if rule is not None:
+        divisor, cap = rule
+        if divisor != 1:
+            logits = logits / divisor
+        if cap is not None:
+            logits = torch.tanh(logits / cap) * cap
+    return logits.float()
+
+
 class Runtime:
     def __init__(self, models, settings, *, adapter_seed, load_teacher=True, load_student=True, gpus=1, frozen=None,
                  teacher_frozen=None, teacher_routes=None):
@@ -86,10 +125,12 @@ class Runtime:
         self.teacher_device = torch.device("cuda", (self.device.index or 0) + 1) if two else self.device
         self.offload = bool(settings.get("teacher_offload", True)) and self.device.type == "cuda" and not two
         self.student = None
+        self.teacher_template = None   # design v23: the teacher's own chat template, when it differs in format
         self.adapter_seed = adapter_seed
         if load_student:
             self.student = AutoModelForCausalLM.from_pretrained(models["student"], local_files_only=local, dtype=dtype,
                                                                 revision=rev(models["student"]))
+            drop_towers(self.student)
             self.student.to(self.device).eval()
             lora_cfg = settings["lora"]
             if frozen is not None:
@@ -102,10 +143,14 @@ class Runtime:
         self.teacher = None
         if load_teacher:
             other = AutoTokenizer.from_pretrained(models["teacher"], local_files_only=local, revision=rev(models["teacher"]))
-            if tokenizer_fingerprint(other) != tokenizer_fingerprint(self.tokenizer):
+            if tokenizer_fingerprint(other) != tokenizer_fingerprint(self.tokenizer) and not (
+                    models.get("same_vocabulary") and same_vocabulary(other, self.tokenizer)):
                 raise ValueError("teacher and student tokenizers differ; full-vocabulary OPD needs a shared tokenizer")
             self.teacher = AutoModelForCausalLM.from_pretrained(models["teacher"], local_files_only=local, dtype=dtype,
                                                                  revision=rev(models["teacher"]))
+            drop_towers(self.teacher)
+            if models.get("teacher_own_template"):
+                self.teacher_template = other.chat_template
             if teacher_routes:
                 self.teacher_routes, self.teacher_route = teacher_routes, next(iter(teacher_routes))
                 teacher_frozen = teacher_routes[self.teacher_route]
@@ -130,9 +175,10 @@ class Runtime:
         self._teacher_depth = 0  # nested teacher_ready() calls move the teacher only once
 
     # ------------------------------------------------------------ prompts
-    def render(self, messages):
+    def render(self, messages, template=None):
         text = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
-                                                  enable_thinking=bool(self.thinking))
+                                                  enable_thinking=bool(self.thinking),
+                                                  **({"chat_template": template} if template else {}))
         return self.tokenizer.encode(text, add_special_tokens=False)
 
     def student_prompt(self, problem, extra_line=None):
@@ -143,7 +189,8 @@ class Runtime:
         return self.render(messages)
 
     def teacher_prompt(self, problem, condition):
-        return self.render(teacher_messages(problem, condition))
+        return self.render(teacher_messages(problem, condition),
+                           **({"template": self.teacher_template} if self.teacher_template else {}))
 
     def decode(self, ids):
         return self.tokenizer.decode(ids, skip_special_tokens=True)
@@ -333,9 +380,10 @@ class Runtime:
         with self.teacher_ready() as teacher:
             states = self.hidden(teacher, prompt_ids, response_ids)
             weight, bias = self._head(teacher)
+            rule = output_rule(teacher)
             chunks = []
             for s in range(0, states.shape[0], self.chunk):
-                logits = F.linear(states[s:s + self.chunk], weight, bias).float()
+                logits = output_logits(states[s:s + self.chunk], weight, bias, rule)
                 chunks.append(logits.log_softmax(-1).cpu())
             del states
         logq = torch.cat(chunks)
@@ -390,17 +438,18 @@ class Runtime:
         activation checkpointing."""
         states = self.hidden(self.student, prompt_ids, response_ids)
         weight, bias = self._head(self.student)
+        rule = output_rule(self.student)
         tokens = torch.tensor(list(response_ids), device=self.device)
         logps, kls = [], []
         for s in range(0, states.shape[0], self.chunk):
             h = states[s:s + self.chunk]
             t = tokens[s:s + self.chunk]
             if teacher_logq is None:
-                logps.append(checkpoint(_logp_chunk, h, weight, bias, t, use_reentrant=False))
+                logps.append(checkpoint(_logp_chunk, h, weight, bias, t, rule, use_reentrant=False))
             else:
                 q = teacher_logq[s:s + self.chunk].to(self.device)
                 lp, kl = checkpoint(_logp_rkl_chunk if reverse else _logp_kl_chunk, h, weight, bias, t, q,
-                                    use_reentrant=False)
+                                    rule, use_reentrant=False)
                 logps.append(lp)
                 kls.append(kl)
         return torch.cat(logps), (torch.cat(kls) if kls else None)
@@ -409,25 +458,26 @@ class Runtime:
     def sequence_logprob(self, network, prompt_ids, response_ids):
         states = self.hidden(network, prompt_ids, response_ids)
         weight, bias = self._head(network)
+        rule = output_rule(network)
         tokens = torch.tensor(list(response_ids), device=states.device)
-        return torch.cat([_logp_chunk(states[s:s + self.chunk], weight, bias, tokens[s:s + self.chunk])
+        return torch.cat([_logp_chunk(states[s:s + self.chunk], weight, bias, tokens[s:s + self.chunk], rule)
                           for s in range(0, states.shape[0], self.chunk)]).cpu()
 
 
-def _logp_chunk(h, weight, bias, tokens):
-    logp = F.linear(h, weight, bias).float().log_softmax(-1)
+def _logp_chunk(h, weight, bias, tokens, rule=None):
+    logp = output_logits(h, weight, bias, rule).log_softmax(-1)
     return logp.gather(1, tokens[:, None]).squeeze(1)
 
 
-def _logp_kl_chunk(h, weight, bias, tokens, logq):
-    logp = F.linear(h, weight, bias).float().log_softmax(-1)
+def _logp_kl_chunk(h, weight, bias, tokens, logq, rule=None):
+    logp = output_logits(h, weight, bias, rule).log_softmax(-1)
     width = min(logp.shape[-1], logq.shape[-1])
     kl = (logq[:, :width].exp() * (logq[:, :width] - logp[:, :width])).sum(-1)
     return logp.gather(1, tokens[:, None]).squeeze(1), kl
 
 
-def _logp_rkl_chunk(h, weight, bias, tokens, logq):
-    logp = F.linear(h, weight, bias).float().log_softmax(-1)
+def _logp_rkl_chunk(h, weight, bias, tokens, logq, rule=None):
+    logp = output_logits(h, weight, bias, rule).log_softmax(-1)
     width = min(logp.shape[-1], logq.shape[-1])
     if logp.shape[-1] > width:   # student rows beyond the teacher vocabulary (padding ids): renormalise over the
         lp = logp[:, :width].log_softmax(-1)   # shared part so p is a distribution on the teacher's support
@@ -443,12 +493,18 @@ def kv_batch_cap(network, device, tokens, batch_seqs, *, share=0.6):
     import torch
     if device.type != "cuda":
         return batch_seqs
-    c = network.config
+    c = text_config(network)
     layers = getattr(c, "num_hidden_layers", 0)
     heads = getattr(c, "num_key_value_heads", None) or getattr(c, "num_attention_heads", 0)
     dim = getattr(c, "head_dim", None) or c.hidden_size // c.num_attention_heads
-    per_seq = 2 * layers * heads * dim * 2 * tokens   # K and V, bf16
+    width = layers * heads * dim
+    if getattr(c, "global_head_dim", None):   # Gemma 4: other heads in the full layers, the last layers keep no cache
+        full = (getattr(c, "num_global_key_value_heads", None) or heads) if getattr(c, "attention_k_eq_v", False) else heads
+        own = c.layer_types[:layers - (getattr(c, "num_kv_shared_layers", None) or 0)]
+        width = sum(full * c.global_head_dim if k == "full_attention" else heads * dim for k in own)
+    per_seq = 2 * width * 2 * tokens   # K and V, bf16
     if per_seq <= 0:
         return batch_seqs
     free, _ = torch.cuda.mem_get_info(device)
+    free += torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)   # kept from the batch before
     return max(1, min(batch_seqs, int(share * free / per_seq)))

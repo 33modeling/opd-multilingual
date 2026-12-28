@@ -31,7 +31,7 @@ User rule (2026-12-28): every push records the state of the experiments, so that
 ## 1. What is being run
 
 **Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
-development (designs v3 to v16, the order stage of v17, the 48 v18 tasks, v19 to v22 and v24 share this queue) and the one whose `status` you watch.
+development (designs v3 to v16, the order stage of v17, the 48 v18 tasks, v19 to v24 share this queue) and the one whose `status` you watch.
 
 Abbreviations, once:
 - **SFT**: supervised fine-tuning on teacher-written target answers. The "handoff SFT" gives every student one common
@@ -110,6 +110,9 @@ Bengali. The answer-only runs of the same cells are finished runs of earlier des
 v22 (`v22-*`, 2,168 tasks after v24) trains one Qwen3 1.7B student on eight languages at once: OPD from one, group or
 language teachers (Qwen3 8B after RLVR), GRPO against RLOO, one shared adapter against one per language group. One
 teacher model stays loaded and its frozen adapter changes with the language of the question. See [v22](docs/v22.md).
+v23 (`v23-*`, 4,405 tasks after v22) runs both orders with six more model pairs (OLMo 3 7B, Gemma 4 E4B, Llama 3.2 3B,
+Qwen2.5 1.5B, Granite 4.1 3B, Qwen3 8B) on the nine languages and eight seeds that Qwen3 1.7B and 4B finished. New models
+download on demand (about 130 GB). OPD of OLMo, Gemma and Qwen3 8B needs two GPUs. See [v23](docs/v23.md).
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
 (`grid.json`, `v4.json` ... `v24.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
@@ -478,6 +481,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | design v21 | `src/opdgrid/v21.py` (tasks, runners), `v21_report.py` (analysis), `configs/v21.json`, `configs/prereg-v21.json` | `tests_grid/test_v21.py` |
 | design v24 | `src/opdgrid/v24.py`, `configs/v24.json`, `configs/prereg-v24.json` | `tests_grid/test_v24.py` |
 | design v22 | `src/opdgrid/v22.py`, `configs/v22.json`, `configs/prereg-v22.json` | `tests_grid/test_v22.py` |
+| design v23 | `src/opdgrid/v23.py`, `configs/v23.json`, `configs/prereg-v23.json` | `tests_grid/test_v23.py` (also the logits rule, templates and vocabulary check of `runtime.py`) |
 | designs v15 to v17 | the same, `v17_report.py` | `tests_grid/test_v15.py`, `test_v15_fixes.py`, `test_v16.py`, `test_v17.py` |
 | corrected scorers, second scoring | `src/opdgrid/rescore.py`, `src/opdgrid/tasks/*_v2.py` (all three studies); the registered `mc_scoring.py`, `mgsm_scoring.py`, `codeexec.py` and their copies are never changed | `tests_grid/test_rescore.py` |
 | frozen worker, closed terminal | `lease.py` (`Lease.check`), `scripts/grid/run.sh` (`follow`, `running_pid`) | `tests_grid/test_rescore.py` |

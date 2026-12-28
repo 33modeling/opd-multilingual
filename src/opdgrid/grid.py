@@ -95,7 +95,7 @@ def tag(model):
     """Short directory tag of a model: "Qwen/Qwen3-30B-A3B" -> "30b-a3b", "Qwen/Qwen3-0.6B" -> "0.6b"; another model
     family keeps its family name (design v9: "allenai/Olmo-3-7B-Instruct" -> "olmo-3-7b-instruct")."""
     name = model.split("/")[-1]
-    if name.lower().startswith("olmo"):
+    if name.lower().startswith(("olmo", "gemma", "llama", "granite")):
         return name.lower()
     return name.split("-", 1)[1].lower()
 
@@ -256,6 +256,9 @@ class Context:
                 models["template_from"] = template_from
             if stop:
                 models["stop_tokens"] = stop
+            for key_ in ("same_vocabulary", "teacher_own_template"):   # design v23 (Gemma 4), set on the teacher
+                if teacher and student and (ms.get(teacher) or {}).get(key_):
+                    models[key_] = True
             settings = dict(self.cfg["runtime"], lora=lora) if lora else self.cfg["runtime"]
             frozen_state = None if frozen is None else self.frozen_adapter(frozen)
             extra = {} if teacher_frozen is None else {"teacher_frozen": self.frozen_adapter(teacher_frozen)}
@@ -453,6 +456,9 @@ def build_queue(ctx):
     if cfg.get("v22"):
         from .v22 import experiment as v22_tasks
         out.extend(v22_tasks(ctx, out))
+    if cfg.get("v23"):
+        from .v23 import experiment as v23_tasks
+        out.extend(v23_tasks(ctx, out))
     return out
 
 
