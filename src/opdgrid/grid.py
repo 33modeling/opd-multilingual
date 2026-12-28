@@ -204,15 +204,19 @@ class Context:
         return cache[id]
 
     def runtime(self, *, student=None, teacher=None, gpus=1, lora=None, frozen=None, thinking=False,
-                teacher_frozen=None):
+                teacher_frozen=None, teacher_routes=None):
         """lora: adapter settings replacing runtime.lora (design v4 capacity arms); frozen: id of a finished train
         task whose adapter (runtime.lora shape) stays frozen under the new adapter. thinking (design v11): prompts
         rendered with enable_thinking=True; not part of the cache key, so it is set on the runtime at every call
         (a task that does not ask for it gets a runtime with thinking off, whatever the task before it used).
         teacher_frozen (design v15): id of a finished train task whose adapter (runtime.lora shape) is attached,
-        frozen, to the teacher (the domain teacher); None = the base teacher (every earlier design)."""
+        frozen, to the teacher (the domain teacher); None = the base teacher (every earlier design).
+        teacher_routes (design v22): ids of finished train tasks whose adapters the one teacher model carries in turn
+        (Runtime.route_teacher picks one before each scoring pass)."""
         key = (student, teacher, gpus, json.dumps(lora, sort_keys=True), frozen) if teacher_frozen is None \
             else (student, teacher, gpus, json.dumps(lora, sort_keys=True), frozen, teacher_frozen)
+        if teacher_routes:
+            key = (*key, "routes", *sorted(teacher_routes))
         if key not in self._runtime:
             from .runtime import Runtime
             self._runtime.clear()
@@ -255,6 +259,8 @@ class Context:
             settings = dict(self.cfg["runtime"], lora=lora) if lora else self.cfg["runtime"]
             frozen_state = None if frozen is None else self.frozen_adapter(frozen)
             extra = {} if teacher_frozen is None else {"teacher_frozen": self.frozen_adapter(teacher_frozen)}
+            if teacher_routes:
+                extra = {"teacher_routes": {x: self.frozen_adapter(x) for x in sorted(teacher_routes)}}
             self._runtime[key] = Runtime(models, settings, adapter_seed=stable_seed(0, "adapter"),
                                          load_student=student is not None, load_teacher=teacher is not None, gpus=gpus,
                                          frozen=frozen_state, **extra)
@@ -441,6 +447,9 @@ def build_queue(ctx):
     if cfg.get("v21"):
         from .v21 import experiment as v21_tasks
         out.extend(v21_tasks(ctx, out))
+    if cfg.get("v22"):
+        from .v22 import experiment as v22_tasks
+        out.extend(v22_tasks(ctx, out))
     return out
 
 
@@ -4015,6 +4024,11 @@ def build_plan(ctx, t):
         start = ctx.complete(p["start"])
     if start is None and p.get("from_base"):
         pass
+    elif p.get("frozen") and p["frozen"] != p["start"]:   # design v22: second stage of a run with a frozen handoff
+        below = ctx.complete(p["frozen"])
+        plan["frozen"] = {"task": p["frozen"], "adapter": below["adapter"], "sha256": below["adapter_sha256"]}
+        plan["lora"] = p["lora"]
+        plan["start"] = {"task": p["start"], "adapter": start["adapter"], "sha256": start["adapter_sha256"]}
     elif p.get("frozen"):   # v4 capacity arm: the handoff adapter is frozen in the model, the new adapter starts at B = 0
         plan["frozen"] = {"task": p["frozen"], "adapter": start["adapter"], "sha256": start["adapter_sha256"]}
         plan["lora"] = p["lora"]
@@ -4044,7 +4058,10 @@ def build_plan(ctx, t):
             if (not script_language_unit(p["unit"]) or p.get("rollout_max_new") != 2048
                     or p.get("rollout_samples", tr["rl"]["samples"]) != 4):
                 raise ValueError("v17 needs a script-based MGSM unit, four samples and cap 2048")
-        if p["reward"] == "strict+lang" and not script_language_unit(p["unit"]):   # design v16
+        if p["reward"] == "strict+lang" and p.get("language_id"):   # design v22: Latin units by sentence identification
+            if any(not u.startswith("mgsm-") for u in p.get("units") or [p["unit"]]):
+                raise ValueError(f"{t['id']}: reward 'strict+lang' needs MGSM units")
+        elif p["reward"] == "strict+lang" and not script_language_unit(p["unit"]):   # design v16
             raise ValueError(f"{t['id']}: reward 'strict+lang' needs an MGSM unit whose language measure is the "
                              f"script rule (no language-identifier model at training time); {p['unit']} is not one")
         plan["reward"] = p["reward"]
@@ -4054,6 +4071,17 @@ def build_plan(ctx, t):
             raise RuntimeError(f"{p['teacher_adapter']} is not complete")
         plan["teacher_adapter"] = {"task": p["teacher_adapter"], "adapter": done["adapter"],
                                    "sha256": done["adapter_sha256"]}
+    if p.get("teacher_routes"):          # design v22: another frozen teacher adapter for each language
+        plan["teacher_routes"] = {}
+        for u, id in p["teacher_routes"].items():
+            done = ctx.complete(id)
+            if done is None:
+                raise RuntimeError(f"{id} is not complete")
+            plan["teacher_routes"][u] = {"task": id, "adapter": done["adapter"], "sha256": done["adapter_sha256"]}
+    if p.get("advantage"):               # design v22: RLOO instead of GRPO advantages
+        if p["plan"] != "rl" or p["advantage"] != "rloo":
+            raise ValueError(f"{t['id']}: advantage {p['advantage']!r} (RLVR runs only; rloo)")
+        plan["advantage"] = p["advantage"]
     if p.get("relay"):                   # design v12: second stage, started from a finished run's final adapter
         if not Path(start["adapter"]).exists():
             raise RuntimeError(f"{t['id']}: the final adapter of stage 1 ({p['start']}) is not on disk "
@@ -4091,6 +4119,10 @@ def build_plan(ctx, t):
         plan["rollout"]["samples"] = int(chosen["samples"])
         plan["config_select"] = {"task": p["config_select"], **chosen}
         updates = int(p["budget_responses"]) // int(chosen["samples"])
+    if p.get("units"):                   # design v22: one run over several languages
+        from .v22 import mixed_steps
+        plan["steps"] = mixed_steps(cfg, p, {u: ctx.stage2_order(seed, u) for u in p["units"]}, updates, method)
+        return plan
     order = ctx.stage2_order(seed, p["unit"])
     # design v12: a second stage goes over the same items as the next pass (cycle_offset 1: other rollout seeds
     # than the first pass); tasks of v3-v11 carry no such key
@@ -4111,6 +4143,8 @@ def run_train(ctx, t, out):
         raise RuntimeError(f"{t['id']}: no steps (no verified targets?)")
     p = t["params"]
     extra = {"teacher_frozen": p["teacher_adapter"]} if p.get("teacher_adapter") and p["plan"] == "opd" else {}
+    if p.get("teacher_routes"):
+        extra["teacher_routes"] = sorted(set(p["teacher_routes"].values()))
     runtime = ctx.runtime(student=p["student"], teacher=p.get("teacher") if p["plan"] in ("opd", "fixed") else None,
                           gpus=t["gpus"], lora=p.get("lora"), frozen=p.get("frozen"),
                           thinking=p.get("thinking", False), **extra)

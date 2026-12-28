@@ -72,6 +72,22 @@ def attach_frozen(model, state, *, rank, alpha):
     return len(paths)
 
 
+def set_frozen(model, state, *, rank, alpha):
+    """Replace the frozen adapter attach_frozen() put on the model by another one of the same modules and shape."""
+    modules = {n: m for n, m in model.named_modules() if isinstance(m, FrozenLoRA)}
+    if {k.rsplit(".lora_", 1)[0] for k in state} != set(modules):
+        raise ValueError("the frozen adapters cover different modules")
+    with torch.no_grad():
+        for name, module in modules.items():
+            for side, key in (("frozen_A", ".lora_A"), ("frozen_B", ".lora_B")):
+                buffer = getattr(module, side)
+                if buffer.shape != state[name + key].shape:
+                    raise ValueError(f"{name}: the frozen adapters have different shapes")
+                # a new tensor: the present buffer can share its memory with the stored state of another adapter
+                setattr(module, side, state[name + key].detach().to(buffer, copy=True))
+            module.scale = float(alpha / rank)
+
+
 def inject(model, *, targets=("q_proj", "v_proj"), rank=4, alpha=8, seed=0):
     """Replace every nn.Linear (or FrozenLoRA) whose attribute name is in targets; freeze everything else.
     Returns {name: param}."""

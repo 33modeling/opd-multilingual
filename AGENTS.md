@@ -10,7 +10,7 @@ When something you see is not described here, stop and report it to the human in
 ## 1. What is being run
 
 **Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
-development (designs v3 to v16, the order stage of v17, the 48 v18 tasks and v19 to v21 share this queue) and the one whose `status` you watch.
+development (designs v3 to v16, the order stage of v17, the 48 v18 tasks and v19 to v22 share this queue) and the one whose `status` you watch.
 
 Abbreviations, once:
 - **SFT**: supervised fine-tuning on teacher-written target answers. The "handoff SFT" gives every student one common
@@ -83,9 +83,12 @@ instructions and limits, reward rules, 2,048 responses and the same method twice
 pair of states lies within 1 point: this is a result, not a failure. `report` writes two blinded sheets for human
 judgement to `runs-grid/analysis/v21-judge/`; people fill `sheet-1.csv` and `sheet-2.csv`, an agent never does. See
 [v21](docs/v21.md).
+v22 (`v22-*`, 2,168 tasks after v21) trains one Qwen3 1.7B student on eight languages at once: OPD from one, group or
+language teachers (Qwen3 8B after RLVR), GRPO against RLOO, one shared adapter against one per language group. One
+teacher model stays loaded and its frozen adapter changes with the language of the question. See [v22](docs/v22.md).
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
-(`grid.json`, `v4.json` ... `v21.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
+(`grid.json`, `v4.json` ... `v22.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
 points; secondary: strict pass@1 and pass@16. A status screen is not a result. Smoke outputs are not results.
 
 Other experiment families in this checkout (earlier studies, kept unchanged to reproduce earlier results):
@@ -449,6 +452,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | design v19 | `src/opdgrid/v19.py`, `configs/v19.json`, `configs/prereg-v19.json` | `tests_grid/test_v19.py` |
 | design v20 | `src/opdgrid/v20.py`, `configs/v20.json`, `configs/prereg-v20.json` | `tests_grid/test_v20.py` |
 | design v21 | `src/opdgrid/v21.py` (tasks, runners), `v21_report.py` (analysis), `configs/v21.json`, `configs/prereg-v21.json` | `tests_grid/test_v21.py` |
+| design v22 | `src/opdgrid/v22.py`, `configs/v22.json`, `configs/prereg-v22.json` | `tests_grid/test_v22.py` |
 | designs v15 to v17 | the same, `v17_report.py` | `tests_grid/test_v15.py`, `test_v15_fixes.py`, `test_v16.py`, `test_v17.py` |
 | corrected scorers, second scoring | `src/opdgrid/rescore.py`, `src/opdgrid/tasks/*_v2.py` (all three studies); the registered `mc_scoring.py`, `mgsm_scoring.py`, `codeexec.py` and their copies are never changed | `tests_grid/test_rescore.py` |
 | frozen worker, closed terminal | `lease.py` (`Lease.check`), `scripts/grid/run.sh` (`follow`, `running_pid`) | `tests_grid/test_rescore.py` |

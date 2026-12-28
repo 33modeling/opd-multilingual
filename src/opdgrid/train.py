@@ -38,6 +38,9 @@ reward 1 only when the response is strict-correct and its reasoning is in the qu
 the response's own r, the measure the evaluation reports, is at least 0.5). The update row and every try store the
 strict scores ("strict_rewards") and the language condition of each response ("language_ok") next to the reward.
 
+Design v22: a run may cycle through several languages, plan["teacher_routes"] = {unit: adapter of the teacher for it},
+and plan["advantage"] = "rloo" replaces the GRPO advantages.
+
 Design v21: method "fixed" trains on stored teacher solutions of one problem per update (sampled-token cross-entropy
 or forward KL to the teacher on the same tokens; loss = the mean over the solutions of their per-token means, as in
 opd_step); plan["token_budget"] = {"target_tokens", "source"} stops a run before the next update once the tokens that
@@ -67,6 +70,12 @@ CONVENTION_SEGMENTS = ("answer", "boxed", "fence", "doc")
 def grpo_advantages(rewards):
     values = torch.as_tensor(rewards, dtype=torch.float32)
     return (values - values.mean()) / (values.std() + 1e-4)
+
+
+def rloo_advantages(rewards):
+    """Design v22: r minus the mean reward of the other responses of the group (no division by the SD)."""
+    values = torch.as_tensor(rewards, dtype=torch.float32)
+    return (values - values.mean()) * len(values) / (len(values) - 1)
 
 
 REWARDS = ("strict", "lenient", "random", "strict+lang", *V17_REWARDS)
@@ -385,6 +394,9 @@ class Unit:
         teacher_prompt = runtime.teacher_prompt(problem, condition)
         first = int(self.plan.get("segment_first", 16))
         unit = problem["unit"]
+        route = (self.plan.get("teacher_routes") or {}).get(unit)   # design v22: this language's teacher adapter
+        if self.plan.get("teacher_routes"):
+            runtime.route_teacher(route["task"])
         with runtime.teacher_ready():  # one device move for the 4 teacher passes
             teacher = [runtime.teacher_logprobs(teacher_prompt, s["response_ids"], unit=unit)
                        if s["response_ids"] else (None, []) for s in samples]
@@ -425,6 +437,7 @@ class Unit:
                "kl_by_segment": kl_seg, "tokens_by_segment": tok_seg,
                "teacher_mass": [x for x in mass if x is not None],
                "strict_rewards": rewards, "gradient_norm": norm, **self._common(samples),
+               **({"teacher_adapter": route["task"]} if route else {}),
                **({"prompt_tokens": len(prompt), "teacher_prompt_tokens": len(teacher_prompt)}
                   if self.plan.get("record_cost") else {})}
         if name == "rkl_sample_rew":   # design v7 records: |a_t| mean, |A_hat| mean, rewards mixed in the group
@@ -474,7 +487,8 @@ class Unit:
             informative = bool(shaped.any()) if details else len(set(rewards)) > 1
             if informative:
                 break
-        advantages = shaped if details else grpo_advantages(rewards)
+        advantages = shaped if details else rloo_advantages(rewards) if self.plan.get("advantage") == "rloo" else \
+            grpo_advantages(rewards)
         optimizer.zero_grad(set_to_none=True)
         runtime.student.train()
         losses = []

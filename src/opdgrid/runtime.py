@@ -53,11 +53,12 @@ def truncate_logits(logits, top_k=None, top_p=None):
 
 class Runtime:
     def __init__(self, models, settings, *, adapter_seed, load_teacher=True, load_student=True, gpus=1, frozen=None,
-                 teacher_frozen=None):
+                 teacher_frozen=None, teacher_routes=None):
         """frozen: {"state": adapter state, "rank", "alpha"} of an earlier adapter kept frozen under the new one
         (design v4 capacity arms start from the handoff adapter; see lora.FrozenLoRA). teacher_frozen (design v15):
         the same for the teacher, whose base Linears get that adapter as frozen float32 buffers (the domain teacher);
-        None = the base teacher."""
+        None = the base teacher. teacher_routes (design v22): {task id: the same dictionary} of several such adapters;
+        the teacher carries one at a time and route_teacher(id) changes it."""
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         self.models, self.settings = models, settings
@@ -105,6 +106,9 @@ class Runtime:
                 raise ValueError("teacher and student tokenizers differ; full-vocabulary OPD needs a shared tokenizer")
             self.teacher = AutoModelForCausalLM.from_pretrained(models["teacher"], local_files_only=local, dtype=dtype,
                                                                  revision=rev(models["teacher"]))
+            if teacher_routes:
+                self.teacher_routes, self.teacher_route = teacher_routes, next(iter(teacher_routes))
+                teacher_frozen = teacher_routes[self.teacher_route]
             if teacher_frozen is not None:
                 lora.attach_frozen(self.teacher, teacher_frozen["state"], rank=teacher_frozen["rank"],
                                    alpha=teacher_frozen["alpha"])
@@ -165,6 +169,15 @@ class Runtime:
             if self.offload and outer:
                 self.teacher.to("cpu")
                 torch.cuda.empty_cache()
+
+    def route_teacher(self, id):
+        """Design v22: put the adapter of training run `id` on the teacher (nothing to do when it carries it)."""
+        if id not in self.teacher_routes:
+            raise ValueError(f"{id}: not one of the teacher adapters of this runtime")
+        if id != self.teacher_route:
+            route = self.teacher_routes[id]
+            lora.set_frozen(self.teacher, route["state"], rank=route["rank"], alpha=route["alpha"])
+            self.teacher_route = id
 
     @contextmanager
     def initial_student(self):

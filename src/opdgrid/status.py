@@ -157,6 +157,11 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v21-cost", "v21 same method twice", "tasks (training + its evaluation)"),
           ("v21-credit", "v21 reward rules", "tasks (training + its evaluations)"),
           ("v21-prompt", "v21 prompts, limits", "evaluations"),
+          ("v22-start", "v22 starts", "evaluations"),
+          ("v22-teacher", "v22 language teachers", "tasks (training + its evaluations)"),
+          ("v22-opd", "v22 teachers, OPD, RL", "tasks (training + its evaluations)"),
+          ("v22-algorithm", "v22 GRPO and RLOO", "tasks (training + its evaluations)"),
+          ("v22-adapters", "v22 adapters", "tasks (training + its evaluations)"),
           ("v18", "v18 language selection", "conditions"))
 BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}

@@ -1,0 +1,29 @@
+{"v22": {
+ "design": "configs/prereg-v22.json",
+ "note": "One student trained on eight languages: who teaches it (one teacher, one per language group, one per language), which policy gradient follows, and one shared adapter or one per language group (docs/v22.md).",
+ "students": ["Qwen/Qwen3-1.7B"],
+ "teacher": "Qwen/Qwen3-8B",
+ "seeds": [581, 591, 601, 611, 621, 631, 641, 651],
+ "groups": {
+  "germanic": ["mgsm-en", "mgsm-de"],
+  "romance": ["mgsm-es", "mgsm-fr"],
+  "han": ["mgsm-zh", "mgsm-ja"],
+  "brahmic": ["mgsm-bn", "mgsm-th"]
+ },
+ "groups_note": "germanic and romance are branches of one family; han and brahmic share or descend from a script and are not families",
+ "mismatched": {
+  "m1": ["mgsm-en", "mgsm-zh"],
+  "m2": ["mgsm-de", "mgsm-bn"],
+  "m3": ["mgsm-es", "mgsm-th"],
+  "m4": ["mgsm-fr", "mgsm-ja"]
+ },
+ "other_units": ["gsm8k", "mbpp", "kc-algorithm"],
+ "code_units": ["mbpp", "kc-algorithm"],
+ "other_route": "germanic",
+ "teacher_updates_per_language": 128,
+ "student_updates_per_language": 32,
+ "shared_lora": {"targets": ["q_proj", "v_proj"], "rank": 16, "alpha": 32},
+ "eval": {"language_limit": 200, "other_limit": 200, "teacher_limit": 100},
+ "code_margin_pp": 2.0,
+ "record": {"snapshot_every": 64, "max_gap_updates": 64}
+}}
