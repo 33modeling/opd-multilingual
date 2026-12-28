@@ -118,8 +118,8 @@ Do not start or change these unless the human asks. The rest of this file is abo
   on that node follows the running workers and starts only the missing ones; to free the GPUs, start it and press Ctrl-C.
   Next to the workers it scores the saved responses again with the corrected scorers (section 4.1), CPU only.
 - `report` runs the analyses, `status --full` and the record checks and writes a new file
-  `$OPD_WORK/logs/grid-report-<host>-<UTC time>.txt`; `grid-report-latest.txt` points to it. It rewrites the
-  files in `runs-grid/analysis/`.
+  `$OPD_WORK/reports/<UTC date>/grid-report-<host>-<UTC time>.txt`; `$OPD_WORK/reports/grid-report-latest.txt` points to it. It rewrites the
+  files in `runs-grid/analysis/`. If the shared report folder is unavailable, use the printed path under the host runtime folder.
   It also continues the second scoring of saved responses for up to 20 minutes (section 4.1).
 - `retry-failed` deletes **all** failure records, so every STOPPED task becomes startable again.
 - `stop` creates `runs-grid/STOP`: every worker on every node stops after its current task.
@@ -201,7 +201,8 @@ and `smoke-runs-grid` in the checkout are links into it.
 | `runs-grid/STOP` | stop request |
 | `runs-grid/analysis/*.json`, `*-records.jsonl` | analysis outputs (results) |
 | `$OPD_WORK/logs/queue-<host>-gpu<ids>.log` | worker log of one GPU or GPU pair (lines `start`, `done`, `FAIL`, `WAIT`, `stopping this worker: ...`; section 5.1) |
-| `$OPD_WORK/logs/` other | `prefetch-<host>.log`, `grid-report-*.txt` (`cpu-tests-<host>.log`, `v6-ready-<host>.log`: older runs; run.sh runs no CPU tests since 2026-12-20) |
+| `$OPD_WORK/logs/` other | `prefetch-<host>.log` (`cpu-tests-<host>.log`, `v6-ready-<host>.log`: older runs; run.sh runs no CPU tests since 2026-12-20) |
+| `$OPD_WORK/reports/YYYY-MM-DD/` | Full reports and their short copies, by UTC date. Old reports in `logs/` stay in place. |
 | `$OPD_WORK/hf`, `.venv-cu126`, `pylib`, `assets`, `model-revisions.json`, `.setup.done`, `.python` | model cache and environment |
 
 Safe to read: everything above, plus `configs/`, `README.md`, `src/opdgrid/README.md`. Use `tail` or `head` on
@@ -405,7 +406,7 @@ script, so change all three together.
 How (CPU only, starts nothing on GPUs, safe to repeat; never two at the same time; it may take several minutes):
 1. `bash scripts/run.sh report`. It runs the registered analyses, the diagnosis, the tables by task and domain,
    `status --full` and the record checks, rewrites `runs-grid/analysis/`, and writes a new file
-   `$OPD_WORK/logs/grid-report-<host>-<UTC time>.txt` (`grid-report-latest.txt` points to it). Do not set
+   `$OPD_WORK/reports/<UTC date>/grid-report-<host>-<UTC time>.txt` (`$OPD_WORK/reports/grid-report-latest.txt` points to it). Do not set
    `OPD_REPORT_TO` or any other variable.
 2. List its parts: `grep -n "^== " <file>`. Read the parts you send with `sed -n '<from>,<to>p' <file>`; do not
    print the whole file.

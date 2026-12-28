@@ -5,7 +5,7 @@
 #   bash scripts/h100/run.sh smoke      the smoke queue only (real models, few items, loose gates; not results)
 #   bash scripts/h100/run.sh workers    the real queue only (skips setup checks that already passed)
 #   bash scripts/h100/run.sh analyze    runs/analysis/verdicts.json from the finished runs
-#   bash scripts/h100/run.sh report     logs/report-<host>.txt (verdicts, status, rl-check, gates); OPD_REPORT_TO=<tailnet host> also sends it
+#   bash scripts/h100/run.sh report     reports/<UTC date>/report-<host>.txt (verdicts, status, rl-check, gates); OPD_REPORT_TO=<tailnet host> also sends it
 #   bash scripts/h100/run.sh rl-check       RL diagnosis per run (start -> end accuracy, reward groups, truncation)
 #   bash scripts/h100/run.sh retry-failed   clear failure records (a task is skipped after 2 failures)
 #   bash scripts/h100/run.sh stop       every worker on every node stops after its current task
@@ -343,7 +343,9 @@ case "$ACTION" in
   analyze) data_guard "$(python_path)"; analyze ;;
   report)
     data_guard "$(python_path)"
-    OUT="$WORK/logs/report-$HOST.txt"
+    REPORT_DIR=$WORK/reports/$(date -u +%F)
+    mkdir -p "$REPORT_DIR"
+    OUT="$REPORT_DIR/report-$HOST.txt"
     { echo "== report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
       echo; echo "== verdicts"; analyze 2>&1
       echo; corrected 2>&1 || echo "(corrected scorer failed, rc $?)"

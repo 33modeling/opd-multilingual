@@ -11,7 +11,7 @@
 #   bash scripts/grid/run.sh report     analyze + status + dry-run totals in a new file every time, the paired
 #                                       differences by task and by domain (exploratory, opdgrid domains), and the values
 #                                       of the multilingual study the paper still shows as pending ($OPD_MLOPD_RUNS)
-#                                       (logs/grid-report-<host>-<UTC time>.txt, logs/grid-report-latest.txt points to it);
+#                                       (reports/<UTC date>/grid-report-<host>-<UTC time>.txt, reports/grid-report-latest.txt points to it);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
 #   bash scripts/grid/run.sh records    design v6-v16 and v18-v22 intermediate records: export runs-grid/analysis/v6-records.jsonl,
@@ -461,11 +461,14 @@ case "$ACTION" in
   report)
     # A new file per report (UTC time in the name): with one fixed name per host an old report could be sent again
     # when the new one was not written; the first line printed below shows the report time.
-    STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-    LOGDIR=$WORK/logs
-    { : > "$LOGDIR/.report-write-test.$$" && rm -f "$LOGDIR/.report-write-test.$$"; } 2>/dev/null \
-      || { log "cannot write in $LOGDIR; writing the report to $RT instead"; LOGDIR=$RT; }
-    OUT="$LOGDIR/grid-report-$HOST-$STAMP.txt"
+    read -r DAY STAMP < <(date -u '+%F %Y%m%dT%H%M%SZ')
+    REPORT_DIR=$WORK/reports
+    if ! mkdir -p "$REPORT_DIR/$DAY" || [ ! -w "$REPORT_DIR/$DAY" ]; then
+      REPORT_DIR=$RT/reports
+      log "shared reports unavailable; writing the report to $REPORT_DIR/$DAY"
+      mkdir -p "$REPORT_DIR/$DAY"
+    fi
+    OUT="$REPORT_DIR/$DAY/grid-report-$HOST-$STAMP.txt"
     log "report: registered analyses, then up to ${OPD_RESCORE_MINUTES:-20} min of second scoring where it is not finished"
     { echo "== grid report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
       echo; echo "== analysis"; analyze 2>&1 || echo "(analysis failed, rc $?)"
@@ -508,7 +511,7 @@ case "$ACTION" in
         echo "-- $J"; if [ -f "$J" ]; then head -c 300000 "$J"; else echo "(none)"; fi; done
     } > "$OUT.part" || { echo "report could not be written to $OUT.part" >&2; exit 1; }
     mv "$OUT.part" "$OUT"
-    ln -sfn "$(basename "$OUT")" "$LOGDIR/grid-report-latest.txt" 2>/dev/null || true
+    ln -sfnT "$DAY/$(basename "$OUT")" "$REPORT_DIR/grid-report-latest.txt" || log "cannot update latest report link"
     log "report written: $OUT ($(wc -c < "$OUT") bytes)"
     log "first line: $(head -1 "$OUT")"
     log "$("$(python_path)" "$REPO/scripts/short_report.py" "$OUT" || echo "(no short copy; the full file is complete)")"
