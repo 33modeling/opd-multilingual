@@ -253,7 +253,7 @@ def language_series(ctx, runs):
             ok = v["fail_share"] is not None
             out.append({**base, "series": "train_language", "update": k, "responses": up.get("responses"),
                         **({"status": "measured", "language_share": 1 - v["fail_share"],
-                            "reward": _mean(up.get("rewards") or [])} if ok
+                            "reward": _mean([x for t in up.get("tries") or [up] for x in t["rewards"]])} if ok
                            else {"status": "missing", "reason": "no language value stored"})})
         cv = ctx.complete(f"{id}/curve")
         for k in [0] + [k for k, *_ in curve_points(c)]:

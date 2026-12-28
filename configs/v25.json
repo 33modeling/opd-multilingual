@@ -1,0 +1,16 @@
+{"v25": {
+ "design": "configs/prereg-v25.json",
+ "note": "Supplementary comparisons for design v24: the reward strict+lang in two more languages, against the scheduled language reward of arXiv 2606.15080, and over 2,048 instead of 512 responses. Finished runs of v9, v14, v19 and v21 are the controls and are never trained again.",
+ "teacher": "Qwen/Qwen3-30B-A3B",
+ "students": ["Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B"],
+ "seeds": [581, 591, 601, 611, 621, 631, 641, 651],
+ "languages": ["mgsm-zh", "mgsm-es"],
+ "main_unit": "mgsm-bn",
+ "schedule": {"rollout_max_new": 2048},
+ "long": {"budget": 2048, "updates": 512, "points": [512, 1024, 1536],
+          "retain": {"student": "allenai/Olmo-3-7B-Instruct", "teacher": "allenai/Olmo-3.1-32B-Instruct",
+                     "seeds": [87, 97, 117, 127, 501, 511, 521, 531]}},
+ "margin_keep_pp": 10,
+ "thresholds": [0.3, 0.5, 0.7, 0.9],
+ "record": {"snapshot_every": 25, "max_gap_updates": 25, "curve_items": 64, "curve_samples": 4}
+}}

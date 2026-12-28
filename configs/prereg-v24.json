@@ -57,7 +57,7 @@
  },
  "sha256": {
   "configs/v24.json": "9f612625262126b1c036f5433f5a225f8cc0c0a6616e2a9ff4e4978989cbc92d",
-  "src/opdgrid/v24.py": "211b77cd824e6631a3892a4e0f46a38a6543b2b3799ca7b72aafa934cb6f96b3"
+  "src/opdgrid/v24.py": "03dafc4b519538d591b7a861d2728804afabb0b433655d57fab03bb4774300a1"
  },
  "sha256_note": "hashes of the registered config and of the task and analysis code",
  "tasks": [
@@ -325,5 +325,8 @@
   "rl/4b/mgsm-bn/s651/v24-eval/2048",
   "rl+lang/4b/mgsm-bn/s651/v24-eval/2048",
   "rl+lang+after-rkl_sample/4b/mgsm-bn/s651/v24-eval/2048"
+ ],
+ "amendments": [
+  "2026-12-29, before any run was reported: in v24-records.jsonl the training reward of an update is now the mean over all sampled responses instead of the last group. Tasks, tests and rules are unchanged"
  ]
 }

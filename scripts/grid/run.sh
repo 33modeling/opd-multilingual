@@ -14,7 +14,7 @@
 #                                       (reports/<UTC date>/grid-report-<host>-<UTC time>.txt, reports/grid-report-latest.txt points to it);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
-#   bash scripts/grid/run.sh records    design v6-v16 and v18-v24 intermediate records: export runs-grid/analysis/v6-records.jsonl,
+#   bash scripts/grid/run.sh records    design v6-v16 and v18-v25 intermediate records: export runs-grid/analysis/v6-records.jsonl,
 #                                       v7- to v16-records.jsonl and verify them (every update, adapters and
 #                                       held-out points every <= 25 updates; v8/v9 MGSM runs: r in every measured point)
 #   bash scripts/grid/run.sh existing   design v8 step 1 (exploratory): target-language ratio r before / after stage 2
@@ -41,7 +41,7 @@
 # responses, RLVR started from forward-KL OPD, from reverse-KL OPD with the 8B teacher and from a second SFT stage,
 # the confirmation of the order contrast at seeds 581-651 from the handoffs of the v14 seed setup, configs/v16.json; its tasks run after v13 and before v14) and the order stage of v17 (both orders of reverse-KL OPD
 # and RLVR on bn evaluated again at 2048 tokens, 32 evaluations of finished adapters, no training,
-# configs/v17.json + configs/v17-order.json), v18 (12 conditions x 4 seeds), v19 (both training orders on zh and es, and with OLMo 3 on bn), v20 (both orders on ja, th, ru, fr, sw) v21 (docs/v21.md), v22 (docs/v22.md), v23 (docs/v23.md) and v24 (docs/v24.md) are part of the same queue:
+# configs/v17.json + configs/v17-order.json), v18 (12 conditions x 4 seeds), v19 (both training orders on zh and es, and with OLMo 3 on bn), v20 (both orders on ja, th, ru, fr, sw) v21 (docs/v21.md), v22 (docs/v22.md), v23 (docs/v23.md), v24 (docs/v24.md) and v25 (docs/v25.md) are part of the same queue:
 # the plain commands above run, show and analyse it; the finished v3 runs are its controls. Models are checked before any GPU work.
 # Workers: GPU pairs for the 2-GPU tasks (large student + 30B-A3B teacher) and single-GPU workers on the rest.
 # PAIRS (default 1 per node) = how many GPU pairs; a pair worker takes 2-GPU tasks first and single tasks when none
@@ -119,6 +119,7 @@ CONFIG=$CONFIG,configs/v19.json  # design v19: both training orders on zh and es
 CONFIG=$CONFIG,configs/v20.json  # design v20: both training orders on ja, th, ru, fr and sw (Qwen3), after v19
 CONFIG=$CONFIG,configs/v21.json  # design v21: new seeds, first-stage content, matched starts, instructions, reward rules, 2048 responses, cost
 CONFIG=$CONFIG,configs/v24.json  # design v24: RLVR reward for answer and question language, OLMo 3 and Qwen3 on bn (queued before v22)
+CONFIG=$CONFIG,configs/v25.json  # design v25: supplement of v24 (zh, es; scheduled language reward; 2,048 responses), before v22
 CONFIG=$CONFIG,configs/v22.json  # design v22: one student for eight languages (one, group or language teachers, GRPO and RLOO, shared or routed adapters)
 CONFIG=$CONFIG,configs/v23.json  # design v23: both training orders, six more model pairs (OLMo 3, Gemma 4, Llama 3, Qwen2.5, Granite 4.1, Qwen3 8B) x nine languages
 # OPD_EXTRA_CONFIG: one more JSON merged last (CPU end-to-end check of this script with tiny models; not for runs)
@@ -281,11 +282,13 @@ running_pid() {
 
 # A program started before a `git pull` that added a design keeps the config list of its start and never sees the new
 # tasks. It is stopped here and started again with the present list; the task it ran goes on from its last checkpoint.
-stop_older() {   # <pid> <config list of this start> <name>; false when the program already has this list
-  local k words
+code_of_checkout() { git -c safe.directory='*' -C "$REPO" log -1 --format=%h -- src configs 2>/dev/null || true; }
+stop_older() {   # <pid> <config list of this start> <name> [file with its code version]; false when list and code are the same
+  local k words now=""
+  [ -z "${4:-}" ] || now=$(code_of_checkout)
   words=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null) || return 0
-  case "$words" in *"--config $2 "*) return 1 ;; esac
-  log "$3 $1 was started with an older queue; replacing it"
+  case "$words" in *"--config $2 "*) [ -n "$now" ] && [ "$(cat "$4" 2>/dev/null)" != "$now" ] || return 1 ;; esac
+  log "$3 $1 was started with an older queue or older code; replacing it"
   kill -TERM -- "-$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null || true
   for ((k = 0; k < 120; k++)); do kill -0 "$1" 2>/dev/null || return 0; sleep 1; done
   kill -KILL -- "-$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null || true   # its lease is seen as dead on this node
@@ -338,7 +341,7 @@ run_workers() {
   for pidf in "$RT"/worker-gpu*.pid; do
     pid=$(running_pid "$pidf" "queue worker") || continue
     ids=${pidf##*/worker-gpu}; ids=${ids%.pid}
-    if stop_older "$pid" "$config" "GPU $ids: worker"; then continue; fi
+    if stop_older "$pid" "$config" "GPU $ids: worker" "${pidf%.pid}.code"; then continue; fi
     free=()
     for g in "${all[@]}"; do case "-$ids-" in *"-$g-"*) ;; *) free+=("$g") ;; esac; done
     [ ${#free[@]} -lt ${#all[@]} ] || continue
@@ -365,6 +368,7 @@ run_workers() {
     pid=$!
     PIDS+=("$pid")
     echo "$pid" > "$RT/worker-gpu${ids/,/-}.pid"
+    code_of_checkout > "$RT/worker-gpu${ids/,/-}.code"
     follow "$logf" "$pid" "gpu$ids"
     sleep 3   # was 20 s per worker (2+ minutes before the last GPU of a node started)
   done
@@ -417,6 +421,7 @@ analyze() {
   echo; "$py" -m opdgrid --config "$CONFIG" v20 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v21 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v24 || { [ "$rc" != 0 ] || rc=$?; }
+  echo; "$py" -m opdgrid --config "$CONFIG" v25 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v22 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v23 || { [ "$rc" != 0 ] || rc=$?; }
   return "$rc"
@@ -461,6 +466,7 @@ case "$ACTION" in
            "$(python_path)" -m opdgrid --config "$CONFIG" v20 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v21 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v24 --records || rc=$?
+           "$(python_path)" -m opdgrid --config "$CONFIG" v25 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v22 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v23 --records || rc=$?; exit $rc ;;
   existing) "$(python_path)" -m opdgrid --config "$CONFIG" v8 --existing ;;
@@ -508,6 +514,7 @@ case "$ACTION" in
       echo; echo "== v20 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v20 --records 2>&1 | tail -20 || true
       echo; echo "== v21 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v21 --records 2>&1 | tail -20 || true
       echo; echo "== v24 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v24 --records 2>&1 | tail -20 || true
+      echo; echo "== v25 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v25 --records 2>&1 | tail -20 || true
       echo; echo "== v22 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v22 --records 2>&1 | tail -20 || true
       echo; echo "== v23 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v23 --records 2>&1 | tail -20 || true
       echo; echo "== pending paper values (multilingual study, mlopd export of $OPD_MLOPD_RUNS)"
@@ -515,7 +522,7 @@ case "$ACTION" in
         "$(python_path)" -m mlopd --config configs/h100.json export --runs "$OPD_MLOPD_RUNS" \
           --workers-per-gpu 2 2>&1 || echo "(export failed, rc $?)"
       else echo "(no runs folder at $OPD_MLOPD_RUNS)"; fi
-      for J in runs-grid/analysis/v24.json runs-grid/analysis/v23.json runs-grid/analysis/v22.json runs-grid/analysis/v21.json runs-grid/analysis/v20.json runs-grid/analysis/v19.json runs-grid/analysis/v18.json runs-grid/analysis/domains.json runs-grid/analysis/v17.json runs-grid/analysis/v16.json runs-grid/analysis/v15.json runs-grid/analysis/v14.json runs-grid/analysis/v13.json runs-grid/analysis/v13-lid-sheet.json runs-grid/analysis/v13-lid-sheet-key.json runs-grid/analysis/v12.json runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
+      for J in runs-grid/analysis/v25.json runs-grid/analysis/v24.json runs-grid/analysis/v23.json runs-grid/analysis/v22.json runs-grid/analysis/v21.json runs-grid/analysis/v20.json runs-grid/analysis/v19.json runs-grid/analysis/v18.json runs-grid/analysis/domains.json runs-grid/analysis/v17.json runs-grid/analysis/v16.json runs-grid/analysis/v15.json runs-grid/analysis/v14.json runs-grid/analysis/v13.json runs-grid/analysis/v13-lid-sheet.json runs-grid/analysis/v13-lid-sheet-key.json runs-grid/analysis/v12.json runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
         echo "-- $J"; if [ -f "$J" ]; then head -c 300000 "$J"; else echo "(none)"; fi; done
     } > "$OUT.part" || { echo "report could not be written to $OUT.part" >&2; exit 1; }
     mv "$OUT.part" "$OUT"

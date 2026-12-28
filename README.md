@@ -163,6 +163,8 @@ Design v16 (`configs/v16.json`, registered in `configs/prereg-v16.json`): four g
 
 [v24](docs/v24.md) rewards RLVR for a right answer written in the question language, with OLMo 3 and Qwen3 on Bengali; it runs before v22.
 
+[v25](docs/v25.md) supplements v24 with Chinese and Spanish, a scheduled language reward and 2,048 responses.
+
 [v22](docs/v22.md) trains one student on eight languages and compares one teacher with group and language teachers, GRPO with RLOO, and shared with routed adapters; it is in the default queue after v21.
 [v23](docs/v23.md) runs both training orders with six more model pairs (OLMo 3, Gemma 4, Llama 3, Qwen2.5, Granite 4.1, Qwen3 8B) on the same nine languages and seeds; it is in the default queue after v22.
 

@@ -966,6 +966,41 @@
   "exp_total": 0
  },
  {
+  "id": "v25-languages",
+  "label": "v25 zh, es",
+  "group": "v25",
+  "total": 64,
+  "exp_total": 32
+ },
+ {
+  "id": "v25-schedule",
+  "label": "v25 scheduled reward",
+  "group": "v25",
+  "total": 96,
+  "exp_total": 32
+ },
+ {
+  "id": "v25-long",
+  "label": "v25 2048 responses",
+  "group": "v25",
+  "total": 32,
+  "exp_total": 16
+ },
+ {
+  "id": "v25-retain",
+  "label": "v25 2048 resp., OLMo",
+  "group": "v25",
+  "total": 16,
+  "exp_total": 8
+ },
+ {
+  "id": "v25-curve",
+  "label": "v25 curves",
+  "group": "v25",
+  "total": 168,
+  "exp_total": 0
+ },
+ {
   "id": "v22-start",
   "label": "v22 starts",
   "group": "v22",

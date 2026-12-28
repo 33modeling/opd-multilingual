@@ -108,3 +108,20 @@ def test_new_code_starts_with_its_own_restarts(tmp_path):
     assert b.record_failure(T, RuntimeError("boom")) == 1
     b.record_failure(T, RuntimeError("boom"))
     assert b.failed(T) and b.restart_failures() == {"new_code": 0, "retried": 1, "kept": 0}
+
+
+def test_run_sh_replaces_a_worker_of_older_code(tmp_path):
+    """stop_older of scripts/grid/run.sh with a stand-in process: same list and code are kept, other code is replaced."""
+    text = (Path(__file__).parents[1] / "scripts/grid/run.sh").read_text()
+    part = text[text.index("code_of_checkout()"):]
+    part = part[:part.index("\n}\n") + 3]
+    code = tmp_path / "w.code"
+    script = f"""REPO={Path(__file__).parents[1]}; log() {{ :; }}
+{part}
+setsid bash -c 'exec -a "x --config LIST queue" sleep 60' & pid=$!; sleep 0.5
+code_of_checkout > {code}; stop_older $pid LIST w {code} && echo replaced || echo kept
+echo other > {code}; stop_older $pid LIST w {code} && echo replaced || echo kept
+kill -0 $pid 2>/dev/null && echo alive || echo gone
+"""
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60).stdout.split()
+    assert out == ["kept", "replaced", "gone"]

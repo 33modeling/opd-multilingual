@@ -161,6 +161,11 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v24-qwen", "v24 language reward, Qwen3", "tasks (training + its evaluation)"),
           ("v24-curve", "v24 curves", "held-out curves"),
           ("v24-long", "v24 2048 tokens", "evaluations"),
+          ("v25-languages", "v25 zh, es", "tasks (training + its evaluation)"),
+          ("v25-schedule", "v25 scheduled reward", "tasks (training + its evaluations)"),
+          ("v25-long", "v25 2048 responses", "tasks (training + its evaluation)"),
+          ("v25-retain", "v25 2048 resp., OLMo", "tasks (training + its evaluation)"),
+          ("v25-curve", "v25 curves", "held-out curves"),
           ("v22-start", "v22 starts", "evaluations"),
           ("v22-teacher", "v22 language teachers", "tasks (training + its evaluations)"),
           ("v22-opd", "v22 teachers, OPD, RL", "tasks (training + its evaluations)"),
@@ -419,7 +424,9 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
                 r["host"] = short_host(h.get("worker"))
             elif f is not None:
                 lines = [x.strip() for x in str(f.get("error", "")).splitlines() if x.strip()]
-                r["state"], r["why"] = "retrying", (f"failed {f.get('count')} of {max_failures} so far · last error: "
+                again = f"restarted {f['resets']} of 2 times under this code" if f.get("resets") and not f.get("count") \
+                    else f"failed {f.get('count')} of {max_failures} so far"
+                r["state"], r["why"] = "retrying", (f"{again} · last error: "
                                                      f"{lines[-1][:200] if lines else '?'}")
                 r["host"] = short_host(f.get("worker"))
             else:

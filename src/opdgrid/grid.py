@@ -453,6 +453,9 @@ def build_queue(ctx):
     if cfg.get("v24"):   # before v22: its result decides what the next experiments are
         from .v24 import experiment as v24_tasks
         out.extend(v24_tasks(ctx, out))
+    if cfg.get("v25"):   # supplement of v24
+        from .v25 import experiment as v25_tasks
+        out.extend(v25_tasks(ctx, out))
     if cfg.get("v22"):
         from .v22 import experiment as v22_tasks
         out.extend(v22_tasks(ctx, out))
