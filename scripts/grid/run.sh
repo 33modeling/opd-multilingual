@@ -307,12 +307,12 @@ wait_pid() {   # a child of this shell, or a worker of an earlier start
 RESCORE=
 rescore_start() {
   local logf=$WORK/logs/rescore-$HOST.log pidf=$RT/rescore.pid
-  if RESCORE=$(running_pid "$pidf" "opdgrid.rescore") && ! stop_older "$RESCORE" "$CONFIG" "second scoring"; then log "second scoring is already running (pid $RESCORE)"; return; fi
+  if RESCORE=$(running_pid "$pidf" "opdgrid.rescore") && ! stop_older "$RESCORE" "$CONFIG" "second scoring" "$RT/rescore.code"; then log "second scoring is already running (pid $RESCORE)"; return; fi
   log_start "$logf"
   ( exec setsid env CUDA_VISIBLE_DEVICES= nice -n 19 ionice -c3 "$(python_path)" -m opdgrid.rescore --config "$CONFIG" run ) \
     >> "$logf" 2>&1 &
   RESCORE=$!
-  echo "$RESCORE" > "$pidf"
+  echo "$RESCORE" > "$pidf"; code_of_checkout > "$RT/rescore.code"
   follow "$logf" "$RESCORE" rescore
 }
 
@@ -341,10 +341,10 @@ run_workers() {
   for pidf in "$RT"/worker-gpu*.pid; do
     pid=$(running_pid "$pidf" "queue worker") || continue
     ids=${pidf##*/worker-gpu}; ids=${ids%.pid}
-    if stop_older "$pid" "$config" "GPU $ids: worker" "${pidf%.pid}.code"; then continue; fi
     free=()
     for g in "${all[@]}"; do case "-$ids-" in *"-$g-"*) ;; *) free+=("$g") ;; esac; done
-    [ ${#free[@]} -lt ${#all[@]} ] || continue
+    [ ${#free[@]} -lt ${#all[@]} ] || continue   # not on the GPUs of this start (GPUS=...): left alone
+    if stop_older "$pid" "$config" "GPU $ids: worker" "${pidf%.pid}.code"; then continue; fi
     all=("${free[@]}")
     case "$ids" in *-*) pairs=$((pairs - 1)) ;; esac
     PIDS+=("$pid")

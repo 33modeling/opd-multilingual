@@ -9,7 +9,7 @@
 - 완료 수의 근거: 2026-12-28 21:51 KST 클러스터 report(LEFT 48 of 25,199 · DONE 25,151 · FAILED 4, 남은 48개는 모두 v18), 코드 `1826d46`. 그 뒤에 끝난 작업은 여기에 없다.
 - 그 보고서 뒤에 추가된 작업: 7,213개 (v24, v25, v22, v23)
 - 세는 단위: 작업 1개 = 큐의 작업 하나(학습, 평가, 준비를 따로 셈). `status --full`과 보고서의 숫자와 같다. `status` 짧은 화면은 학습과 그 평가를 묶은 실험으로 센다.
-- 마지막 갱신: 2026-12-29 08:36 KST
+- 마지막 갱신: 2026-12-29 08:38 KST
 
 ## 현황을 답할 때
 
@@ -85,6 +85,7 @@
 
 | 시각 | 계획 | 완료 | 남음 | 실패 | 계획 변화 | 바꾼 내용 |
 |---|---:|---:|---:|---:|---|---|
+| 2026-12-29 08:38 KST | 32,412 | 25,151 | 7,261 | 4 | 없음 | run.sh: the second scoring of older code is replaced too; a start on some GPUs leaves workers on the others alone |
 | 2026-12-29 08:36 KST | 32,412 | 25,151 | 7,261 | 4 | v25 +376 | Added v25 (376 tasks, 88 training runs, after v24): supplement on Chinese and Spanish, a scheduled language reward and 2,048 responses. A start of run.sh replaces workers that still run older code |
 | 2026-12-29 08:12 KST | 32,036 | 25,151 | 6,885 | 4 | v23 +4,405 | v23 추가: 두 학습 순서를 모델 6종(OLMo 3 7B, Gemma 4 E4B, Llama 3.2 3B, Qwen2.5 1.5B, Granite 4.1 3B, Qwen3 8B) × 9개 언어로 확대 |
 | 2026-12-29 08:01 KST | 27,631 | 25,151 | 2,480 | 4 | v24 +264 | Added v24 (264 tasks, 48 training runs, before v22): RLVR reward for a right answer in the question language, OLMo 3 and Qwen3 on Bengali. A start of run.sh now tries STOPPED tasks again by itself |
