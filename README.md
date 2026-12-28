@@ -161,6 +161,8 @@ Design v16 (`configs/v16.json`, registered in `configs/prereg-v16.json`): four g
 
 [v21](docs/v21.md) tests the explanations of the order result (new seeds, content of the first stage, matched starts, one-update probes, instructions, reward rules, longer training, cost); it is in the default queue after v20.
 
+[v24](docs/v24.md) rewards RLVR for a right answer written in the question language, with OLMo 3 and Qwen3 on Bengali; it runs before v22.
+
 [v22](docs/v22.md) trains one student on eight languages and compares one teacher with group and language teachers, GRPO with RLOO, and shared with routed adapters; it is in the default queue after v21.
 
 The [v17 follow-up](docs/v17.md) adds optional controls for language, answer accuracy and token limits. Its order stage (32 evaluations of finished checkpoints at 2,048 tokens, no training, registered in `configs/prereg-v17-order.json`) is part of the default queue, `status` and `report`. The full stage is not.

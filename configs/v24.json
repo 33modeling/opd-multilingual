@@ -1,0 +1,15 @@
+{"v24": {
+ "design": "configs/prereg-v24.json",
+ "note": "RLVR that rewards a response only when its answer line is right and its explanation is in the question language (design v16 reward strict+lang), from the SFT start and after reverse-KL OPD, for Qwen3 and OLMo 3 on Bengali. The answer-only runs of the same cells are finished runs of v9, v14, v16 and v19 and are never trained again.",
+ "reward": "strict+lang",
+ "unit": "mgsm-bn",
+ "record": {"snapshot_every": 25, "max_gap_updates": 25, "curve_items": 64, "curve_samples": 4},
+ "margin_keep_pp": 10,
+ "margin_acc_pp": 1,
+ "long_max_new": 2048,
+ "groups": {
+  "olmo": {"students": ["allenai/Olmo-3-7B-Instruct"], "teacher": "allenai/Olmo-3.1-32B-Instruct",
+           "seeds": [87, 97, 117, 127, 501, 511, 521, 531]},
+  "qwen": {"students": ["Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B"], "teacher": "Qwen/Qwen3-30B-A3B",
+           "seeds": [581, 591, 601, 611, 621, 631, 641, 651]}
+ }}}

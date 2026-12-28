@@ -938,6 +938,34 @@
   "exp_total": 304
  },
  {
+  "id": "v24-olmo",
+  "label": "v24 language reward, OLMo",
+  "group": "v24",
+  "total": 32,
+  "exp_total": 16
+ },
+ {
+  "id": "v24-qwen",
+  "label": "v24 language reward, Qwen3",
+  "group": "v24",
+  "total": 64,
+  "exp_total": 32
+ },
+ {
+  "id": "v24-curve",
+  "label": "v24 curves",
+  "group": "v24",
+  "total": 88,
+  "exp_total": 0
+ },
+ {
+  "id": "v24-long",
+  "label": "v24 2048 tokens",
+  "group": "v24",
+  "total": 80,
+  "exp_total": 0
+ },
+ {
   "id": "v22-start",
   "label": "v22 starts",
   "group": "v22",

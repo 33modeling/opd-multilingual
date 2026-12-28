@@ -157,6 +157,10 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v21-cost", "v21 same method twice", "tasks (training + its evaluation)"),
           ("v21-credit", "v21 reward rules", "tasks (training + its evaluations)"),
           ("v21-prompt", "v21 prompts, limits", "evaluations"),
+          ("v24-olmo", "v24 language reward, OLMo", "tasks (training + its evaluation)"),
+          ("v24-qwen", "v24 language reward, Qwen3", "tasks (training + its evaluation)"),
+          ("v24-curve", "v24 curves", "held-out curves"),
+          ("v24-long", "v24 2048 tokens", "evaluations"),
           ("v22-start", "v22 starts", "evaluations"),
           ("v22-teacher", "v22 language teachers", "tasks (training + its evaluations)"),
           ("v22-opd", "v22 teachers, OPD, RL", "tasks (training + its evaluations)"),
@@ -169,7 +173,7 @@ ALIVE_SECONDS = 90     # workers rewrite their heartbeat every 15 s
 SILENT_SECONDS = 300   # a task lease is rewritten every 60 s; silent this long = not confirmed
 QUIET_SECONDS = 1800   # running but no progress.json update this long: probably stuck (model load is minutes)
 LOST_SECONDS = 900     # Leases.stale: after this the next free worker takes the task over (resumes latest.pt)
-RETRY_COMMAND = "bash scripts/run.sh retry-failed"
+RETRY_COMMAND = "bash scripts/run.sh"
 START_COMMAND = "bash scripts/run.sh"
 REPORT_COMMAND = "bash scripts/run.sh report"
 CELL_LEGEND = ("cells: done/total tasks of that student, seed and method (training + its evaluations) · ✓ all done · "
@@ -396,7 +400,8 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
         elif f is not None and f.get("count", 0) >= max_failures:
             r["state"] = "person"
             lines = [x.strip() for x in str(f.get("error", "")).splitlines() if x.strip()]
-            r["why"] = (f"failed {f.get('count')} times, no more automatic retries · last error: "
+            used = int(f.get("resets") or 0)
+            r["why"] = (f"failed {f.get('count')} times, restarted {used} of 2 times under this code · last error: "
                         f"{lines[-1][:200] if lines else '?'}")
             r["host"] = short_host(f.get("worker"))
         elif all(ctx.complete(d) is not None for d in t["deps"]):
@@ -630,7 +635,7 @@ def state_phrase(r):
     if st == "running":
         return f"running on {r['host']}, {left_words(r)}"
     return {"ready": "can start now", "retrying": "will restart by itself",
-            "person": "STOPPED, needs you: these never start until it is fixed", "waiting": "itself waiting",
+            "person": "STOPPED, needs you: these wait for a restart or a fix", "waiting": "itself waiting",
             "done": "done; picked up at the next queue scan"}[st]
 
 
@@ -720,8 +725,8 @@ def unfinished_lines(model, width, idle_nodes, live_nodes=1):
         if len(by["person"]) > 12:
             out.append(paint(f"     … {len(by['person']) - 12} more: " + ", ".join(r["id"] for r in by["person"][12:18]),
                              "bad"))
-        out.append(paint(f"     → fix the cause, then run `{RETRY_COMMAND}` on one node (the next free node restarts them;"
-                         " failure records: runs-grid/.failures/)", "bad"))
+        out.append(paint(f"     → a start of `{RETRY_COMMAND}` tries them again: always after a code change, else at most 2 times"
+                         " (failure records: runs-grid/.failures/)", "bad"))
     if by["running"]:
         listed["running"] = len(by["running"])
         head(f"running now ({len(by['running'])}):", "run")
@@ -775,7 +780,7 @@ def unfinished_lines(model, width, idle_nodes, live_nodes=1):
             rest = lines[6:]
             shown.append((f"after {len(rest)} more running steps: " + "; ".join(t.split(" (")[0][6:] for _, t, _ in rest[:6])
                           + (" …" if len(rest) > 6 else ""), None))
-        words = (("person", "a STOPPED step — they never start until it is fixed", "bad"),
+        words = (("person", "a STOPPED step — they wait for a restart or a fix", "bad"),
                  ("retrying", "a step that restarts by itself", "warn"), ("ready", "a step that can start now", None),
                  ("waiting", "a step that is itself waiting", "dim"), ("done", "a finished step", "dim"))
         for st, text, style in words:

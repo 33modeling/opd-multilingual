@@ -65,7 +65,7 @@ def collect(ctx, metric="acc"):
     values, runs = {}, {}
     for t in tasks:
         if t["kind"] != "eval" or t["params"].get("curve") or t["params"].get("snapshot") \
-                or t["id"].endswith("/passk") or t["block"].startswith(("v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v19", "v20", "v21", "v22")):   # design v7-v14: their modules only
+                or t["id"].endswith("/passk") or t["block"].startswith(("v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v19", "v20", "v21", "v22", "v24")):   # design v7-v14: their modules only
             continue
         p = t["params"]
         if t["id"].startswith("start/"):
@@ -384,7 +384,8 @@ def check_records(ctx, path=None, *, verify_sha=True, runs=None, record=None, na
         he = series["heldout_eval"]
         if [r.get("update") for r in he] != pts:
             problems.append(f"{id}: exported heldout_eval points {[r.get('update') for r in he]}, expected {pts}")
-        cv = ctx.complete(f"{id}/curve")
+        other = bool(he) and all(r["status"] == "not registered" for r in he)   # a curve that a later design added
+        cv = None if other else ctx.complete(f"{id}/curve")
         if cv is not None:
             counts["curves"] += 1
             if sorted(int(k) for k in cv["points"]) != pts:

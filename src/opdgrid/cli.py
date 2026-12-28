@@ -5,12 +5,14 @@
   queue worker          leased tasks shared with other workers; --gpus = devices this worker sees (1 or 2)
   queue status          per block: done / ready / waiting / failed, running tasks
   queue retry-failed    clear failure records
+  queue restart-failed  what run.sh does when it starts (Leases.restart_failures)
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
   v4 | v5 | ... | v15 | v16   registered analyses of designs v4-v16 (v6-v16 --records:
                         intermediate records export + check; v8 --existing: exploratory r of runs that already exist)
   v19 [--records]       registered analysis of design v19 (both training orders: zh, es; OLMo 3 on bn)
   v20 [--records]       registered analysis of design v20 (both training orders: ja, th, ru, fr, sw)
   v21 [--records]       registered analysis of design v21 (docs/v21.md)
+  v24 [--records]       registered analysis of design v24 (docs/v24.md)
   v22 [--records]       registered analysis of design v22 (docs/v22.md)
   v17                   registered order stage of design v17 (both training orders at 768 and 2048 tokens)
   diagnose              exploratory: why OPD falls below the start and RL (runs-grid/analysis/diagnose.json + text)
@@ -45,7 +47,7 @@ def main(argv=None):
     parser.add_argument("--root", default=".", help="repository root (paths in the config are relative to it)")
     sub = parser.add_subparsers(dest="command", required=True)
     queue = sub.add_parser("queue")
-    queue.add_argument("action", choices=["dry-run", "run", "worker", "status", "retry-failed"])
+    queue.add_argument("action", choices=["dry-run", "run", "worker", "status", "retry-failed", "restart-failed"])
     queue.add_argument("--wait", action="store_true")
     queue.add_argument("--gpus", type=int, default=None)
     queue.add_argument("--max-failures", type=int, default=2)
@@ -149,6 +151,10 @@ def main(argv=None):
     v21.add_argument("--out", default=None)
     v21.add_argument("--records", action="store_true",
                      help="only export runs-grid/analysis/v21-records*.jsonl and verify them (exit 1 on a problem)")
+    v24 = sub.add_parser("v24", help="design v24: registered analysis (RLVR reward for answer and question language)")
+    v24.add_argument("--out", default=None)
+    v24.add_argument("--records", action="store_true",
+                     help="only export runs-grid/analysis/v24-records.jsonl and verify it (exit 1 on a problem)")
     v22 = sub.add_parser("v22", help="design v22: registered analysis (one student, eight languages: teachers, policy "
                                      "gradient, adapters)")
     v22.add_argument("--out", default=None)
@@ -192,7 +198,8 @@ def main(argv=None):
         leases = Leases(ctx.runs, max_failures=args.max_failures)
         from .status import code_version
         from pathlib import Path as _Path
-        leases.code = code_version(_Path(__file__).resolve().parents[2])
+        leases.repo = _Path(__file__).resolve().parents[2]
+        leases.code = code_version(leases.repo)
         if args.action == "worker":
             import signal
 
@@ -212,6 +219,10 @@ def main(argv=None):
                 raise SystemExit(130)
         elif args.action == "retry-failed":
             print(f"cleared {leases.clear_failures()} failure record(s)")
+        elif args.action == "restart-failed":
+            n = leases.restart_failures()
+            print(f"STOPPED tasks at this start: {n['new_code']} tried again (code changed), {n['retried']} tried again "
+                  f"(same code, at most 2 times), {n['kept']} left STOPPED until the code changes")
         else:
             import os
             import sys
@@ -490,6 +501,24 @@ def main(argv=None):
             print(path)
             check = result["records"]
         print(f"v21 records: {check['runs']} runs, {check['finished']} finished, {check['missing']} not finished "
+              f"(status missing); file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
+    if args.command == "v24":
+        if not cfg.get("v24"):
+            raise SystemExit("this config has no v24 block (add configs/v24.json)")
+        from .v24 import records, report, write_v24
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v24(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v24 records: {check['runs']} runs, {check['finished']} finished, {check['missing']} not finished "
               f"(status missing); file {check['file']}")
         for problem in check["problems"][:50]:
             print("PROBLEM", problem)

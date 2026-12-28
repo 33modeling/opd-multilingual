@@ -6,7 +6,8 @@ network file systems. Its owner.json names the worker (host, GPU, pid); a heartb
 removes it and may take the task (the task then resumes from its latest.pt where the executor supports it).
 
 Failures: runs/.failures/<key>.json counts the exceptions of a task. After `max_failures` the task is skipped by
-every worker until the file is deleted (`opdgrid queue retry-failed`).
+every worker (STOPPED) until it may be tried again: every start of run.sh does that by itself, within the limits of
+Leases.restart_failures. `opdgrid queue retry-failed` deletes every record.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import subprocess
 import threading
 import time
 import traceback
@@ -182,13 +184,89 @@ class Leases:
 
     def record_failure(self, t, error):
         path = self.failure_path(t)
-        count = self.failure_count(t) + 1
         text = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+        try:
+            old = json.loads(path.read_text())
+        except (OSError, ValueError):
+            old = {}
+        if old.get("code") and getattr(self, "code", None) and self._older(old["code"]):
+            old = {}   # failures and restarts of older code do not count against this code
+        count, resets = int(old.get("count", 0)) + 1, int(old.get("resets", 0))
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps({"task": t["id"], "pair": t["pair"], "count": count, "worker": self.worker,
+                                   "code": getattr(self, "code", None), "resets": resets,
                                    "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "error": text[-4000:]}, indent=1))
         os.replace(tmp, path)
         return count
+
+    def _stopped(self):
+        for path in sorted(self.failures.glob("*.json")):
+            try:
+                rec = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if int(rec.get("count", 0)) >= self.max_failures:
+                yield path, rec
+
+    def restart_failures(self, root=None, max_resets=2):
+        """What run.sh does when it starts, so that nobody has to run `retry-failed`. A STOPPED task is tried again when
+          - other code than this checkout's newer commits recorded the failure (a fix may be in), or no code version is
+            in the record (written before 2026-12-29): record deleted, or
+          - it was restarted fewer than `max_resets` times under the same code: count back to 0, history kept.
+        Otherwise it stays STOPPED until the code changes: nodes start all the time, and an unlimited restart would
+        repeat a task with a code bug forever. Returns the three counts."""
+        out = {"new_code": self.drop_older_failures(root), "retried": 0, "kept": 0}
+        for path, rec in self._stopped():
+            if int(rec.get("resets", 0)) >= max_resets:
+                out["kept"] += 1
+                continue
+            rec.update(count=0, resets=int(rec.get("resets", 0)) + 1, reset_time=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(rec, indent=1))
+            os.replace(tmp, path)
+            out["retried"] += 1
+        return out
+
+    def drop_older_failures(self, root=None, start=True):
+        """Delete the records of STOPPED tasks that older code wrote. Workers call it at every poll too (start=False): a
+        worker that still runs the code from before an update can stop a task again after the updated node started. A
+        poll needs proof that the record is older (no code version, or an ancestor commit) and clears one task at most
+        twice, so two code versions cannot clear each other's records forever."""
+        if not getattr(self, "code", None):   # a worker that does not know its own code clears nothing
+            return 0
+        removed, polls = 0, self.__dict__.setdefault("_poll_drops", {})
+        for path, rec in self._stopped():
+            if not self._older(rec.get("code"), root, unplaced=start) or (not start and polls.get(path.name, 0) >= 2):
+                continue
+            path.unlink(missing_ok=True)
+            removed += 1
+            if not start:
+                polls[path.name] = polls.get(path.name, 0) + 1
+        return removed
+
+    def _older(self, code, root=None, unplaced=False):
+        """True when the record has no code version or its commit is an ancestor of this one. unplaced: the answer for a
+        commit that git cannot place (shallow clone, another checkout)."""
+        current, root = self.code, root or getattr(self, "repo", None)
+        if code is None:
+            return True
+        if " " in current or code.startswith(current) or current.startswith(code):   # "unknown code"; same commit
+            return False
+        cache = self.__dict__.setdefault("_older_cache", {})
+        if code not in cache:
+            cache[code] = True if self._is_ancestor(root, code, current) else \
+                False if self._is_ancestor(root, current, code) else None
+        return unplaced if cache[code] is None else cache[code]
+
+    @staticmethod
+    def _is_ancestor(root, code, of):
+        if not root or " " in code or " " in of:
+            return False
+        try:
+            return subprocess.run(["git", "-c", "safe.directory=*", "-C", str(root), "merge-base", "--is-ancestor",
+                                   code, of], capture_output=True, timeout=10).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
 
     def clear_failures(self):
         removed = 0

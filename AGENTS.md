@@ -31,7 +31,7 @@ User rule (2026-12-28): every push records the state of the experiments, so that
 ## 1. What is being run
 
 **Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
-development (designs v3 to v16, the order stage of v17, the 48 v18 tasks and v19 to v22 share this queue) and the one whose `status` you watch.
+development (designs v3 to v16, the order stage of v17, the 48 v18 tasks, v19 to v22 and v24 share this queue) and the one whose `status` you watch.
 
 Abbreviations, once:
 - **SFT**: supervised fine-tuning on teacher-written target answers. The "handoff SFT" gives every student one common
@@ -104,12 +104,15 @@ instructions and limits, reward rules, 2,048 responses and the same method twice
 pair of states lies within 1 point: this is a result, not a failure. `report` writes two blinded sheets for human
 judgement to `runs-grid/analysis/v21-judge/`; people fill `sheet-1.csv` and `sheet-2.csv`, an agent never does. See
 [v21](docs/v21.md).
-v22 (`v22-*`, 2,168 tasks after v21) trains one Qwen3 1.7B student on eight languages at once: OPD from one, group or
+v24 (`v24-*`, 264 tasks, after v21 and before v22) trains RLVR with the reward `strict+lang` (right answer line and at least
+half of the explanation in the question language) from the SFT start and after OPD, OLMo 3 7B and Qwen3 1.7B and 4B on
+Bengali. The answer-only runs of the same cells are finished runs of earlier designs. See [v24](docs/v24.md).
+v22 (`v22-*`, 2,168 tasks after v24) trains one Qwen3 1.7B student on eight languages at once: OPD from one, group or
 language teachers (Qwen3 8B after RLVR), GRPO against RLOO, one shared adapter against one per language group. One
 teacher model stays loaded and its frozen adapter changes with the language of the question. See [v22](docs/v22.md).
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
-(`grid.json`, `v4.json` ... `v22.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
+(`grid.json`, `v4.json` ... `v24.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
 points; secondary: strict pass@1 and pass@16. A status screen is not a result. Smoke outputs are not results.
 
 Other experiment families in this checkout (earlier studies, kept unchanged to reproduce earlier results):
@@ -127,7 +130,7 @@ Do not start or change these unless the human asks. The rest of this file is abo
 | Status with every detail | `bash scripts/run.sh status --full` (also `--all-nodes`: gone and finished workers) |
 | Run on this node | `bash scripts/run.sh` |
 | Report file | `bash scripts/run.sh report` |
-| Clear failure records | `bash scripts/run.sh retry-failed` |
+| Try STOPPED tasks again | `bash scripts/run.sh` on a node (automatic at every start; never tell the user to run `retry-failed`) |
 | Ask all workers to stop | `bash scripts/run.sh stop` |
 
 - `status` only reads the queue; it writes nothing but the counts in `runs-grid/progress/` (section 0). Do not use `--watch`: it repaints until Ctrl-C and never returns.
@@ -142,7 +145,8 @@ Do not start or change these unless the human asks. The rest of this file is abo
   `$OPD_WORK/reports/<UTC date>/grid-report-<host>-<UTC time>.txt`; `$OPD_WORK/reports/grid-report-latest.txt` points to it. It rewrites the
   files in `runs-grid/analysis/`. If the shared report folder is unavailable, use the printed path under the host runtime folder.
   It also continues the second scoring of saved responses for up to 20 minutes (section 4.1).
-- `retry-failed` deletes **all** failure records, so every STOPPED task becomes startable again.
+- Every start of `run.sh` tries STOPPED tasks again: always after a code change, at most twice under the same code
+  (`Leases.restart_failures`). `retry-failed` deletes **all** failure records; the user does not use it.
 - `stop` creates `runs-grid/STOP`: every worker on every node stops after its current task.
 - Other actions (`smoke`, `workers`, `analyze`, `diagnose`, `records`, `existing`): only when the human asks.
 
@@ -182,7 +186,7 @@ Line by line:
 - **STOP REQUESTED: workers stop after their current task**: appears here when `runs-grid/STOP` exists.
 - **needs attention (N tasks)**: one line per task, `<task id> · <node> · <kind> · <error>`, or one line for
   several tasks with the same error. Kinds:
-  - `STOPPED`: the task failed 2 times and no worker will take it again until `retry-failed`.
+  - `STOPPED`: the task failed 2 times and no worker takes it again until the code changes or `run.sh` starts again (same code: at most 2 restarts).
   - `restarting`: the task failed once, or its node went silent (section 5.1).
   - `problem · hung? no progress record for over 30 min`: a running task wrote no progress for 30 minutes (section 5.1).
   - a line starting with `✗`: the screen's own numbers do not add up.
@@ -257,9 +261,8 @@ You may, without asking:
   a setup or check error. The script stays in the foreground for hours or days and holds the shell it was started
   in: start it only in a terminal the human gave you for that (for example a tmux window), never in the shell you
   need for your next command;
-- run `retry-failed` once for a STOPPED task whose cause is an outside condition that you checked is over (name the
-  check in your report). The script's own instruction is "fix the cause, then run retry-failed"; without a removed
-  cause, do not run it.
+- for a STOPPED task, fix the cause in the code and push it; the next plain `bash scripts/run.sh` on any node tries the
+  task again. Do not run `retry-failed` and do not ask the user to.
 
 You must never:
 - delete, move, rename, create or edit anything under `$OPD_WORK` by hand (run folders, `COMPLETE.json`,
@@ -274,8 +277,7 @@ You must never:
   "about" figures of your own. Accuracy numbers come only from the report file or `runs-grid/analysis/`;
 - judge a research outcome. You report queue state; the registered analysis decides results.
 
-Stop and report, changing nothing, when: a task is STOPPED and you cannot show the cause is gone, or is STOPPED again
-after one `retry-failed`; a worker log says `stopping this worker: ...`; `run.sh` ends with `a model
+Stop and report, changing nothing, when: a task is STOPPED again after its cause was fixed or after two restarts under the same code; a worker log says `stopping this worker: ...`; `run.sh` ends with `a model
 could not be fetched`; or the case is not
 in section 6.
 
@@ -298,7 +300,7 @@ in section 6.
 |---|---|---|
 | `finish ... · N nodes, G GPUs working`, FAILED 0, no attention block (WAITING may be large) | running normally | nothing; report counts when asked |
 | attention: `restarting · ...` | failed once or node went silent; a worker continues it from what it saved (sections 5.1 and 8.1) | nothing; note it; check again later |
-| attention: `STOPPED · <error>` (FAILED ≥ 1) | failed 2 times; skipped by all workers; tasks that depend on it never start | read `runs-grid/.failures/<key>.json` and the worker log; apply the `retry-failed` rule of section 5, otherwise report |
+| attention: `STOPPED · <error>` (FAILED ≥ 1) | failed 2 times; skipped by all workers; tasks that depend on it never start | read `runs-grid/.failures/<key>.json` and the worker log; fix the cause (section 5); the next `run.sh` start tries it again |
 | attention: `hung? no progress record for over 30 min` | task is probably stuck | read the last lines of that node's worker log and report; do not kill the worker (section 5.1) |
 | nodes: `silent >30 min (names)` | that node's workers are gone; other workers take over its tasks (section 5.1) | if it is this node, apply the start rule of section 5; otherwise report the node names |
 | nodes: `idle (names)` while tasks are left | live workers found nothing they can take | `status --full` shows the reason per worker; report it |
@@ -474,6 +476,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | design v19 | `src/opdgrid/v19.py`, `configs/v19.json`, `configs/prereg-v19.json` | `tests_grid/test_v19.py` |
 | design v20 | `src/opdgrid/v20.py`, `configs/v20.json`, `configs/prereg-v20.json` | `tests_grid/test_v20.py` |
 | design v21 | `src/opdgrid/v21.py` (tasks, runners), `v21_report.py` (analysis), `configs/v21.json`, `configs/prereg-v21.json` | `tests_grid/test_v21.py` |
+| design v24 | `src/opdgrid/v24.py`, `configs/v24.json`, `configs/prereg-v24.json` | `tests_grid/test_v24.py` |
 | design v22 | `src/opdgrid/v22.py`, `configs/v22.json`, `configs/prereg-v22.json` | `tests_grid/test_v22.py` |
 | designs v15 to v17 | the same, `v17_report.py` | `tests_grid/test_v15.py`, `test_v15_fixes.py`, `test_v16.py`, `test_v17.py` |
 | corrected scorers, second scoring | `src/opdgrid/rescore.py`, `src/opdgrid/tasks/*_v2.py` (all three studies); the registered `mc_scoring.py`, `mgsm_scoring.py`, `codeexec.py` and their copies are never changed | `tests_grid/test_rescore.py` |

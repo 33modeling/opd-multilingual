@@ -447,6 +447,9 @@ def build_queue(ctx):
     if cfg.get("v21"):
         from .v21 import experiment as v21_tasks
         out.extend(v21_tasks(ctx, out))
+    if cfg.get("v24"):   # before v22: its result decides what the next experiments are
+        from .v24 import experiment as v24_tasks
+        out.extend(v24_tasks(ctx, out))
     if cfg.get("v22"):
         from .v22 import experiment as v22_tasks
         out.extend(v22_tasks(ctx, out))
@@ -3671,6 +3674,9 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         if broken:   # this GPU / process is broken, not one cell
             log(f"stopping this worker: {broken} (broken GPU or environment? details: runs/.failures/)")
             break
+        dropped = leases.drop_older_failures(start=False) if leases is not None else 0
+        if dropped:
+            log(f"{dropped} STOPPED task(s) of older code can be tried again")
         tasks = build_queue(ctx)
         others = failed_here(tasks, leases) if leases is not None and health.streak else set()
         t = next_task(ctx, tasks, leases, skip | others, gpus=gpus, avoid=health.avoid)
@@ -3701,7 +3707,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             failed = [x["id"] for x in waiting if leases is not None and leases.failed(x)]
             log(f"queue idle: {len(waiting)} unfinished task(s)"
                 + (f"; {len(failed)} STOPPED after repeated failures ({len(blocked) - len(failed)} wait on them): "
-                   f"{', '.join(failed[:10])} — fix, then bash scripts/run.sh retry-failed and start again"
+                   f"{', '.join(failed[:10])} — a start of bash scripts/run.sh tries them again (at most 2 times under the same code)"
                    if failed else ""))
             break
         began = time.monotonic()

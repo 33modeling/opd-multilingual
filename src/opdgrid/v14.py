@@ -1294,6 +1294,8 @@ def records(ctx, path=None):
             row.update(sequence=a["sequence"], stage=2, stage1_run=a["start"])
         if row["series"] == "heldout_eval" and f"{row['run']}/curve" not in curves and "update" in row:
             row.update(status="not registered", reason="no held-out curve is registered for this run (adapters kept)")
+            for key in ("acc", "strict_acc", "format", "truncated", "mean_tokens", "items", "responses"):
+                row.pop(key, None)
             continue
         if row["status"] != "measured" or not a["language"]:
             continue

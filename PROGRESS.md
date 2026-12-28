@@ -4,12 +4,12 @@
 
 ## 지금까지
 
-- **작업 27,367개 중 25,151개 완료, 2,216개 남음, 실패 4개**
-- 학습·평가 묶음으로 세면 실험 10,158개 중 9,790개 완료, 368개 남음
+- **작업 27,631개 중 25,151개 완료, 2,480개 남음, 실패 4개**
+- 학습·평가 묶음으로 세면 실험 10,206개 중 9,790개 완료, 416개 남음
 - 완료 수의 근거: 2026-12-28 21:51 KST 클러스터 report(LEFT 48 of 25,199 · DONE 25,151 · FAILED 4, 남은 48개는 모두 v18), 코드 `1826d46`. 그 뒤에 끝난 작업은 여기에 없다.
-- 그 보고서 뒤에 추가된 작업: 2,168개 (v22)
+- 그 보고서 뒤에 추가된 작업: 2,432개 (v24, v22)
 - 세는 단위: 작업 1개 = 큐의 작업 하나(학습, 평가, 준비를 따로 셈). `status --full`과 보고서의 숫자와 같다. `status` 짧은 화면은 학습과 그 평가를 묶은 실험으로 센다.
-- 마지막 갱신: 2026-12-29 00:29 KST
+- 마지막 갱신: 2026-12-29 08:01 KST
 
 ## 현황을 답할 때
 
@@ -23,7 +23,7 @@
 - v18/1.7b/4b/s97/rl: STOPPED: v18 incompatible handoff: handoff/1.7b/s97
 - v18/1.7b/4b/s117/rl: STOPPED: v18 incompatible handoff: handoff/1.7b/s117
 - v18/1.7b/4b/s127/rl: STOPPED: v18 incompatible handoff: handoff/1.7b/s127
-- v18의 멈춤 원인은 `27d9836`(12-28 23:27)에서 고쳤다. 클러스터에서 `git pull` 뒤 `retry-failed`를 실행해야 멈춘 4개와 이를 기다리는 v18 작업이 다시 시작된다. 고친 코드의 클러스터 실행 결과는 아직 없다.
+- v18의 멈춤 원인은 `27d9836`(12-28 23:27)에서 고쳤다. 새 코드로 신규 노드에서 `bash scripts/run.sh`를 시작하면 멈춘 4개와 이를 기다리는 v18 작업이 스스로 다시 시작된다. 고친 코드의 클러스터 실행 결과는 아직 없다.
 
 ## 묶음별
 
@@ -48,13 +48,18 @@
 | v19 | 두 순서: 중국어·스페인어, OLMo 벵골어 | 224/224 | 0 | 0 | 0 | 112/112 | 완료 |
 | v20 | 두 순서: 일본어·태국어·러시아어·프랑스어·스와힐리어 | 624/624 | 0 | 0 | 0 | 288/288 | 완료 |
 | v21 | 순서 결과의 원인을 가르는 실험 | 1,810/1,810 | 0 | 0 | 0 | 866/866 | 완료 |
+| v24 | 정답과 풀이 언어를 함께 보는 보상: OLMo 3와 Qwen3, 벵골어 | 0/264 | 264 | 0 | 0 | 0/48 | 보고 뒤 추가 |
 | v22 | 학생 하나로 8개 언어: 멀티티처, GRPO와 RLOO, 언어군별 어댑터 | 0/2,168 | 2,168 | 0 | 0 | 0/320 | 보고 뒤 추가 |
 
-## 끝나지 않은 단계 6개
+## 끝나지 않은 단계 10개
 
 | 단계 | 이름 | 완료/전체 | 남음 | 실패 |
 |---|---|---:|---:|---:|
 | `v18` | v18 language selection | 0/48 | 48 | 4 |
+| `v24-olmo` | v24 language reward, OLMo | 0/32 | 32 | 0 |
+| `v24-qwen` | v24 language reward, Qwen3 | 0/64 | 64 | 0 |
+| `v24-curve` | v24 curves | 0/88 | 88 | 0 |
+| `v24-long` | v24 2048 tokens | 0/80 | 80 | 0 |
 | `v22-start` | v22 starts | 0/96 | 96 | 0 |
 | `v22-teacher` | v22 language teachers | 0/392 | 392 | 0 |
 | `v22-algorithm` | v22 GRPO and RLOO | 0/288 | 288 | 0 |
@@ -65,5 +70,6 @@
 
 | 시각 | 계획 | 완료 | 남음 | 실패 | 계획 변화 | 바꾼 내용 |
 |---|---:|---:|---:|---:|---|---|
+| 2026-12-29 08:01 KST | 27,631 | 25,151 | 2,480 | 4 | v24 +264 | Added v24 (264 tasks, 48 training runs, before v22): RLVR reward for a right answer in the question language, OLMo 3 and Qwen3 on Bengali. A start of run.sh now tries STOPPED tasks again by itself |
 | 2026-12-29 00:29 KST | 27,367 | 25,151 | 2,216 | 4 | 없음 | Five defects fixed: v18 seeds after a code or GPU change, v18 evaluation batch, blank and miscounted status rows, unequal teacher rollouts per language, evaluation time after a resume. No experiment added |
 | 2026-12-29 00:11 KST | 27,367 | 25,151 | 2,216 | 4 | 없음 | 현황 기록 추가: push마다 PROGRESS.md, 클러스터 status마다 LIVE.md |
