@@ -4098,6 +4098,8 @@ def build_plan(ctx, t):
     # design v6: "rollout_budget" in the task (None = no response cap, RL stops after its updates) and "updates"
     # replace the v3 values; v3-v5 tasks carry neither key, so their plans are unchanged
     plan["rollout_budget"] = p["rollout_budget"] if "rollout_budget" in p else tr["rollout_budget"]
+    if p.get("rollout_budget_per_unit"):      # design v22: a teacher of several languages
+        plan["rollout_budget_per_unit"] = p["rollout_budget_per_unit"]
     if p.get("match_gpu"):               # design v10: updates that fit in the reverse-KL run's GPU-seconds
         plan["match_gpu"] = v10_match(ctx, p["match_gpu"])
         updates = plan["match_gpu"]["updates"]

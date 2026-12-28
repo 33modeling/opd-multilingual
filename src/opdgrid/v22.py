@@ -133,7 +133,8 @@ def experiment(ctx, existing):
                 id = teacher_id(V, arrangement, name, seed)
                 add(id, "v22-teacher", "train", [], rl_h(T, per_t * len(units)), gpus_for(cfg, T), plan="rl", student=T,
                     teacher=None, condition=None, seed=seed, start=None, from_base=True, reward="strict+lang",
-                    language_id=True, snapshot_every=every, **mix(units, per_t))
+                    language_id=True, snapshot_every=every, **mix(units, per_t),
+                    **({"rollout_budget_per_unit": per_t * n} if len(units) > 1 else {}))
                 for u in units:
                     evaluate(f"{id}/eval/{u}", "v22-teacher", T, u, id, teacher=T, role="teacher", condition="T-def",
                              teacher_adapter=id)
@@ -319,8 +320,18 @@ def records(ctx, path=None):
         if plan["rollout_budget"] != p["rollout_budget"] or c["responses"] > p["rollout_budget"]:
             problems.append(f"{id}: {c['responses']} responses, budget {plan['rollout_budget']}, registered {p['rollout_budget']}")
         ups = read_jsonl(ctx.runs / PAIR / id / "updates.jsonl")
-        if [r["unit"] for r in ups] != [p["units"][k % len(p["units"])] for k in range(len(ups))]:
+        at = [r["step"] for r in ups]
+        if at != sorted(set(at)) or any(r["unit"] != p["units"][r["step"] % len(p["units"])] for r in ups):
             problems.append(f"{id}: the languages of the updates are not in turn")
+        each = p.get("rollout_budget_per_unit")
+        if plan.get("rollout_budget_per_unit") != each:
+            problems.append(f"{id}: responses per language {plan.get('rollout_budget_per_unit')}, registered {each}")
+        elif each:
+            got = {u: sum(r["responses"] for r in ups if r["unit"] == u) for u in p["units"]}
+            if set(got.values()) != {each}:
+                problems.append(f"{id}: responses per language {got}, registered {each} each")
+        elif at != list(range(len(ups))):
+            problems.append(f"{id}: updates were passed over")
         used = {r["unit"]: r.get("teacher_adapter") for r in ups}
         want = p.get("teacher_routes") or {}
         if p["plan"] == "opd" and any(a != want.get(u) for u, a in used.items()):

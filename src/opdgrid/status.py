@@ -286,8 +286,10 @@ def parts_of(t):
     """(student tag or None, seed, method column) of a task."""
     parts = t["id"].split("/")
     seed = next((int(x[1:]) for x in parts if re.fullmatch(r"s\d+", x)), t["params"].get("seed"))
-    if parts[0] == "targets":
+    if parts[0].startswith("targets"):   # targets, targets+U (design v21)
         return None, seed, "targets"
+    if parts[0] in ("v18", "v21", "v22"):   # ids that name the arm first: one line per block under the grid
+        return None, seed, "by block"
     if parts[0] == "v7":              # design v7 learning-rate selection (CPU): one line under the grid
         return None, None, "lr select"
     if parts[0] == "v15":             # design v15 configuration selection (CPU): one line under the grid
@@ -858,8 +860,14 @@ def grid_lines(model, width):
         lines.append("   v9 English-SFT check (gate)  " + paint(text, style))
         for k, v in cell_counts(text).items():
             drawn[k] += v
-    for design in ("v13", "v14", "v15"):   # teacher-only evaluations, one line per design
-        alone = [r for r in records if r["col"] == "teacher eval" and r["block"].startswith(design)]
+    for block in dict.fromkeys(r["block"] for r in records if r["col"] == "by block"):
+        text, style = grid_cell([r for r in records if r["col"] == "by block" and r["block"] == block])
+        lines.append(f"   {BLOCK_LABEL.get(block, block)}  " + paint(text, style))
+        for k, v in cell_counts(text).items():
+            drawn[k] += v
+    # teacher-only evaluations, one line per design
+    for design in dict.fromkeys(r["block"].split("-")[0] for r in records if r["col"] == "teacher eval"):
+        alone = [r for r in records if r["col"] == "teacher eval" and r["block"].split("-")[0] == design]
         if alone:
             text, style = grid_cell(alone)
             lines.append(f"   {design} teachers evaluated on E_u  " + paint(text, style))
@@ -897,6 +905,8 @@ def grid_lines(model, width):
                            "dim"))
         for s in students:
             for e in seeds:
+                if not any((s, e, c) in place for c in part):
+                    continue
                 cells = [paint(f"{table[(s, e, c)][0]:<{widths[c]}}", table[(s, e, c)][1]) for c in part]
                 lines.append("  ".join([f"{'   ' + s + ' s' + str(e):<{first}}", *cells]).rstrip())
     for part in wrap("   " + CELL_LEGEND, width, "     "):

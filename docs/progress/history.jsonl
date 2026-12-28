@@ -1,1 +1,2 @@
 {"at": "2026-12-29 00:11 KST", "total": 27367, "done": 25151, "left": 2216, "failed": 4, "delta": {}, "note": "현황 기록 추가: push마다 PROGRESS.md, 클러스터 status마다 LIVE.md"}
+{"at": "2026-12-29 00:29 KST", "total": 27367, "done": 25151, "left": 2216, "failed": 4, "delta": {}, "note": "Five defects fixed: v18 seeds after a code or GPU change, v18 evaluation batch, blank and miscounted status rows, unequal teacher rollouts per language, evaluation time after a resume. No experiment added"}

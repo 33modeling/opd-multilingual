@@ -370,6 +370,7 @@ def test_worker_queue_runs_every_kind_of_task(grid_env, olmo_env, tmp_path, caps
     spent = res["measured"]["cost"]["spent"]["1.7b mgsm-ru"]
     assert set(spent) == {"O->R", "R->O", "R->R", "O->O", "SFT->R"}
     assert spent["O->O"]["teacher_tokens"] > 0 == spent["R->R"]["teacher_tokens"] and spent["R->R"]["input_tokens"] > 0
+    assert all(v["evaluation_seconds"] > 0 for v in spent.values())
     assert res["measured"]["cost"]["same_gpu_seconds"]["1.7b mgsm-ru"]["cells"] == 1
     for f in ("v21-scores.csv.gz", "v21-paired.csv", "v21-tests.csv", "v21-records.jsonl"):
         assert (ctx.runs / "analysis" / f).stat().st_size > 0

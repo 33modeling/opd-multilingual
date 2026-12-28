@@ -354,10 +354,25 @@ def _exercise_grid(grid_env, tmp_path, monkeypatch):
             v18_grid.execute(ctx, tasks[0], ctx.dir(tasks[0]))
     write_json(start / "COMPLETE.json", dict(adapter_sha256=digest, plan_hash=sha256_json(plan)))
     assert v18_run.is_handoff(dict(kind="handoff"))
-    for t in tasks:
+    # the arms of a seed run hours apart: a later commit and another torch build must not end the seed
+    batches, generate, digest_of, version = [], v18_run.generate, v18_run.sha256_file, torch.__version__
+    monkeypatch.setattr(v18_run, "generate", lambda *a, **k: batches.append(k["batch_seqs"]) or generate(*a, **k))
+    for n, t in enumerate(tasks):
         assert all(ctx.complete(x) for x in t["deps"])
+        if n == 1:
+            monkeypatch.setattr(v18_run, "sha256_file", lambda p: "0" * 64 if Path(p).name == "train.py" else digest_of(p))
+            monkeypatch.setattr(torch, "__version__", "0.0-other")
         grid.execute(ctx, t)
         assert ctx.done(t)
+    monkeypatch.setattr(v18_run, "sha256_file", digest_of)
+    monkeypatch.setattr(torch, "__version__", version)
+    root = ctx.dir(tasks[0]).parent / "artifacts"
+    first, other = (read_json(root / t["params"]["arm"] / "environment.json") for t in tasks[:2])
+    assert first[0]["torch"] == str(version) and other[0]["torch"] == "0.0-other" and other[0]["code"]["train.py"] == "0" * 64
+    assert read_json(root / "manifest.json")["torch"] == str(version)
+    with pytest.raises(ValueError, match="identity mismatch.*steps"):
+        v18_run.keep_manifest(root / "manifest.json", {**read_json(root / "manifest.json"), "steps": []})
+    assert set(batches) == {rt.settings["sample_batch"]}        # held-out evaluation: the batch of the H100 settings
     assert grid.next_task(ctx, tasks) is None
     assert v18_grid.report(ctx, records=True)["finished"] == 12
     payload = v18_grid.report(ctx)

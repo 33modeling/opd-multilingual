@@ -74,6 +74,31 @@ def immutable(path, obj):
         write_json(path, obj)
 
 
+ENVIRONMENT = ("code", "torch", "transformers", "classifier", "device")
+
+
+def keep_manifest(path, manifest):
+    """The manifest of a seed, written by its first arm. Its arms start hours or days apart, on other nodes and after
+    a git pull: code, package versions and GPU name may differ and are recorded per arm (environment.json). Everything
+    that defines the experiment must be the same. Returns the stored manifest, whose hash every plan carries."""
+    if not path.exists():
+        write_json(path, manifest)
+        return manifest
+    stored = read_json(path)
+    differ = sorted(k for k in {*stored, *manifest} - set(ENVIRONMENT) if stored.get(k) != manifest.get(k))
+    if differ:
+        raise ValueError(f"experiment identity mismatch at {path}: {', '.join(differ)}")
+    return stored
+
+
+def record_environment(path, manifest):
+    """Code and machine of every session that trained or evaluated this arm."""
+    now = {k: manifest[k] for k in ENVIRONMENT if k in manifest}
+    past = read_json(path) if path.exists() else []
+    if now not in past:
+        write_json(path, [*past, now])
+
+
 def evaluate(rt, holdout, settings, identifier, folder, policy, step):
     stem = f"heldout-{step}"
     info, raw = folder / (stem + ".json"), folder / (stem + ".rows.jsonl.gz")
@@ -89,7 +114,7 @@ def evaluate(rt, holdout, settings, identifier, folder, policy, step):
     partial = folder / (stem + ".partial.jsonl")
     resumed = partial.exists() and partial.stat().st_size > 0
     rows, timing = generate(rt, holdout, role="student", samples=settings["samples"],
-                            max_new=settings["eval_cap"], batch_seqs=settings["batch"],
+                            max_new=settings["eval_cap"], batch_seqs=(settings.get("runtime") or {}).get("sample_batch", settings["batch"]),
                             identifier=identifier, partial=partial,
                             seed_fn=lambda p, j: stable_seed(settings["eval_seed"], "eval", p["unit"], p["id"], j))
     gold = {(p["unit"], p["id"]): p["gold"] for p in holdout}
@@ -220,7 +245,7 @@ def run_study(rt, data, identifier, root, settings, cfg, seed, start, arms, stud
         manifest["lid_model"] = sha256_json(lid_model)
     if guard is not None:
         manifest["code"]["v18_grid.py"] = sha256_file("src/opdgrid/v18_grid.py")
-    immutable(root / "manifest.json", manifest)
+    current, manifest = manifest, keep_manifest(root / "manifest.json", manifest)
     if lid_path:
         immutable(root / "lid-model.json", lid_model)
     immutable(root / "lexicon.json", words)
@@ -242,6 +267,7 @@ def run_study(rt, data, identifier, root, settings, cfg, seed, start, arms, stud
     for arm in arms:
         print("training", arm, flush=True)
         folder = root / arm
+        record_environment(folder / "environment.json", current)
         plan = dict(kind="rl", seed=seed, student=student, arm=arm, start=start, adapter_seed=adapter_seed,
                     manifest=sha256_json(manifest), checkpoint_every=1, snapshot_every=settings["every"],
                     lr=settings["lr"], clip=cfg["train"]["clip"], steps=steps, sample_batch=settings["batch"],

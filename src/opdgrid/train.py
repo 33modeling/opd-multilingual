@@ -176,10 +176,11 @@ class Unit:
             step = state["step"]
             if runtime.policy_hash() != meta["policy_hash"]:
                 raise ValueError("policy hash mismatch on resume")
-            rows = read_jsonl(self.out / "updates.jsonl")[:step]
+            rows = [r for r in read_jsonl(self.out / "updates.jsonl") if r["step"] < step]
         steps = self.plan["steps"]
         every = int(self.plan.get("checkpoint_every", 16))
         budget = self.plan.get("rollout_budget")
+        per_unit = self.plan.get("rollout_budget_per_unit")   # design v22 teachers: every language gets the same
         snapshots = {int(x) for x in self.plan.get("snapshot_responses") or ()}
         snap_every = int(self.plan.get("snapshot_every") or 0)   # design v6: kept adapter every N updates
         gpu_budget = self.plan.get("gpu_budget")   # design v14: stop once this run's GPU-seconds reach the target
@@ -188,6 +189,12 @@ class Unit:
             left = None if budget is None else budget - sum(r.get("responses", 0) for r in rows)
             if left is not None and left < self.plan["rollout"]["samples"]:
                 break
+            if per_unit is not None:
+                mine = per_unit - sum(r.get("responses", 0) for r in rows if r["unit"] == steps[step]["unit"])
+                if mine < self.plan["rollout"]["samples"]:
+                    step += 1                                   # this language has spent its responses
+                    continue
+                left = mine if left is None else min(left, mine)
             if gpu_budget and self._gpu_seconds(rows) >= gpu_budget["target_gpu_seconds"]:
                 break
             if token_budget and loss_tokens(rows) >= token_budget["target_tokens"]:
@@ -203,10 +210,11 @@ class Unit:
                 if used - rows[-1].get("responses", 0) < k <= used:   # (same rollout spend for OPD and RL)
                     save_adapter(self.out / f"adapter@{k}.pt", runtime,
                                  {"plan_hash": self.plan_hash, "step": step, "responses": used})
-            if snap_every and step % snap_every == 0:
-                save_adapter(self.out / f"adapter@u{step}.pt", runtime,
-                             {"plan_hash": self.plan_hash, "step": step, "responses": used})
-            if step % every == 0 or step == len(steps):
+            made = len(rows)     # equals step unless a language that had spent its responses was passed over
+            if snap_every and made % snap_every == 0:
+                save_adapter(self.out / f"adapter@u{made}.pt", runtime,
+                             {"plan_hash": self.plan_hash, "step": made, "responses": used})
+            if made % every == 0 or step == len(steps):
                 write_jsonl(self.out / "updates.jsonl", rows)
                 self._checkpoint(optimizer, step)
         self._check_guard()

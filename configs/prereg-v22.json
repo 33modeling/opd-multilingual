@@ -2224,7 +2224,10 @@
  ],
  "sha256": {
   "configs/v22.json": "36dfd7b6ee02b5cba913ed8c28fc3d65c0066a29ad16f02ed1b32b3eac327cf1",
-  "src/opdgrid/v22.py": "c5b302737fb814b090578a6644c8d684efce99e3251e77c47ca4da1dd9c7191a"
+  "src/opdgrid/v22.py": "ab805e92f46a22d3bdf9ca51ee3ae0fa0df31f5a4f74e9ee45db26e07d28ffac"
  },
+ "amendments": [
+  "2026-12-29 bug fix before any v22 result was read, no change of a task id, estimand, test, unit of inference or threshold: teachers of several languages shared one response budget, so a language whose problems rarely gave mixed rewards took responses from the others. Every language of a teacher now gets the registered 512 responses (train.Unit rollout_budget_per_unit), and records checks it. Earlier hash: src/opdgrid/v22.py c5b302737fb8"
+ ],
  "sha256_note": "hashes of the registered config and of the task and analysis code"
 }

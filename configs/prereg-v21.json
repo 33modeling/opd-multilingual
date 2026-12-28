@@ -1896,10 +1896,11 @@
  "sha256": {
   "configs/v21.json": "406704fad25c296601eb52d5e32e26237886f3f575f79b2345c339b5c94a4424",
   "src/opdgrid/v21.py": "7f54e62a090df5c79d4c49571ee368280d9ae42bb7b3e6f625e3c54b0061dfb0",
-  "src/opdgrid/v21_report.py": "091e67667ca873f98e59bf0b3dc82fe1886a6046337b9af58d12e927672081c7"
+  "src/opdgrid/v21_report.py": "1b0912a701cba047c329a8f56b248aaeeb89b1e598dbdeca400bf5e01ba1e1ee"
  },
  "amendments": [
-  "2026-12-28 bug fixes, no change of a task, estimand, test, unit of inference, threshold or p value: the clusters needed for 1 pp are found by bisection (same value; one estimate took more than a minute); a matching or one-update family whose cells are all decided without a usable one is closed as 'no test'; failed identity checks are collected after every evaluation is read; verified teacher targets are compared at the default number of samples only; judgement sheets saved by Excel are read, and 'judged' needs all three questions; the one-update probe writes its steps file whole. Earlier hashes: src/opdgrid/v21.py 2b6f22596239, src/opdgrid/v21_report.py 35e3ab0fd78d"
+  "2026-12-28 bug fixes, no change of a task, estimand, test, unit of inference, threshold or p value: the clusters needed for 1 pp are found by bisection (same value; one estimate took more than a minute); a matching or one-update family whose cells are all decided without a usable one is closed as 'no test'; failed identity checks are collected after every evaluation is read; verified teacher targets are compared at the default number of samples only; judgement sheets saved by Excel are read, and 'judged' needs all three questions; the one-update probe writes its steps file whole. Earlier hashes: src/opdgrid/v21.py 2b6f22596239, src/opdgrid/v21_report.py 35e3ab0fd78d",
+  "2026-12-29 bug fix, no change of a task, estimand or test: the cost table read the evaluation time from a file that does not hold it, so it was always empty. It now comes from eval.json and is left empty for an evaluation that was continued after a kill. Earlier hash: src/opdgrid/v21_report.py 091e67667ca8"
  ],
  "sha256_note": "hashes of the registered config and of the task and analysis code"
 }

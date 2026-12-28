@@ -359,7 +359,9 @@ def check_records(ctx, path=None, *, verify_sha=True, runs=None, record=None, na
         counts["finished"] += 1
         ups = read_jsonl(ctx.runs / PAIR / id / "updates.jsonl")
         n = c["updates"]
-        if len(ups) != n or [r.get("step") for r in ups] != list(range(n)):
+        at = [r.get("step") for r in ups]    # with a budget per language, a language that spent its own is passed over
+        ordered = at == (sorted(set(at)) if t["params"].get("rollout_budget_per_unit") else list(range(n)))
+        if len(ups) != n or not ordered:
             problems.append(f"{id}: updates.jsonl has {len(ups)} rows / steps out of order (COMPLETE: {n})")
         tb = series["train_batch"]
         if [r.get("update") for r in tb] != list(range(1, n + 1)) or any(r["status"] != "measured" for r in tb):

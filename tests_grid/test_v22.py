@@ -35,6 +35,7 @@ def test_queue_budgets_and_routes(tmp_path):
         ts = {n: by[v22.teacher_id(V, a, n, 581)]["params"] for n in teachers}
         assert sum(p["rollout_budget"] for p in ts.values()) == 8 * 512
         assert all(p["rollout_budget"] == 512 * len(p["units"]) == 4 * p["updates"] for p in ts.values())
+        assert all(p.get("rollout_budget_per_unit") == (512 if len(p["units"]) > 1 else None) for p in ts.values())
         r = v22.routes(V, a, 581, L)
         assert set(r) == set(L) and all(u in by[r[u]]["params"]["units"] for u in L)
     # every student arm: 1,024 responses in a stage, the four routed adapters together too
@@ -126,8 +127,10 @@ def test_every_kind_of_task_on_tiny_models(grid_env, grid_overrides, tmp_path, c
 
     def rollouts(self, spec):   # tiny models never answer correctly: mixed rewards, right language
         problem, prompt, samples = real(self, spec)
+        # one language of the teachers gets mixed rewards on the second problem only: twice the responses per update
+        late = self.plan["student"] == T and spec["unit"] == "mgsm-ru" and spec["cycle"] < 1000
         for k, x in enumerate(samples):
-            x["score"].update(strict=k % 2, language_match=1)
+            x["score"].update(strict=0 if late else k % 2, language_match=1)
         return problem, prompt, samples
     by, need = {t["id"]: t for t in grid.build_queue(ctx)}, []
 
@@ -150,6 +153,14 @@ def test_every_kind_of_task_on_tiny_models(grid_env, grid_overrides, tmp_path, c
     run = lambda a: v22.run_id(a, s, 1)  # noqa: E731
     ups = read_jsonl(d / run("opd-lang") / "updates.jsonl")
     assert [r["unit"] for r in ups] == v22.languages(V) * 2
+    for name in ("joint", "group"):     # the same responses per language however many problems an update tries
+        for id in {i for i in v22.routes(V, name, 1, v22.languages(V)).values()}:
+            got = {}
+            for r in read_jsonl(d / id / "updates.jsonl"):
+                got[r["unit"]] = got.get(r["unit"], 0) + r["responses"]
+            p = by[id]["params"]
+            assert got == dict.fromkeys(p["units"], p["rollout_budget"] // len(p["units"])), (id, got)
+        assert name != "joint" or [r["unit"] for r in read_jsonl(d / id / "updates.jsonl")].count("mgsm-ru") == 1
     assert {r["unit"]: r["teacher_adapter"] for r in ups} == v22.routes(V, "lang", 1, v22.languages(V))
     hashes = {a: ctx.complete(run(a))["final_policy_hash"] for a in ("rl", "rloo", *(f"opd-{a}" for a in v22.ARRANGEMENTS))}
     assert len(set(hashes.values())) == len(hashes)          # every teacher and advantage gives another student
@@ -183,3 +194,16 @@ def test_every_kind_of_task_on_tiny_models(grid_env, grid_overrides, tmp_path, c
     path = d / run("opd-lang") / "updates.jsonl"
     path.write_text(path.read_text().replace(a, b))
     assert any("another teacher" in x for x in v22.records(grid.Context(ctx.cfg, root=tmp_path))[2]["problems"])
+
+
+def test_full_screen_of_the_default_queue_draws_every_task(tmp_path):
+    """v18, v21 and v22 ids name the arm first: read as student and method they made 42,000 lines and lost ten tasks."""
+    import re
+    from opdgrid.grid import format_status, status
+    names = re.findall(r"^CONFIG=\$CONFIG,(\S+)", Path("scripts/grid/run.sh").read_text(), re.M)
+    cfg = grid.load_config("configs/grid.json,configs/grid-h100.json," + ",".join(names))
+    cfg["paths"]["runs"] = str(tmp_path / "runs")
+    ctx = grid.Context(cfg)
+    screen = format_status(status(ctx), gpus=[], host="here", width=160, full=True)
+    assert "screen counts disagree" not in screen and len(screen.splitlines()) < 2000
+    assert "v22 language teachers" in screen and "v21 teachers evaluated on E_u" in screen

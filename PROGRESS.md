@@ -9,7 +9,7 @@
 - 완료 수의 근거: 2026-12-28 21:51 KST 클러스터 report(LEFT 48 of 25,199 · DONE 25,151 · FAILED 4, 남은 48개는 모두 v18), 코드 `1826d46`. 그 뒤에 끝난 작업은 여기에 없다.
 - 그 보고서 뒤에 추가된 작업: 2,168개 (v22)
 - 세는 단위: 작업 1개 = 큐의 작업 하나(학습, 평가, 준비를 따로 셈). `status --full`과 보고서의 숫자와 같다. `status` 짧은 화면은 학습과 그 평가를 묶은 실험으로 센다.
-- 마지막 갱신: 2026-12-29 00:11 KST
+- 마지막 갱신: 2026-12-29 00:29 KST
 
 ## 현황을 답할 때
 
@@ -65,4 +65,5 @@
 
 | 시각 | 계획 | 완료 | 남음 | 실패 | 계획 변화 | 바꾼 내용 |
 |---|---:|---:|---:|---:|---|---|
+| 2026-12-29 00:29 KST | 27,367 | 25,151 | 2,216 | 4 | 없음 | Five defects fixed: v18 seeds after a code or GPU change, v18 evaluation batch, blank and miscounted status rows, unequal teacher rollouts per language, evaluation time after a resume. No experiment added |
 | 2026-12-29 00:11 KST | 27,367 | 25,151 | 2,216 | 4 | 없음 | 현황 기록 추가: push마다 PROGRESS.md, 클러스터 status마다 LIVE.md |

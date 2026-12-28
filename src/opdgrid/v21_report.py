@@ -470,6 +470,14 @@ def cost(ctx, id, gpus, until=None):
     return out
 
 
+def evaluation_seconds(ctx, id):
+    """Wall seconds of an evaluation (eval.json), None when it was continued after a kill: the file then holds the last
+    session only."""
+    path = ctx.runs / PAIR / id / "eval.json"
+    r = read_json(path) if ctx.complete(id) is not None and path.exists() else {}
+    return None if r.get("resumed") else r.get("seconds")
+
+
 def cost_tables(ctx, grid_, P, stage):
     V = ctx.cfg["v21"]
     tasks = {t["id"]: t for t in build_queue(ctx)}
@@ -489,7 +497,7 @@ def cost_tables(ctx, grid_, P, stage):
                     if None in spent:
                         continue
                     total = {f: None if None in (spent[0][f], spent[1][f]) else spent[0][f] + spent[1][f] for f in spent[0]}
-                    seconds = (ctx.complete(stages[1][1]) or {}).get("seconds")
+                    seconds = evaluation_seconds(ctx, stages[1][1])
                     table.setdefault(k, []).append({**total, "evaluation_seconds": seconds})
                     chains.setdefault(x, {})[k] = ([(0, S)] + [(sum(y["gpu_seconds"] for y in spent[:i + 1]), e)
                                                               for i, (_, e) in enumerate(stages)], total["responses"])

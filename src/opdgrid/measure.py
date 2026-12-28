@@ -86,6 +86,7 @@ def evaluate(runtime, problems, *, role, eval_seed, samples, max_new, out_dir, n
     if prompt_line:   # design v21: one more instruction line for the student (prompt comparison)
         more["prompt_line"] = prompt_line
     partial = Path(out_dir) / f"{name}.partial.jsonl"
+    resumed = partial.exists()                      # then `seconds` covers the last session only
     rows, seconds = generate(runtime, problems, role=role, partial=partial, samples=samples, max_new=max_new, executor=executor,
                              identifier=identifier, batch_seqs=batch_seqs,
                              seed_fn=lambda p, j: stable_seed(eval_seed, "eval", p["unit"], p["id"], j), **more)
@@ -93,7 +94,7 @@ def evaluate(runtime, problems, *, role, eval_seed, samples, max_new, out_dir, n
     _check_owner(runtime)
     write_rows(out_dir / f"{name}.rows.jsonl.gz", rows)
     summary = {**(meta or {}), "eval_seed": eval_seed, "samples": samples, "max_new_tokens": max_new,
-               **seconds, **summarize_eval(rows, ks)}
+               **seconds, "resumed": resumed, **summarize_eval(rows, ks)}
     write_json(out_dir / f"{name}.json", summary)
     partial.unlink(missing_ok=True)
     return summary
