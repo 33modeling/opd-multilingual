@@ -325,7 +325,14 @@ def _exercise_grid(grid_env, tmp_path, monkeypatch):
     ctx = grid.Context(cfg)
     rt = ctx.runtime(student=student, teacher=teacher, gpus=1)
     start = ctx.runs / grid.PAIR / "handoff" / grid.tag(student) / "s87"
-    plan = dict(kind="handoff", student=student, seed=87)
+    # Build a real handoff plan. The task name and serialized training kind differ.
+    teacher_tag = grid.tag(cfg["grid"]["handoff_teacher"])
+    target = ctx.runs / grid.PAIR / "targets" / teacher_tag / "mgsm-en" / "s87"
+    write_json(target / "targets.json", {"train:0": {"response_ids": [1]}})
+    handoff = grid.task(f"handoff/{grid.tag(student)}/s87", "handoff", "train",
+                        plan="handoff", student=student, seed=87, units=["mgsm-en"])
+    plan = grid.build_plan(ctx, handoff)
+    assert plan["kind"] == "sft"
     write_json(start / "plan.json", plan)
     digest = train.save_adapter(start / "adapter.pt", rt, dict(plan_hash=sha256_json(plan)))
     write_json(start / "COMPLETE.json", dict(adapter_sha256=digest, plan_hash=sha256_json(plan)))
@@ -333,6 +340,20 @@ def _exercise_grid(grid_env, tmp_path, monkeypatch):
     monkeypatch.setattr(v18_grid, "design", lambda: settings)
     tasks = v18_grid.experiment(ctx)
     assert len(tasks) == 12 and len(v18_grid.report(ctx)["pending"]) == 12
+    for change in ({"seed": 97}, {"student": teacher}, {"kind": "opd"}, {"kind": "rl"},
+                   {"start": {"task": "other"}}, {"sft_stage": {"stage": 2}}, {"frozen": {}}):
+        other = {**plan, **change}
+        write_json(start / "plan.json", other)
+        write_json(start / "COMPLETE.json", dict(adapter_sha256=digest, plan_hash=sha256_json(other)))
+        with pytest.raises(ValueError, match="incompatible handoff"):
+            v18_grid.execute(ctx, tasks[0], ctx.dir(tasks[0]))
+    write_json(start / "plan.json", plan)
+    for adapter_hash, plan_hash in (("bad", sha256_json(plan)), (digest, "bad")):
+        write_json(start / "COMPLETE.json", dict(adapter_sha256=adapter_hash, plan_hash=plan_hash))
+        with pytest.raises(ValueError, match="incompatible handoff"):
+            v18_grid.execute(ctx, tasks[0], ctx.dir(tasks[0]))
+    write_json(start / "COMPLETE.json", dict(adapter_sha256=digest, plan_hash=sha256_json(plan)))
+    assert v18_run.is_handoff(dict(kind="handoff"))
     for t in tasks:
         assert all(ctx.complete(x) for x in t["deps"])
         grid.execute(ctx, t)
@@ -372,3 +393,35 @@ def test_default_run_sh_v18_tasks(tmp_path):
     for t in added:
         assert set(t["deps"]) <= before
         before.add(t["id"])
+
+
+def test_v18_accepts_registered_grid_starts(tmp_path, monkeypatch):
+    from opdgrid import grid, v18_grid
+    from opdgrid.data import Dataset
+
+    cfg = grid.load_config("configs/v18-grid.json")
+    cfg["paths"]["runs"] = str(tmp_path)
+    ctx = grid.Context(cfg)
+    tasks = {t["id"]: t for t in grid.build_queue(ctx)}
+    first = [t for t in tasks.values() if t["block"] == "v18" and t["params"]["arm"] == "rl"]
+    assert {t["params"]["seed"] for t in first} == {87, 97, 117, 127}
+
+    class PassedStartCheck(Exception):
+        pass
+
+    def stop_before_training(*args, **kwargs):
+        raise PassedStartCheck
+
+    monkeypatch.setattr(Dataset, "load", stop_before_training)
+    for task in first:
+        handoff = tasks[task["params"]["handoff"]]
+        for dep in handoff["deps"]:
+            write_json(ctx.runs / grid.PAIR / dep / "targets.json", {"item": {"response_ids": [1]}})
+        plan = grid.build_plan(ctx, handoff)
+        folder = ctx.dir(handoff)
+        write_json(folder / "plan.json", plan)
+        adapter = folder / "adapter.pt"
+        adapter.write_bytes(b"fixture")
+        write_json(folder / "COMPLETE.json", dict(adapter_sha256=sha256_file(adapter), plan_hash=sha256_json(plan)))
+        with pytest.raises(PassedStartCheck):
+            v18_grid.execute(ctx, task, ctx.dir(task))

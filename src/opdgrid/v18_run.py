@@ -22,6 +22,13 @@ from .tasks.mgsm_scoring_v2 import score
 from .util import L10, read_json, sha256_file, sha256_json, stable_seed, write_json
 
 
+def is_handoff(plan):
+    # build_plan serializes the initial handoff as SFT. Later SFT stages
+    # also use that kind, but continue a previous adapter.
+    return (plan.get("kind") in ("sft", "handoff")
+            and not any(key in plan for key in ("start", "sft_stage", "frozen")))
+
+
 def schedule(data, seed, n):
     split = data.splits(seed, "mgsm-en")
     items = list(split["U"])
@@ -151,7 +158,7 @@ def main():
     if a.start:
         init = read_json(a.start / "COMPLETE.json")
         plan = read_json(a.start / "plan.json")
-        if (plan["seed"] != seed or plan["kind"] not in ("handoff", "opd")
+        if (plan["seed"] != seed or (not is_handoff(plan) and plan["kind"] != "opd")
                 or plan["student"].split("/")[-1] != model_name(model) or sha256_json(plan) != init["plan_hash"]
                 or init["adapter_sha256"] != sha256_file(a.start/"adapter.pt")):
             p.error("incompatible grid start")

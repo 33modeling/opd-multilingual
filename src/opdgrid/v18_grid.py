@@ -88,7 +88,7 @@ def execute(ctx, t, out):
     init, plan = read_json(source / "COMPLETE.json"), read_json(source / "plan.json")
     if (
         plan["seed"] != seed
-        or plan["kind"] != "handoff"
+        or not v18_run.is_handoff(plan)
         or plan["student"] != p["student"]
         or init["plan_hash"] != sha256_json(plan)
         or init["adapter_sha256"] != sha256_file(source / "adapter.pt")
