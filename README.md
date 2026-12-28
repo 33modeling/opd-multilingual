@@ -8,6 +8,8 @@ solve rate).
 
 `bash scripts/run.sh` includes [v18 multilingual teacher selection](docs/v18.md) automatically. The same queue runs 12 conditions on four SFT starts and verifies timing, training rewards and fixed evaluation curves.
 
+Done and left experiments at the last push: [PROGRESS.md](PROGRESS.md). On the cluster: `runs-grid/progress/LIVE.md`, rewritten by every `status`.
+
 `bash scripts/run.sh report` writes the full report and its short copy under `$OPD_WORK/reports/YYYY-MM-DD/` (UTC). The latest full report is linked at `$OPD_WORK/reports/grid-report-latest.txt`.
 
 | Folder | Contents |

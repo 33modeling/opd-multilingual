@@ -1421,3 +1421,36 @@ def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=Non
         problems.append(" STOP REQUESTED: workers stop after their current task (starting run.sh again clears it)")
     return "\n".join(summary_screen(model, root=root, now=now, details=out if full else (), problems=problems,
                                      full=full)) + "\n"
+
+
+# ================================================================ progress record (scripts/progress.py)
+def _progress_modules():
+    """scripts/progress.py and its adapter; scripts/ is not a package of src/."""
+    import importlib.util
+    path = Path(__file__).resolve().parents[2] / "scripts" / "progress.py"
+    spec = importlib.util.spec_from_file_location("opd_progress", path)
+    progress = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(progress)
+    return progress, progress.adapter()
+
+
+def write_progress(model):
+    """Counts of this moment into runs-grid/progress/ (LIVE.md for the agent, history.jsonl for comparison). An aid
+    only: no error here reaches the screen or the queue."""
+    try:
+        runs = Path(model["runs"])
+        if not runs.is_dir():
+            return False
+        progress, plan = _progress_modules()
+        attention = [f"{tid}: {why}" for tid, _, why in attention_items(model)]
+        return progress.record_live(runs / "progress", code=code_version(Path(__file__).resolve().parents[2]),
+                                    stages=plan.rows(model["records"]), attention=attention, now=model["now"])
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def progress_lines(runs):
+    try:
+        return (Path(runs) / "progress" / "lines.txt").read_text(encoding="utf-8")
+    except OSError:
+        return "(no progress record)\n"

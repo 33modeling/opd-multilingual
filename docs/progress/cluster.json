@@ -1,0 +1,1089 @@
+{
+ "at": 1798462263,
+ "code": "1826d46",
+ "source": "클러스터 report(LEFT 48 of 25,199 · DONE 25,151 · FAILED 4, 남은 48개는 모두 v18)",
+ "stages": {
+  "targets": {
+   "done": 36,
+   "total": 36,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "handoff": {
+   "done": 20,
+   "total": 20,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "start": {
+   "done": 180,
+   "total": 180,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "opd": {
+   "done": 1080,
+   "total": 1080,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 540,
+   "exp_total": 540
+  },
+  "opd-passk": {
+   "done": 540,
+   "total": 540,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "t-en": {
+   "done": 120,
+   "total": 120,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 60,
+   "exp_total": 60
+  },
+  "t-en-passk": {
+   "done": 60,
+   "total": 60,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "rl": {
+   "done": 360,
+   "total": 360,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 180,
+   "exp_total": 180
+  },
+  "rl-passk": {
+   "done": 180,
+   "total": 180,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v4-objective": {
+   "done": 288,
+   "total": 288,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 144,
+   "exp_total": 144
+  },
+  "v4-capacity": {
+   "done": 432,
+   "total": 432,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 216,
+   "exp_total": 216
+  },
+  "v4-capacity-curve": {
+   "done": 216,
+   "total": 216,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v5-objective": {
+   "done": 936,
+   "total": 936,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 468,
+   "exp_total": 468
+  },
+  "v4-lr": {
+   "done": 72,
+   "total": 72,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 36,
+   "exp_total": 36
+  },
+  "v6-setup": {
+   "done": 196,
+   "total": 196,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v6-updates": {
+   "done": 360,
+   "total": 360,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 180,
+   "exp_total": 180
+  },
+  "v6-updates-curve": {
+   "done": 180,
+   "total": 180,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v6-replicate": {
+   "done": 1008,
+   "total": 1008,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 504,
+   "exp_total": 504
+  },
+  "v6-replicate-curve": {
+   "done": 504,
+   "total": 504,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v6-long": {
+   "done": 144,
+   "total": 144,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 72,
+   "exp_total": 72
+  },
+  "v6-long-curve": {
+   "done": 72,
+   "total": 72,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v7-repair": {
+   "done": 216,
+   "total": 216,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 108,
+   "exp_total": 108
+  },
+  "v7-repair-curve": {
+   "done": 108,
+   "total": 108,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v7-length": {
+   "done": 144,
+   "total": 144,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 72,
+   "exp_total": 72
+  },
+  "v7-length-curve": {
+   "done": 72,
+   "total": 72,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v7-lr-a": {
+   "done": 288,
+   "total": 288,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 144,
+   "exp_total": 144
+  },
+  "v7-lr-a-curve": {
+   "done": 144,
+   "total": 144,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v7-lr-dev": {
+   "done": 216,
+   "total": 216,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v7-lr-select": {
+   "done": 4,
+   "total": 4,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v7-setup": {
+   "done": 40,
+   "total": 40,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v7-lr-b": {
+   "done": 288,
+   "total": 288,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 144,
+   "exp_total": 144
+  },
+  "v7-lr-b-curve": {
+   "done": 144,
+   "total": 144,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v8-setup": {
+   "done": 76,
+   "total": 76,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v8-cross": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v8-cross-curve": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v8-ten": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v8-ten-curve": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v8-control": {
+   "done": 24,
+   "total": 24,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 12,
+   "exp_total": 12
+  },
+  "v8-control-curve": {
+   "done": 12,
+   "total": 12,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v9-olmo-setup": {
+   "done": 152,
+   "total": 152,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v9-lowres-setup": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v9-strong-setup": {
+   "done": 76,
+   "total": 76,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v9-strong-gate": {
+   "done": 1,
+   "total": 1,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v9-lr-setup": {
+   "done": 116,
+   "total": 116,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v9-olmo": {
+   "done": 552,
+   "total": 552,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 276,
+   "exp_total": 276
+  },
+  "v9-olmo-curve": {
+   "done": 276,
+   "total": 276,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v9-lowres": {
+   "done": 64,
+   "total": 64,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v9-lowres-curve": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v9-strong": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v9-strong-curve": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v9-lr": {
+   "done": 288,
+   "total": 288,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 144,
+   "exp_total": 144
+  },
+  "v9-lr-curve": {
+   "done": 144,
+   "total": 144,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v9-size": {
+   "done": 120,
+   "total": 120,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 60,
+   "exp_total": 60
+  },
+  "v9-size-curve": {
+   "done": 60,
+   "total": 60,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v10-gpu": {
+   "done": 360,
+   "total": 360,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 180,
+   "exp_total": 180
+  },
+  "v10-gpu-curve": {
+   "done": 180,
+   "total": 180,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v12-relay": {
+   "done": 576,
+   "total": 576,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 288,
+   "exp_total": 288
+  },
+  "v12-relay-tail": {
+   "done": 72,
+   "total": 72,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v12-relay-curve": {
+   "done": 288,
+   "total": 288,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v13-teacher": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v13-probe": {
+   "done": 432,
+   "total": 432,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 432,
+   "exp_total": 432
+  },
+  "v13-reward": {
+   "done": 120,
+   "total": 120,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 60,
+   "exp_total": 60
+  },
+  "v13-reward-curve": {
+   "done": 60,
+   "total": 60,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v13-long": {
+   "done": 256,
+   "total": 256,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 128,
+   "exp_total": 128
+  },
+  "v13-long-curve": {
+   "done": 128,
+   "total": 128,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v13-relay": {
+   "done": 192,
+   "total": 192,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 96,
+   "exp_total": 96
+  },
+  "v13-relay-curve": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v16-lang": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 16,
+   "exp_total": 16
+  },
+  "v16-evallong": {
+   "done": 64,
+   "total": 64,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 64,
+   "exp_total": 64
+  },
+  "v16-order-sft-setup": {
+   "done": 36,
+   "total": 36,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v16-order-usft-setup": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v16-order-loss": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 24,
+   "exp_total": 24
+  },
+  "v16-order-teacher": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 24,
+   "exp_total": 24
+  },
+  "v16-order-sft": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 24,
+   "exp_total": 24
+  },
+  "v16-order-usft": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 24,
+   "exp_total": 24
+  },
+  "v16-order-length": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 16,
+   "exp_total": 16
+  },
+  "v16-order-length-curve": {
+   "done": 16,
+   "total": 16,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v16-confirm-setup": {
+   "done": 16,
+   "total": 16,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v16-confirm-rkl": {
+   "done": 64,
+   "total": 64,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v16-confirm-relay": {
+   "done": 128,
+   "total": 128,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 64,
+   "exp_total": 64
+  },
+  "v16-confirm-rl": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 16,
+   "exp_total": 16
+  },
+  "v14-seed-setup": {
+   "done": 112,
+   "total": 112,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v14-setup": {
+   "done": 496,
+   "total": 496,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v14-teacher": {
+   "done": 10,
+   "total": 10,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 10,
+   "exp_total": 10
+  },
+  "v14-temp": {
+   "done": 540,
+   "total": 540,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 540,
+   "exp_total": 540
+  },
+  "v14-rkl": {
+   "done": 864,
+   "total": 864,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 432,
+   "exp_total": 432
+  },
+  "v14-rkl-curve": {
+   "done": 72,
+   "total": 72,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v14-gpu": {
+   "done": 864,
+   "total": 864,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 432,
+   "exp_total": 432
+  },
+  "v14-gpu-curve": {
+   "done": 72,
+   "total": 72,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v14-relay": {
+   "done": 432,
+   "total": 432,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 216,
+   "exp_total": 216
+  },
+  "v14-relay-curve": {
+   "done": 216,
+   "total": 216,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v14-ten": {
+   "done": 72,
+   "total": 72,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 36,
+   "exp_total": 36
+  },
+  "v14-long": {
+   "done": 176,
+   "total": 176,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 88,
+   "exp_total": 88
+  },
+  "v15-seed-setup": {
+   "done": 88,
+   "total": 88,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v15-setup": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v15-teacher-rl": {
+   "done": 24,
+   "total": 24,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 24,
+   "exp_total": 24
+  },
+  "v15-teacher": {
+   "done": 24,
+   "total": 24,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 24,
+   "exp_total": 24
+  },
+  "v15-rkl": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v15-rkld": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v15-rlgd": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v15-rlgt": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v15-decode": {
+   "done": 432,
+   "total": 432,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 432,
+   "exp_total": 432
+  },
+  "v15-contam": {
+   "done": 6,
+   "total": 6,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 6,
+   "exp_total": 6
+  },
+  "v15-q-setup": {
+   "done": 136,
+   "total": 136,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v15-reward": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v15-tune-select": {
+   "done": 444,
+   "total": 444,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 216,
+   "exp_total": 216
+  },
+  "v15-tune": {
+   "done": 264,
+   "total": 264,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 132,
+   "exp_total": 132
+  },
+  "v15-family-setup": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v15-family": {
+   "done": 64,
+   "total": 64,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v15-long": {
+   "done": 64,
+   "total": 64,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v15-long-curve": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v11-think-setup": {
+   "done": 60,
+   "total": 60,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v11-family-setup": {
+   "done": 116,
+   "total": 116,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v11-think": {
+   "done": 216,
+   "total": 216,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 108,
+   "exp_total": 108
+  },
+  "v11-think-curve": {
+   "done": 108,
+   "total": 108,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v11-small": {
+   "done": 408,
+   "total": 408,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 204,
+   "exp_total": 204
+  },
+  "v11-small-curve": {
+   "done": 204,
+   "total": 204,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v11-family": {
+   "done": 432,
+   "total": 432,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 216,
+   "exp_total": 216
+  },
+  "v11-family-curve": {
+   "done": 216,
+   "total": 216,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v17-eval": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v18": {
+   "done": 0,
+   "total": 48,
+   "running": 0,
+   "failed": 4,
+   "exp_done": 0,
+   "exp_total": 48
+  },
+  "v19-languages": {
+   "done": 192,
+   "total": 192,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 96,
+   "exp_total": 96
+  },
+  "v19-olmo": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 16,
+   "exp_total": 16
+  },
+  "v20-languages": {
+   "done": 624,
+   "total": 624,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 288,
+   "exp_total": 288
+  },
+  "v21-confirm": {
+   "done": 256,
+   "total": 256,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 128,
+   "exp_total": 128
+  },
+  "v21-setup": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v21-teacher": {
+   "done": 2,
+   "total": 2,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 2,
+   "exp_total": 2
+  },
+  "v21-source": {
+   "done": 384,
+   "total": 384,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 192,
+   "exp_total": 192
+  },
+  "v21-step": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v21-match": {
+   "done": 272,
+   "total": 272,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v21-long": {
+   "done": 240,
+   "total": 240,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v21-cost": {
+   "done": 128,
+   "total": 128,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 64,
+   "exp_total": 64
+  },
+  "v21-credit": {
+   "done": 144,
+   "total": 144,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v21-prompt": {
+   "done": 304,
+   "total": 304,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 304,
+   "exp_total": 304
+  }
+ },
+ "complete_list": true,
+ "attention": [
+  "v18/1.7b/4b/s87/rl: STOPPED: v18 incompatible handoff: handoff/1.7b/s87",
+  "v18/1.7b/4b/s97/rl: STOPPED: v18 incompatible handoff: handoff/1.7b/s97",
+  "v18/1.7b/4b/s117/rl: STOPPED: v18 incompatible handoff: handoff/1.7b/s117",
+  "v18/1.7b/4b/s127/rl: STOPPED: v18 incompatible handoff: handoff/1.7b/s127"
+ ],
+ "todo": [
+  "v18의 멈춤 원인은 `27d9836`(12-28 23:27)에서 고쳤다. 클러스터에서 `git pull` 뒤 `retry-failed`를 실행해야 멈춘 4개와 이를 기다리는 v18 작업이 다시 시작된다. 고친 코드의 클러스터 실행 결과는 아직 없다."
+ ]
+}

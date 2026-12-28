@@ -7,6 +7,27 @@
 You operate the experiment queue of this repository on H100 nodes. Run every command from the repository root.
 When something you see is not described here, stop and report it to the human instead of guessing.
 
+## 0. Progress record: how many experiments are done and how many are left
+
+User rule (2026-12-28): every push records the state of the experiments, so that an agent can answer "how far are we".
+
+**Answering the human** ("현황", "몇 개 남았어"):
+- On a cluster node: run `bash scripts/run.sh status`, then read `runs-grid/progress/LIVE.md` (rewritten by every `status` and `report`:
+  done, left, running and failed counts per stage, stopped tasks, difference to 1, 6 and 24 hours earlier).
+  `history.jsonl` in the same folder keeps the older counts.
+- Without the cluster: read `PROGRESS.md`. Give the time of the report its done counts come from.
+- Say, in this order: total, done, left, failed; which stages are running or left; what is stopped and what it needs;
+  what changed since the last record; the time of the numbers. Counts there are tasks, as in `status --full`; the short screen counts experiments (one training run with its evaluations). Name the unit. `?` means not known: never write 0 for it.
+
+**Every push** (the hook `.githooks/pre-push` refuses a push without it):
+1. A new cluster report arrived: `python3 scripts/progress.py import <report.txt>` (full file or short copy).
+2. `python3 scripts/progress.py update --note "<what this push changes>"`, as the last step before the commit. Commit
+   `PROGRESS.md` and `docs/progress/` together with the change. Do not edit these files by hand, except `todo` in
+   `docs/progress/cluster.json` (what a human has to do next; an import clears it).
+3. In a new clone turn the hook on once: `python3 scripts/progress.py hook`. Never push with `--no-verify`.
+4. A new design needs one line in `GROUPS` of `scripts/progress_plan.py`. `scripts/progress.py` is the same file in opd-multilingual,
+   offpolicy-misranking and tailsft-rebuttal: change all three together. Test: `test_progress.py`.
+
 ## 1. What is being run
 
 **Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
@@ -109,7 +130,7 @@ Do not start or change these unless the human asks. The rest of this file is abo
 | Clear failure records | `bash scripts/run.sh retry-failed` |
 | Ask all workers to stop | `bash scripts/run.sh stop` |
 
-- `status` only reads the queue. Do not use `--watch`: it repaints until Ctrl-C and never returns.
+- `status` only reads the queue; it writes nothing but the counts in `runs-grid/progress/` (section 0). Do not use `--watch`: it repaints until Ctrl-C and never returns.
 - `bash scripts/run.sh` (no argument) runs in the foreground until this node's queue work ends: setup (once,
   shared), a CPU check of the recording code, a model check, then one worker per GPU or GPU pair on **every GPU of
   this node** (`GPUS=0,1` limits the GPUs, `PAIRS` = number of 2-GPU workers, default 1), then the analyses. It also
@@ -457,6 +478,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | designs v15 to v17 | the same, `v17_report.py` | `tests_grid/test_v15.py`, `test_v15_fixes.py`, `test_v16.py`, `test_v17.py` |
 | corrected scorers, second scoring | `src/opdgrid/rescore.py`, `src/opdgrid/tasks/*_v2.py` (all three studies); the registered `mc_scoring.py`, `mgsm_scoring.py`, `codeexec.py` and their copies are never changed | `tests_grid/test_rescore.py` |
 | frozen worker, closed terminal | `lease.py` (`Lease.check`), `scripts/grid/run.sh` (`follow`, `running_pid`) | `tests_grid/test_rescore.py` |
+| progress record | `scripts/progress.py`, `scripts/progress_plan.py`, `src/opdgrid/status.py` (`write_progress`) | `tests_grid/test_progress.py` |
 | short report | `scripts/short_report.py` | `tests/test_short_report.py` |
 
 The queue, plans and analysis of every earlier design are fingerprinted (`configs/prereg-v<N>.json`; tests

@@ -1,0 +1,975 @@
+[
+ {
+  "id": "targets",
+  "label": "teacher targets",
+  "group": "v3",
+  "total": 36,
+  "exp_total": 0
+ },
+ {
+  "id": "handoff",
+  "label": "handoff SFT",
+  "group": "v3",
+  "total": 20,
+  "exp_total": 0
+ },
+ {
+  "id": "start",
+  "label": "start eval",
+  "group": "v3",
+  "total": 180,
+  "exp_total": 0
+ },
+ {
+  "id": "opd",
+  "label": "OPD T-def",
+  "group": "v3",
+  "total": 1080,
+  "exp_total": 540
+ },
+ {
+  "id": "opd-passk",
+  "label": "OPD pass@16",
+  "group": "v3",
+  "total": 540,
+  "exp_total": 0
+ },
+ {
+  "id": "t-en",
+  "label": "OPD T-en",
+  "group": "v3",
+  "total": 120,
+  "exp_total": 60
+ },
+ {
+  "id": "t-en-passk",
+  "label": "T-en pass@16",
+  "group": "v3",
+  "total": 60,
+  "exp_total": 0
+ },
+ {
+  "id": "rl",
+  "label": "RL (GRPO)",
+  "group": "v3",
+  "total": 360,
+  "exp_total": 180
+ },
+ {
+  "id": "rl-passk",
+  "label": "RL pass@16",
+  "group": "v3",
+  "total": 180,
+  "exp_total": 0
+ },
+ {
+  "id": "v4-objective",
+  "label": "v4 reverse KL",
+  "group": "v4",
+  "total": 288,
+  "exp_total": 144
+ },
+ {
+  "id": "v4-capacity",
+  "label": "v4 LoRA r32",
+  "group": "v4",
+  "total": 432,
+  "exp_total": 216
+ },
+ {
+  "id": "v4-capacity-curve",
+  "label": "v4 r32 @128",
+  "group": "v4",
+  "total": 216,
+  "exp_total": 0
+ },
+ {
+  "id": "v5-objective",
+  "label": "v5 rKL cells",
+  "group": "v5",
+  "total": 936,
+  "exp_total": 468
+ },
+ {
+  "id": "v4-lr",
+  "label": "v4 lr check",
+  "group": "v4",
+  "total": 72,
+  "exp_total": 36
+ },
+ {
+  "id": "v6-setup",
+  "label": "v6 new-seed setup",
+  "group": "v6",
+  "total": 196,
+  "exp_total": 0
+ },
+ {
+  "id": "v6-updates",
+  "label": "v6 RL 128 updates",
+  "group": "v6",
+  "total": 360,
+  "exp_total": 180
+ },
+ {
+  "id": "v6-updates-curve",
+  "label": "v6 RL u128 curve",
+  "group": "v6",
+  "total": 180,
+  "exp_total": 0
+ },
+ {
+  "id": "v6-replicate",
+  "label": "v6 new seeds",
+  "group": "v6",
+  "total": 1008,
+  "exp_total": 504
+ },
+ {
+  "id": "v6-replicate-curve",
+  "label": "v6 new-seed curve",
+  "group": "v6",
+  "total": 504,
+  "exp_total": 0
+ },
+ {
+  "id": "v6-long",
+  "label": "v6 2048 responses",
+  "group": "v6",
+  "total": 144,
+  "exp_total": 72
+ },
+ {
+  "id": "v6-long-curve",
+  "label": "v6 2048 curve",
+  "group": "v6",
+  "total": 72,
+  "exp_total": 0
+ },
+ {
+  "id": "v7-repair",
+  "label": "v7 rKL + reward",
+  "group": "v7",
+  "total": 216,
+  "exp_total": 108
+ },
+ {
+  "id": "v7-repair-curve",
+  "label": "v7 repair curve",
+  "group": "v7",
+  "total": 108,
+  "exp_total": 0
+ },
+ {
+  "id": "v7-length",
+  "label": "v7 rollout cap",
+  "group": "v7",
+  "total": 144,
+  "exp_total": 72
+ },
+ {
+  "id": "v7-length-curve",
+  "label": "v7 length curve",
+  "group": "v7",
+  "total": 72,
+  "exp_total": 0
+ },
+ {
+  "id": "v7-lr-a",
+  "label": "v7 lr seeds A",
+  "group": "v7",
+  "total": 288,
+  "exp_total": 144
+ },
+ {
+  "id": "v7-lr-a-curve",
+  "label": "v7 lr-A curve",
+  "group": "v7",
+  "total": 144,
+  "exp_total": 0
+ },
+ {
+  "id": "v7-lr-dev",
+  "label": "v7 S0 dev eval",
+  "group": "v7",
+  "total": 216,
+  "exp_total": 0
+ },
+ {
+  "id": "v7-lr-select",
+  "label": "v7 lr choice",
+  "group": "v7",
+  "total": 4,
+  "exp_total": 0
+ },
+ {
+  "id": "v7-setup",
+  "label": "v7 new-seed setup",
+  "group": "v7",
+  "total": 40,
+  "exp_total": 0
+ },
+ {
+  "id": "v7-lr-b",
+  "label": "v7 lr* seeds B",
+  "group": "v7",
+  "total": 288,
+  "exp_total": 144
+ },
+ {
+  "id": "v7-lr-b-curve",
+  "label": "v7 lr-B curve",
+  "group": "v7",
+  "total": 144,
+  "exp_total": 0
+ },
+ {
+  "id": "v8-setup",
+  "label": "v8 T-en SFT setup",
+  "group": "v8",
+  "total": 76,
+  "exp_total": 0
+ },
+ {
+  "id": "v8-cross",
+  "label": "v8 rKL T-en",
+  "group": "v8",
+  "total": 96,
+  "exp_total": 48
+ },
+ {
+  "id": "v8-cross-curve",
+  "label": "v8 rKL T-en curve",
+  "group": "v8",
+  "total": 48,
+  "exp_total": 0
+ },
+ {
+  "id": "v8-ten",
+  "label": "v8 RL after T-en SFT",
+  "group": "v8",
+  "total": 96,
+  "exp_total": 48
+ },
+ {
+  "id": "v8-ten-curve",
+  "label": "v8 RL T-en curve",
+  "group": "v8",
+  "total": 48,
+  "exp_total": 0
+ },
+ {
+  "id": "v8-control",
+  "label": "v8 added controls",
+  "group": "v8",
+  "total": 24,
+  "exp_total": 12
+ },
+ {
+  "id": "v8-control-curve",
+  "label": "v8 control curve",
+  "group": "v8",
+  "total": 12,
+  "exp_total": 0
+ },
+ {
+  "id": "v9-olmo-setup",
+  "label": "v9 OLMo setup",
+  "group": "v9",
+  "total": 152,
+  "exp_total": 0
+ },
+ {
+  "id": "v9-lowres-setup",
+  "label": "v9 th/sw start",
+  "group": "v9",
+  "total": 32,
+  "exp_total": 0
+ },
+ {
+  "id": "v9-strong-setup",
+  "label": "v9 English SFT setup",
+  "group": "v9",
+  "total": 76,
+  "exp_total": 0
+ },
+ {
+  "id": "v9-strong-gate",
+  "label": "v9 SFT check",
+  "group": "v9",
+  "total": 1,
+  "exp_total": 0
+ },
+ {
+  "id": "v9-lr-setup",
+  "label": "v9 lr new-seed setup",
+  "group": "v9",
+  "total": 116,
+  "exp_total": 0
+ },
+ {
+  "id": "v9-olmo",
+  "label": "v9 OLMo arms",
+  "group": "v9",
+  "total": 552,
+  "exp_total": 276
+ },
+ {
+  "id": "v9-olmo-curve",
+  "label": "v9 OLMo curve",
+  "group": "v9",
+  "total": 276,
+  "exp_total": 0
+ },
+ {
+  "id": "v9-lowres",
+  "label": "v9 RL th/sw",
+  "group": "v9",
+  "total": 64,
+  "exp_total": 32
+ },
+ {
+  "id": "v9-lowres-curve",
+  "label": "v9 th/sw curve",
+  "group": "v9",
+  "total": 32,
+  "exp_total": 0
+ },
+ {
+  "id": "v9-strong",
+  "label": "v9 RL after Eng SFT",
+  "group": "v9",
+  "total": 96,
+  "exp_total": 48
+ },
+ {
+  "id": "v9-strong-curve",
+  "label": "v9 Eng-SFT curve",
+  "group": "v9",
+  "total": 48,
+  "exp_total": 0
+ },
+ {
+  "id": "v9-lr",
+  "label": "v9 lr* new seeds",
+  "group": "v9",
+  "total": 288,
+  "exp_total": 144
+ },
+ {
+  "id": "v9-lr-curve",
+  "label": "v9 lr* curve",
+  "group": "v9",
+  "total": 144,
+  "exp_total": 0
+ },
+ {
+  "id": "v9-size",
+  "label": "v9 rKL T-en sizes",
+  "group": "v9",
+  "total": 120,
+  "exp_total": 60
+ },
+ {
+  "id": "v9-size-curve",
+  "label": "v9 size curve",
+  "group": "v9",
+  "total": 60,
+  "exp_total": 0
+ },
+ {
+  "id": "v10-gpu",
+  "label": "v10 RL equal GPU-h",
+  "group": "v10",
+  "total": 360,
+  "exp_total": 180
+ },
+ {
+  "id": "v10-gpu-curve",
+  "label": "v10 equal GPU-h curve",
+  "group": "v10",
+  "total": 180,
+  "exp_total": 0
+ },
+ {
+  "id": "v12-relay",
+  "label": "v12 relay stage 2",
+  "group": "v12",
+  "total": 576,
+  "exp_total": 288
+ },
+ {
+  "id": "v12-relay-tail",
+  "label": "v12 RLVR tail",
+  "group": "v12",
+  "total": 72,
+  "exp_total": 0
+ },
+ {
+  "id": "v12-relay-curve",
+  "label": "v12 relay curve",
+  "group": "v12",
+  "total": 288,
+  "exp_total": 0
+ },
+ {
+  "id": "v13-teacher",
+  "label": "v13 teacher eval",
+  "group": "v13",
+  "total": 48,
+  "exp_total": 48
+ },
+ {
+  "id": "v13-probe",
+  "label": "v13 decoding probe",
+  "group": "v13",
+  "total": 432,
+  "exp_total": 432
+ },
+ {
+  "id": "v13-reward",
+  "label": "v13 last-number reward",
+  "group": "v13",
+  "total": 120,
+  "exp_total": 60
+ },
+ {
+  "id": "v13-reward-curve",
+  "label": "v13 reward curve",
+  "group": "v13",
+  "total": 60,
+  "exp_total": 0
+ },
+ {
+  "id": "v13-long",
+  "label": "v13 long rollout cap",
+  "group": "v13",
+  "total": 256,
+  "exp_total": 128
+ },
+ {
+  "id": "v13-long-curve",
+  "label": "v13 long cap curve",
+  "group": "v13",
+  "total": 128,
+  "exp_total": 0
+ },
+ {
+  "id": "v13-relay",
+  "label": "v13 relay 1.7B",
+  "group": "v13",
+  "total": 192,
+  "exp_total": 96
+ },
+ {
+  "id": "v13-relay-curve",
+  "label": "v13 relay curve",
+  "group": "v13",
+  "total": 96,
+  "exp_total": 0
+ },
+ {
+  "id": "v16-lang",
+  "label": "v16 language reward",
+  "group": "v16",
+  "total": 32,
+  "exp_total": 16
+ },
+ {
+  "id": "v16-evallong",
+  "label": "v16 long eval limit",
+  "group": "v16",
+  "total": 64,
+  "exp_total": 64
+ },
+ {
+  "id": "v16-order-sft-setup",
+  "label": "v16 second SFT stage",
+  "group": "v16",
+  "total": 36,
+  "exp_total": 0
+ },
+ {
+  "id": "v16-order-usft-setup",
+  "label": "v16 unit-only SFT stage",
+  "group": "v16",
+  "total": 48,
+  "exp_total": 0
+ },
+ {
+  "id": "v16-order-loss",
+  "label": "v16 RLVR after fkl",
+  "group": "v16",
+  "total": 48,
+  "exp_total": 24
+ },
+ {
+  "id": "v16-order-teacher",
+  "label": "v16 RLVR after rkl (8B)",
+  "group": "v16",
+  "total": 48,
+  "exp_total": 24
+ },
+ {
+  "id": "v16-order-sft",
+  "label": "v16 RLVR after more SFT",
+  "group": "v16",
+  "total": 48,
+  "exp_total": 24
+ },
+ {
+  "id": "v16-order-usft",
+  "label": "v16 RLVR after unit SFT",
+  "group": "v16",
+  "total": 48,
+  "exp_total": 24
+ },
+ {
+  "id": "v16-order-length",
+  "label": "v16 RLVR 2048 responses",
+  "group": "v16",
+  "total": 32,
+  "exp_total": 16
+ },
+ {
+  "id": "v16-order-length-curve",
+  "label": "v16 2048-response curves",
+  "group": "v16",
+  "total": 16,
+  "exp_total": 0
+ },
+ {
+  "id": "v16-confirm-setup",
+  "label": "v16 confirmation starts",
+  "group": "v16",
+  "total": 16,
+  "exp_total": 0
+ },
+ {
+  "id": "v16-confirm-rkl",
+  "label": "v16 confirmation rKL",
+  "group": "v16",
+  "total": 64,
+  "exp_total": 32
+ },
+ {
+  "id": "v16-confirm-relay",
+  "label": "v16 confirmation 2 stages",
+  "group": "v16",
+  "total": 128,
+  "exp_total": 64
+ },
+ {
+  "id": "v16-confirm-rl",
+  "label": "v16 confirmation RLVR",
+  "group": "v16",
+  "total": 32,
+  "exp_total": 16
+ },
+ {
+  "id": "v14-seed-setup",
+  "label": "v14 new-seed setup",
+  "group": "v14",
+  "total": 112,
+  "exp_total": 0
+ },
+ {
+  "id": "v14-setup",
+  "label": "v14 new-unit starts",
+  "group": "v14",
+  "total": 496,
+  "exp_total": 0
+ },
+ {
+  "id": "v14-teacher",
+  "label": "v14 teacher eval",
+  "group": "v14",
+  "total": 10,
+  "exp_total": 10
+ },
+ {
+  "id": "v14-temp",
+  "label": "v14 temperature probe",
+  "group": "v14",
+  "total": 540,
+  "exp_total": 540
+ },
+ {
+  "id": "v14-rkl",
+  "label": "v14 reverse-KL OPD",
+  "group": "v14",
+  "total": 864,
+  "exp_total": 432
+ },
+ {
+  "id": "v14-rkl-curve",
+  "label": "v14 reverse-KL curve",
+  "group": "v14",
+  "total": 72,
+  "exp_total": 0
+ },
+ {
+  "id": "v14-gpu",
+  "label": "v14 RLVR equal GPU-h",
+  "group": "v14",
+  "total": 864,
+  "exp_total": 432
+ },
+ {
+  "id": "v14-gpu-curve",
+  "label": "v14 equal GPU-h curve",
+  "group": "v14",
+  "total": 72,
+  "exp_total": 0
+ },
+ {
+  "id": "v14-relay",
+  "label": "v14 relay stage 2",
+  "group": "v14",
+  "total": 432,
+  "exp_total": 216
+ },
+ {
+  "id": "v14-relay-curve",
+  "label": "v14 relay curve",
+  "group": "v14",
+  "total": 216,
+  "exp_total": 0
+ },
+ {
+  "id": "v14-ten",
+  "label": "v14 rKL T-en teacher",
+  "group": "v14",
+  "total": 72,
+  "exp_total": 36
+ },
+ {
+  "id": "v14-long",
+  "label": "v14 long cap bn",
+  "group": "v14",
+  "total": 176,
+  "exp_total": 88
+ },
+ {
+  "id": "v15-seed-setup",
+  "label": "v15 new-seed setup",
+  "group": "v15",
+  "total": 88,
+  "exp_total": 0
+ },
+ {
+  "id": "v15-setup",
+  "label": "v15 starts",
+  "group": "v15",
+  "total": 48,
+  "exp_total": 0
+ },
+ {
+  "id": "v15-teacher-rl",
+  "label": "v15 teacher RLVR",
+  "group": "v15",
+  "total": 24,
+  "exp_total": 24
+ },
+ {
+  "id": "v15-teacher",
+  "label": "v15 teacher eval",
+  "group": "v15",
+  "total": 24,
+  "exp_total": 24
+ },
+ {
+  "id": "v15-rkl",
+  "label": "v15 rKL base teacher",
+  "group": "v15",
+  "total": 96,
+  "exp_total": 48
+ },
+ {
+  "id": "v15-rkld",
+  "label": "v15 rKL domain teacher",
+  "group": "v15",
+  "total": 96,
+  "exp_total": 48
+ },
+ {
+  "id": "v15-rlgd",
+  "label": "v15 RLVR student GPU-h",
+  "group": "v15",
+  "total": 96,
+  "exp_total": 48
+ },
+ {
+  "id": "v15-rlgt",
+  "label": "v15 RLVR total GPU-h",
+  "group": "v15",
+  "total": 96,
+  "exp_total": 48
+ },
+ {
+  "id": "v15-decode",
+  "label": "v15 recommended decoding",
+  "group": "v15",
+  "total": 432,
+  "exp_total": 432
+ },
+ {
+  "id": "v15-contam",
+  "label": "v15 contamination probe",
+  "group": "v15",
+  "total": 6,
+  "exp_total": 6
+ },
+ {
+  "id": "v15-q-setup",
+  "label": "v15 new Qwen3 seeds",
+  "group": "v15",
+  "total": 136,
+  "exp_total": 0
+ },
+ {
+  "id": "v15-reward",
+  "label": "v15 random reward",
+  "group": "v15",
+  "total": 96,
+  "exp_total": 48
+ },
+ {
+  "id": "v15-tune-select",
+  "label": "v15 tuning search",
+  "group": "v15",
+  "total": 444,
+  "exp_total": 216
+ },
+ {
+  "id": "v15-tune",
+  "label": "v15 tuned vs default",
+  "group": "v15",
+  "total": 264,
+  "exp_total": 132
+ },
+ {
+  "id": "v15-family-setup",
+  "label": "v15 other families setup",
+  "group": "v15",
+  "total": 96,
+  "exp_total": 0
+ },
+ {
+  "id": "v15-family",
+  "label": "v15 other families",
+  "group": "v15",
+  "total": 64,
+  "exp_total": 32
+ },
+ {
+  "id": "v15-long",
+  "label": "v15 long budget",
+  "group": "v15",
+  "total": 64,
+  "exp_total": 32
+ },
+ {
+  "id": "v15-long-curve",
+  "label": "v15 long budget curve",
+  "group": "v15",
+  "total": 32,
+  "exp_total": 0
+ },
+ {
+  "id": "v11-think-setup",
+  "label": "v11 thinking setup",
+  "group": "v11",
+  "total": 60,
+  "exp_total": 0
+ },
+ {
+  "id": "v11-family-setup",
+  "label": "v11 Qwen2.5 setup",
+  "group": "v11",
+  "total": 116,
+  "exp_total": 0
+ },
+ {
+  "id": "v11-think",
+  "label": "v11 thinking arms",
+  "group": "v11",
+  "total": 216,
+  "exp_total": 108
+ },
+ {
+  "id": "v11-think-curve",
+  "label": "v11 thinking curve",
+  "group": "v11",
+  "total": 108,
+  "exp_total": 0
+ },
+ {
+  "id": "v11-small",
+  "label": "v11 0.6B new seeds",
+  "group": "v11",
+  "total": 408,
+  "exp_total": 204
+ },
+ {
+  "id": "v11-small-curve",
+  "label": "v11 0.6B curve",
+  "group": "v11",
+  "total": 204,
+  "exp_total": 0
+ },
+ {
+  "id": "v11-family",
+  "label": "v11 Qwen2.5 arms",
+  "group": "v11",
+  "total": 432,
+  "exp_total": 216
+ },
+ {
+  "id": "v11-family-curve",
+  "label": "v11 Qwen2.5 curve",
+  "group": "v11",
+  "total": 216,
+  "exp_total": 0
+ },
+ {
+  "id": "v17-eval",
+  "label": "v17 order, long limit",
+  "group": "v17",
+  "total": 32,
+  "exp_total": 32
+ },
+ {
+  "id": "v18",
+  "label": "v18 language selection",
+  "group": "v18",
+  "total": 48,
+  "exp_total": 48
+ },
+ {
+  "id": "v19-languages",
+  "label": "v19 orders zh, es",
+  "group": "v19",
+  "total": 192,
+  "exp_total": 96
+ },
+ {
+  "id": "v19-olmo",
+  "label": "v19 orders OLMo bn",
+  "group": "v19",
+  "total": 32,
+  "exp_total": 16
+ },
+ {
+  "id": "v20-languages",
+  "label": "v20 orders 5 langs",
+  "group": "v20",
+  "total": 624,
+  "exp_total": 288
+ },
+ {
+  "id": "v21-confirm",
+  "label": "v21 orders new seeds",
+  "group": "v21",
+  "total": 256,
+  "exp_total": 128
+ },
+ {
+  "id": "v21-setup",
+  "label": "v21 setup",
+  "group": "v21",
+  "total": 48,
+  "exp_total": 0
+ },
+ {
+  "id": "v21-teacher",
+  "label": "v21 teacher ru, fr",
+  "group": "v21",
+  "total": 2,
+  "exp_total": 2
+ },
+ {
+  "id": "v21-source",
+  "label": "v21 first stage",
+  "group": "v21",
+  "total": 384,
+  "exp_total": 192
+ },
+ {
+  "id": "v21-step",
+  "label": "v21 one update",
+  "group": "v21",
+  "total": 32,
+  "exp_total": 32
+ },
+ {
+  "id": "v21-match",
+  "label": "v21 matched starts",
+  "group": "v21",
+  "total": 272,
+  "exp_total": 48
+ },
+ {
+  "id": "v21-long",
+  "label": "v21 2048 responses",
+  "group": "v21",
+  "total": 240,
+  "exp_total": 48
+ },
+ {
+  "id": "v21-cost",
+  "label": "v21 same method twice",
+  "group": "v21",
+  "total": 128,
+  "exp_total": 64
+ },
+ {
+  "id": "v21-credit",
+  "label": "v21 reward rules",
+  "group": "v21",
+  "total": 144,
+  "exp_total": 48
+ },
+ {
+  "id": "v21-prompt",
+  "label": "v21 prompts, limits",
+  "group": "v21",
+  "total": 304,
+  "exp_total": 304
+ },
+ {
+  "id": "v22-start",
+  "label": "v22 starts",
+  "group": "v22",
+  "total": 96,
+  "exp_total": 0
+ },
+ {
+  "id": "v22-teacher",
+  "label": "v22 language teachers",
+  "group": "v22",
+  "total": 392,
+  "exp_total": 136
+ },
+ {
+  "id": "v22-algorithm",
+  "label": "v22 GRPO and RLOO",
+  "group": "v22",
+  "total": 288,
+  "exp_total": 24
+ },
+ {
+  "id": "v22-opd",
+  "label": "v22 teachers, OPD, RL",
+  "group": "v22",
+  "total": 960,
+  "exp_total": 80
+ },
+ {
+  "id": "v22-adapters",
+  "label": "v22 adapters",
+  "group": "v22",
+  "total": 432,
+  "exp_total": 80
+ }
+]

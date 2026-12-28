@@ -220,12 +220,15 @@ def main(argv=None):
 
             def show():
                 from .rescore import progress_line
-                text = format_status(status(ctx, leases, log_dir=os.environ.get("OPDGRID_LOG_DIR")),
-                                     all_nodes=args.all_nodes, full=args.full or args.all_nodes)
+                model = status(ctx, leases, log_dir=os.environ.get("OPDGRID_LOG_DIR"))
+                text = format_status(model, all_nodes=args.all_nodes, full=args.full or args.all_nodes)
+                screen.write_progress(model)
                 second = progress_line(ctx.runs)   # after the title line; the box stays last
                 return text.replace("\n", f"\n{second}\n", 1) if second else text
             if args.watch is None:
                 sys.stdout.write(show())
+                if os.environ.get("OPDGRID_STATUS_RESULTS") == "1":   # run.sh report only: scripts/progress.py import
+                    sys.stdout.write("\n== progress\n" + screen.progress_lines(ctx.runs))
                 return
             try:
                 while True:
