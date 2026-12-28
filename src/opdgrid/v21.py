@@ -15,13 +15,12 @@ This module holds the tasks and their runners; v21_report.py the analysis.
 """
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 
 from .grid import (PAIR, eval_hours, eval_items, gpus_for, rows_language, size_factor, tag, task, v4_arm_id)
 from .records import read_rows, write_rows
-from .util import language_of, read_json, read_jsonl, sha256_file, stable_seed, write_json
+from .util import language_of, read_json, read_jsonl, sha256_file, stable_seed, write_json, write_jsonl
 
 STAGE1 = ("ce", "fkl", "ofkl")      # H, F and O-F of the plan; S = no extra stage and O-R = the v16 runs
 
@@ -481,9 +480,8 @@ def run_step(ctx, t, out):
                "resampled": {k: 100 * sum(map(f, new)) / len(new) - level[k] for k, f in values.items()},
                "weighted": {k: 100 * (sum(x * f(r) for x, r in zip(w, good)) / total
                                       - sum(map(f, good)) / len(good)) for k, f in values.items()} if w else None}
-        with open(out / "steps.jsonl", "a") as handle:
-            handle.write(json.dumps(row) + "\n")
         done[group, label] = row
+        write_jsonl(out / "steps.jsonl", done.values())   # whole file, atomic: a killed node leaves no half line
 
     plan = {"kind": "rl", "seed": p["seed"], "sample_batch": cfg["runtime"]["sample_batch"],
             "rollout": {"samples": cfg["train"]["rl"]["samples"], "max_new": cap, "tag": "r0"}}

@@ -1895,8 +1895,11 @@
  ],
  "sha256": {
   "configs/v21.json": "406704fad25c296601eb52d5e32e26237886f3f575f79b2345c339b5c94a4424",
-  "src/opdgrid/v21.py": "2b6f22596239f65610f273db2515f53ca379dadecc52049dd450d323f6d90a34",
-  "src/opdgrid/v21_report.py": "35e3ab0fd78d4ea00fbbcb8c4f9f5e415915eaefcb193b741f1a3c595deb2879"
+  "src/opdgrid/v21.py": "7f54e62a090df5c79d4c49571ee368280d9ae42bb7b3e6f625e3c54b0061dfb0",
+  "src/opdgrid/v21_report.py": "091e67667ca873f98e59bf0b3dc82fe1886a6046337b9af58d12e927672081c7"
  },
+ "amendments": [
+  "2026-12-28 bug fixes, no change of a task, estimand, test, unit of inference, threshold or p value: the clusters needed for 1 pp are found by bisection (same value; one estimate took more than a minute); a matching or one-update family whose cells are all decided without a usable one is closed as 'no test'; failed identity checks are collected after every evaluation is read; verified teacher targets are compared at the default number of samples only; judgement sheets saved by Excel are read, and 'judged' needs all three questions; the one-update probe writes its steps file whole. Earlier hashes: src/opdgrid/v21.py 2b6f22596239, src/opdgrid/v21_report.py 35e3ab0fd78d"
+ ],
  "sha256_note": "hashes of the registered config and of the task and analysis code"
 }

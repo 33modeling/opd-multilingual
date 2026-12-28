@@ -6,6 +6,7 @@ averaged first, then each other. A value that does not exist is None and is prin
 from __future__ import annotations
 
 import csv
+from functools import lru_cache
 import gzip
 from itertools import product
 from pathlib import Path
@@ -115,6 +116,26 @@ def paired(ctx, cells, f):
     return out
 
 
+@lru_cache(maxsize=None)
+def _unit_mde(n, power):
+    """Smallest detectable difference for a pair SD of 1: it depends on n and the power only (about 0.3 s each)."""
+    return stats.mde(1., n, power=power, alternative="two-sided")
+
+
+def _clusters_needed(sd, power, effect, most=2000):
+    """The smallest number of clusters whose detectable difference is at most `effect`, that is, whose power at
+    `effect` is at least `power`; None above `most`. The power grows with n, so a bisection finds it."""
+    def enough(n):
+        return stats.nct_sf(stats.t_ppf(0.975, n - 1), n - 1, effect / sd * n ** 0.5) >= power
+    if not enough(most):
+        return None
+    low, high = 1, most
+    while high - low > 1:
+        mid = (low + high) // 2
+        low, high = (low, mid) if enough(mid) else (mid, high)
+    return high
+
+
 def estimate(xs, expected, S=None, effect=1.0, power=0.8):
     """Two-sided clustered test plus 95% interval, smallest detectable difference and clusters needed for `effect`."""
     t = clustered(xs, expected, "two-sided", None, S or {})
@@ -124,9 +145,8 @@ def estimate(xs, expected, S=None, effect=1.0, power=0.8):
         h = stats.t_ppf(0.975, n - 1) * t["se"]
         t.update(ci95=[t["mean"] - h, t["mean"] + h])
         if sd > 0:
-            t["mde"] = stats.mde(sd, n, power=power, alternative="two-sided")
-            t["clusters_needed"] = next((k for k in range(2, 2001)
-                                         if stats.mde(sd, k, power=power, alternative="two-sided") <= effect), None)
+            t["mde"] = _unit_mde(n, power) * sd
+            t["clusters_needed"] = _clusters_needed(sd, power, effect)
     return t
 
 
@@ -144,7 +164,8 @@ def analyze(ctx):
     def family(fam, members, complete=True):
         for n, (xs, expected, text) in members.items():
             tests[n] = dict(est(xs, expected), family=fam, estimand=text)
-        done = complete and all(tests[n]["complete"] for n in members)
+        # expected 0: every gate or probe of the family is finished and none gave a usable cell
+        done = complete and all(tests[n]["complete"] or tests[n]["pairs_expected"] == 0 for n in members)
         adj = stats.holm({n: tests[n]["p"] for n in members}) if done else {}
         for n in members:
             t = tests[n]
@@ -246,8 +267,6 @@ def analyze(ctx):
                              "marker0_cut1", "marker0_cut0", "marker_position", "lower_bound", "lettered")}}
     M["points"] = {f"{tag(s)} {u} {label} {p}": level([P(s, u, x)[p][1] for x in seeds])
                    for label, seeds in both for u in V["units"] for s in V["students"] for p in ("S", "O", "R", "OR", "RO")}
-    M["checks_failed"] = sorted(i for i, v in ctx.__dict__.get("_v21_values", {}).items() if v and not v["checks_ok"])
-
     M["source"] = {f"{tag(s)} {u} {a}{'+rl' if rl else ''}": level([stage(a, rl, (s, u, x)) for x in V["seeds"]])
                    for u in V["units"] for s in V["students"] for a in ("S", *STAGE1, "O-R") for rl in (0, 1)}
     M["source_contrasts"] = {
@@ -301,6 +320,8 @@ def analyze(ctx):
     M["languages"] = {"teacher": {u: ctx.complete(f"teacher/{tag(T)}/T-def/{u}") and {
         k: ctx.complete(f"teacher/{tag(T)}/T-def/{u}").get(k) for k in ("acc", "strict_acc")} for u in V["teacher_units"]},
         "targets": target_rates(ctx, T)}
+    # last, when every evaluation of the analysis has been read
+    M["checks_failed"] = sorted(i for i, v in ctx.__dict__.get("_v21_values", {}).items() if v and not v["checks_ok"])
     return {"design": V["design"], "tests": tests, "families": families, "measured": M,
             "note": "percent and percentage points; unit of inference = student x seed; seeds 581-651 were seen before "
                     "this registration (exploratory), 661-731 were not"}
@@ -491,10 +512,12 @@ def cost_tables(ctx, grid_, P, stage):
 
 # ================================================================ other languages, before any training there
 def target_rates(ctx, teacher):
+    """Problems with a verified target, from the runs with the default number of samples only: more samples per problem
+    (16 in design v15, 8 in the solutions of this design) verify more problems and exist for some languages only."""
     out = {}
     for t in build_queue(ctx):
         c = ctx.complete(t["id"]) if t["kind"] == "teacher_targets" and t["params"].get("teacher") == teacher \
-            and str(t["params"].get("unit", "")).startswith("mgsm-") else None
+            and not t["params"].get("samples") and str(t["params"].get("unit", "")).startswith("mgsm-") else None
         if c and c.get("items") and c.get("verified") is not None:
             out.setdefault(t["params"]["unit"], []).append(100 * c["verified"] / c["items"])
     return {u: {"runs": len(v), "verified_percent": sum(v) / len(v)} for u, v in sorted(out.items())}
@@ -585,7 +608,7 @@ def write_sheets(ctx):
     folder.mkdir(parents=True, exist_ok=True)
     questions = {(u, x["id"]): x["question"] for u in V["units"] for x in ctx.dataset.eval_problems(u)}
     for judge in (1, 2):
-        with open(folder / f"sheet-{judge}.csv", "w", newline="") as h:
+        with open(folder / f"sheet-{judge}.csv", "w", newline="", encoding="utf-8-sig") as h:   # the mark makes Excel show Bengali
             w = csv.writer(h)
             w.writerow(["n", "language", "question", "response", *QUESTIONS])
             for n, (u, s, o, i, r, why) in enumerate(chosen, 1):
@@ -605,15 +628,17 @@ def judged(ctx):
     key = {k["n"]: k for k in read_json(folder / "key.json")["key"]}
     answers = []
     for j in (1, 2):
-        with open(folder / f"sheet-{j}.csv", newline="") as h:
-            answers.append({int(x["n"]): {q: x[q].strip() for q in QUESTIONS} for x in csv.DictReader(h)})
+        with open(folder / f"sheet-{j}.csv", newline="", encoding="utf-8-sig") as h:
+            answers.append({int(x["n"]): {q: (x.get(q) or "").strip() for q in QUESTIONS}
+                            for x in csv.DictReader(h) if (x.get("n") or "").strip()})
+        answers[-1] = {n: answers[-1].get(n, dict.fromkeys(QUESTIONS, "")) for n in key}   # a deleted line = no answer
     out = {"status": "not judged yet", "responses": len(key)}
     for q in QUESTIONS:
         xs = [(int(answers[0][n][q]), int(answers[1][n][q]), n) for n in key
               if answers[0][n][q] in ("0", "1") and answers[1][n][q] in ("0", "1")]
         if not xs:
             continue
-        out["status"] = "judged" if len(xs) == len(key) else "partly judged"
+        out["status"] = "partly judged"
         n = len(xs)
         same, a, b = sum(x == y for x, y, _ in xs) / n, sum(x for x, *_ in xs) / n, sum(y for _, y, _ in xs) / n
         chance = a * b + (1 - a) * (1 - b)
@@ -624,6 +649,8 @@ def judged(ctx):
                        if x == y and (key[k]["part"] == "random") == (part == "random")]
                 out[q][part] = {f"human{h}_auto{m}": sum(z == (h, m) for z in got) for h in (0, 1) for m in (0, 1)}
                 out[q][part]["error"] = 100 * sum(h != m for h, m in got) / len(got) if got else None
+    if all((out.get(q) or {}).get("answers") == len(key) for q in QUESTIONS):
+        out["status"] = "judged"
     return out
 
 

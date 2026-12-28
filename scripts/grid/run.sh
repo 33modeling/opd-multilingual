@@ -15,7 +15,6 @@
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
 #   bash scripts/grid/run.sh records    design v6-v16 and v18-v21 intermediate records: export runs-grid/analysis/v6-records.jsonl,
-#   bash scripts/grid/run.sh records    design v6-v16 and v18-v21 intermediate records: export runs-grid/analysis/v6-records.jsonl,
 #                                       v7- to v16-records.jsonl and verify them (every update, adapters and
 #                                       held-out points every <= 25 updates; v8/v9 MGSM runs: r in every measured point)
 #   bash scripts/grid/run.sh existing   design v8 step 1 (exploratory): target-language ratio r before / after stage 2
@@ -42,7 +41,7 @@
 # responses, RLVR started from forward-KL OPD, from reverse-KL OPD with the 8B teacher and from a second SFT stage,
 # the confirmation of the order contrast at seeds 581-651 from the handoffs of the v14 seed setup, configs/v16.json; its tasks run after v13 and before v14) and the order stage of v17 (both orders of reverse-KL OPD
 # and RLVR on bn evaluated again at 2048 tokens, 32 evaluations of finished adapters, no training,
-# configs/v17.json + configs/v17-order.json), v18 (12 conditions x 4 seeds), v19 (both training orders on zh and es, and with OLMo 3 on bn) v20 (both orders on ja, th, ru, fr, sw) and v21 (docs/v21.md) are part of the same queue:
+# configs/v17.json + configs/v17-order.json), v18 (12 conditions x 4 seeds), v19 (both training orders on zh and es, and with OLMo 3 on bn), v20 (both orders on ja, th, ru, fr, sw) and v21 (docs/v21.md) are part of the same queue:
 # the plain commands above run, show and analyse it; the finished v3 runs are its controls. Models are checked before any GPU work.
 # Workers: GPU pairs for the 2-GPU tasks (large student + 30B-A3B teacher) and single-GPU workers on the rest.
 # PAIRS (default 1 per node) = how many GPU pairs; a pair worker takes 2-GPU tasks first and single tasks when none

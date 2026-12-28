@@ -180,6 +180,44 @@ def test_registered_tests_on_synthetic_evaluations(tmp_path):
     assert "incomplete" in R.analyze(_ctx(tmp_path))["tests"]["J-final"]["verdict"]
 
 
+def test_clusters_needed_is_the_first_number_that_reaches_the_effect():
+    """The bisection gives the value of the plain search, quickly also for a large spread, and None above 2000."""
+    import time
+    for sd in (.4, 1.3, 3.):
+        k = R._clusters_needed(sd, .8, 1.)
+        assert R.stats.mde(sd, k, alternative="two-sided") <= 1 and (
+            k == 2 or R.stats.mde(sd, k - 1, alternative="two-sided") > 1)
+    began = time.monotonic()
+    assert R._clusters_needed(100., .8, 1.) is None and 700 < R._clusters_needed(10., .8, 1.) < 900
+    assert time.monotonic() - began < 30
+    xs = [(("1.7b", "mgsm-bn", s), d) for s, d in enumerate((1., 3., 2., 6.))]
+    e = R.estimate(xs, 4)
+    assert abs(e["mde"] - R.stats.mde(e["sd"], 4, alternative="two-sided")) < 1e-9
+
+
+def test_no_matched_cell_closes_the_family_without_a_test(tmp_path):
+    ctx = _ctx(tmp_path)
+    for s in ctx.cfg["v21"]["students"]:
+        for seed in ctx.cfg["v21"]["seeds"]:
+            write_json(ctx.runs / "grid" / v21.name("match", s, "mgsm-bn", seed) / "COMPLETE.json",
+                       {"passed": False, "nearest_pp": 3.})
+    res = R.analyze(ctx)
+    assert res["families"]["match"]["complete"] and res["tests"]["match-r"]["verdict"] == "no test"
+    assert res["measured"]["match"]["no_match"] == 16 and not res["families"]["step"]["complete"]
+
+
+def test_verified_targets_compare_runs_with_the_same_number_of_samples(tmp_path):
+    ctx = _ctx(tmp_path)
+    T = ctx.cfg["v21"]["teacher"]
+    rows = [t for t in grid.build_queue(ctx) if t["kind"] == "teacher_targets" and t["params"]["teacher"] == T
+            and t["params"]["unit"] == "mgsm-bn"]
+    for t in rows:
+        write_json(ctx.runs / "grid" / t["id"] / "COMPLETE.json",
+                   {"items": 10, "verified": 10 if t["params"].get("samples") else 5})
+    got = R.target_rates(ctx, T)["mgsm-bn"]
+    assert got["verified_percent"] == 50 and 0 < got["runs"] < len(rows)
+
+
 def test_the_second_scoring_reads_the_same_tests(tmp_path):
     from opdgrid.rescore import compare_tests, tests_of
     res = R.analyze(_ctx(tmp_path))
@@ -231,6 +269,19 @@ def test_judgement_sheets_are_blinded_and_never_replaced(tmp_path):
             w.writeheader()
             w.writerows(rows)
     assert R.write_sheets(ctx) == "written"
+    # Excel saves the byte order mark; a reader who answered only the first question has not finished
+    body = (d / "sheet-1.csv").read_text(encoding="utf-8-sig")
+    (d / "sheet-1.csv").write_text(body, encoding="utf-8-sig")
+    half = [dict(r, **{R.QUESTIONS[2]: ""}) for r in rows]
+    with open(d / "sheet-2.csv", "w", newline="") as h:
+        w = csv.DictWriter(h, rows[0].keys())
+        w.writeheader()
+        w.writerows(half[:-1])
+    assert R.judged(ctx)["status"] == "partly judged"
+    with open(d / "sheet-2.csv", "w", newline="") as h:
+        w = csv.DictWriter(h, rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
     res = R.judged(ctx)
     q = res[R.QUESTIONS[0]]
     assert res["status"] == "judged" and q["agreement"] == 99.75 and .9 < q["kappa"] < 1 and q["random"]["error"] == 0
