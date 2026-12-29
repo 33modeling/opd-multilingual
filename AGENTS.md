@@ -501,6 +501,14 @@ The queue, plans and analysis of every earlier design are fingerprinted (`config
 `-k prereg_fingerprint`). A new design leaves these fingerprints unchanged. Tests run on the CPU with tiny models;
 they say nothing about results on H100.
 
+<!-- guide-maintenance:begin -->
+## Maintaining this guide
+
+- When the workflow changes, check `scripts/progress.py`, `scripts/progress_plan.py`, `PROGRESS.md`. Keep task definitions, generated progress and measured results distinct. Check that an instruction-only change leaves experiment inputs and reported metrics intact.
+- Update the affected paths, generated outputs, verification command and pass criteria here. Record any change to the release procedure.
+- For a new repository, inspect its own code and configuration first. Include a root `AGENTS.md` with its purpose, editable sources, build, checks and release steps in the first commit. Verify the file on the remote branch after pushing.
+<!-- guide-maintenance:end -->
+
 <!-- local-model:begin -->
 ## 로컬 모델에 맡겨 볼 일
 
