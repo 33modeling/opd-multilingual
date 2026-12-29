@@ -362,6 +362,16 @@ def _exercise_grid(grid_env, tmp_path, monkeypatch):
         if n == 1:
             monkeypatch.setattr(v18_run, "sha256_file", lambda p: "0" * 64 if Path(p).name == "train.py" else digest_of(p))
             monkeypatch.setattr(torch, "__version__", "0.0-other")
+        if t["params"]["arm"] == "teacher-ratio":
+            def interrupt(path, value):
+                assert path.name == "references.json"
+                raise KeyboardInterrupt
+
+            with monkeypatch.context() as interrupted, pytest.raises(KeyboardInterrupt):
+                interrupted.setattr(v18_lid, "write_json", interrupt)
+                grid.execute(ctx, t)
+            assert not ctx.done(t)
+            assert list((ctx.dir(t).parent / "artifacts").glob("references.*.partial.jsonl"))
         grid.execute(ctx, t)
         assert ctx.done(t)
     monkeypatch.setattr(v18_run, "sha256_file", digest_of)
@@ -377,6 +387,9 @@ def _exercise_grid(grid_env, tmp_path, monkeypatch):
     assert v18_grid.report(ctx, records=True)["finished"] == 12
     payload = v18_grid.report(ctx)
     assert payload["pending"] == []
+    resumed = [r["summary"] for r in payload["results"] if r["arm"].startswith("teacher-")]
+    assert len(resumed) == 2
+    assert all(s["ref_seconds"] is None and s["total_train_and_ref_s"] is None for s in resumed)
     assert all(len(r["training_batches"]) == 10 and len(r["heldout_curve"]) == 2 for r in payload["results"])
     assert read_json(ctx.runs / "analysis/v18.json") == payload
     (ctx.dir(tasks[-1]) / "verified" / "training.jsonl").write_text("")

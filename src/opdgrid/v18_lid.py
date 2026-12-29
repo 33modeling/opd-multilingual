@@ -133,21 +133,29 @@ def classify(arm, samples, problem_lang, reference, lid, model):
 def reference_panel(rt, data, manifest, lid, path):
     """One generated teacher answer per training input. Never labels held-out evaluations."""
     import torch
+    from .resume import saved_sample
     from .v18_teacher import teacher_device
     from .util import stable_seed
 
+    key = sha256_json(manifest)
+    steps = manifest["steps"]
+    seeds = [stable_seed("v18-language", manifest["seed"], s["item"], s["unit"]) for s in steps]
     if path.exists():
         panel = read_json(path)
-        if panel["manifest"] != sha256_json(manifest):
+        refs = panel["references"]
+        if (panel["manifest"] != key or len(refs) != len(steps)
+                or any(refs.get(s["item"], {}).get("seed") != seed
+                       or refs[s["item"]]["unit"] != s["unit"] for s, seed in zip(steps, seeds))):
             raise ValueError("stale cached references")
         return panel
-    steps = manifest["steps"]
+    partial = path.with_name(f"{path.stem}.{key}.partial.jsonl")
+    resumed = partial.exists() and partial.stat().st_size > 0
     cap = manifest["settings"]["train_cap"]
     started = time.perf_counter()
     prompts = [rt.student_prompt(data.problem(s["item"], s["unit"])) for s in steps]
-    seeds = [stable_seed("v18-language", manifest["seed"], s["item"], s["unit"]) for s in steps]
     with teacher_device(rt, manifest["swap"]) as teacher:
-        generated = rt.sample(teacher, prompts, seeds, max_new=cap, batch_seqs=2)
+        generated = saved_sample(rt, teacher, prompts, seeds, max_new=cap, batch_seqs=2,
+                                 role="teacher", path=partial)
     if rt.device.type == "cuda":
         torch.cuda.synchronize(rt.device)
     refs = {}
@@ -156,6 +164,11 @@ def reference_panel(rt, data, manifest, lid, path):
         code, _ = whole(lid, answer)
         refs[s["item"]] = dict(unit=s["unit"], lang=code, text=answer, seed=seed, prompt_tokens=len(prompt),
                                 tokens=len(output["response_ids"]), truncated=output["truncated"])
-    panel = dict(manifest=sha256_json(manifest), references=refs, seconds=time.perf_counter()-started)
+    panel = dict(manifest=key, references=refs, seconds=time.perf_counter()-started)
+    if resumed:
+        panel["resumed"] = True   # seconds covers only the final session
+    if getattr(rt, "guard", None):
+        rt.guard()
     write_json(path, panel)
+    partial.unlink(missing_ok=True)
     return panel

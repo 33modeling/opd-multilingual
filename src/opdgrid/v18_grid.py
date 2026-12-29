@@ -233,7 +233,7 @@ def report(ctx, records=False):
             *(f"{100 * s[k]:.2f}" for k in ("strict", "lenient", "language_match", "joint")),
             s["teacher_sequences"],
             s["teacher_tokens"],
-            f"{s['total_train_and_ref_s']:.2f}",
+            f"{s['total_train_and_ref_s']:.2f}" if s["total_train_and_ref_s"] is not None else "unmeasured",
         )
     if records:
         print("verified training journals and fixed held-out curves:", len(rows))

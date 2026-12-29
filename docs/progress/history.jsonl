@@ -12,3 +12,4 @@
 {"at": "2026-12-29 21:56 KST", "total": 38380, "done": 25151, "left": 13229, "failed": 4, "delta": {}, "note": "run.sh header: only the commands in use"}
 {"at": "2026-12-29 22:38 KST", "total": 38380, "done": 25151, "left": 13229, "failed": 4, "delta": {}, "note": "Archify 구조도 38개와 실험별 비교 조건, 소스 파일 색인 추가. 실험 설정 변경 없음."}
 {"at": "2026-12-29 22:44 KST", "total": 38380, "done": 25151, "left": 13229, "failed": 4, "delta": {}, "note": "H100 노드 중단 시 학습·평가 복원 검증, 작업자 실패와 미완료 구분, 현황·빈 보고서 보완. CPU 시험이며 새로운 클러스터 측정은 없음."}
+{"at": "2026-12-29 22:52 KST", "total": 38380, "done": 25151, "left": 13229, "failed": 4, "delta": {}, "note": "opd-v18 교사 답변 중간 저장 및 재개 확인. 이전 실행 시간이 누락되면 합계는 미측정. 새 H100 결과 없음."}

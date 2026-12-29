@@ -341,6 +341,8 @@ def export(roots, out, *, require_all=True, cross_revision=False, only=None):
                 )
                 refs, seconds = ref["references"], ref["seconds"]
                 check(len(refs) == n and seconds > 0, "reference count")
+                if ref.get("resumed"):
+                    seconds = None   # earlier sessions were not timed
                 for s in plan["steps"]:
                     x = refs[s["item"]]
                     check(
@@ -394,7 +396,8 @@ def export(roots, out, *, require_all=True, cross_revision=False, only=None):
                 ref_count=len(refs),
                 ref_tokens=sum(v["prompt_tokens"] + v["tokens"] for v in refs.values()),
                 ref_other=sum(v["lang"] != v["unit"][5:] for v in refs.values()),
-                total_train_and_ref_s=done["train_seconds"] + seconds + prefix.get("train_seconds", 0.0),
+                total_train_and_ref_s=None if seconds is None else
+                    done["train_seconds"] + seconds + prefix.get("train_seconds", 0.0),
                 teacher_sequences=prefix.get("teacher_sequences", 0)
                 + sum(len(r.get("selected", [])) for r in updates),
                 teacher_tokens=prefix.get("teacher_tokens", 0)

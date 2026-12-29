@@ -46,6 +46,56 @@ def test_scoring_interrupted_after_last_batch(tmp_path, monkeypatch):
     assert calls == list(range(7))
 
 
+@pytest.mark.parametrize("end", ["sampling", "decoding", "ownership"])
+def test_reference_resume_never_regenerates_saved_answers(tmp_path, monkeypatch, end):
+    from contextlib import nullcontext
+    from opdgrid import v18_lid
+    rows = [{"item": f"item-{i}", "unit": "mgsm-fr"} for i in range(6)]
+    manifest = dict(steps=rows, seed=21, swap=False, settings={"train_cap": 8})
+    data = SimpleNamespace(problem=lambda item, unit: int(item.split("-")[-1]))
+    path = tmp_path / "references.json"
+    calls = []
+    stopping = True
+
+    def sample(model, prompts, seeds, **kw):
+        if stopping and end == "sampling" and len(calls) >= 2:
+            raise KeyboardInterrupt
+        calls.extend(p[0] for p in prompts)
+        return [dict(response_ids=[p[0]], truncated=False) for p in prompts]
+
+    def decode(tokens):
+        if stopping and end == "decoding":
+            raise KeyboardInterrupt
+        return str(tokens[0])
+
+    def guard():
+        if stopping and end == "ownership":
+            raise LeaseLost("taken")
+
+    rt = SimpleNamespace(student_prompt=lambda item: [item], device=SimpleNamespace(type="cpu"),
+                         sample=sample, decode=decode, teacher_ready=lambda: nullcontext(None), guard=guard)
+    monkeypatch.setattr(v18_lid, "whole", lambda *args: ("fr", None))
+    with pytest.raises(LeaseLost if end == "ownership" else KeyboardInterrupt):
+        v18_lid.reference_panel(rt, data, manifest, None, path)
+    assert not path.exists()
+    if end == "ownership":
+        assert not list(tmp_path.glob("*.partial.jsonl"))
+        calls.clear()
+    stopping = False
+    result = v18_lid.reference_panel(rt, data, manifest, None, path)
+    assert calls == list(range(6))
+    assert bool(result.get("resumed")) == (end != "ownership")
+    assert not list(tmp_path.glob("*.partial.jsonl"))
+    assert v18_lid.reference_panel(rt, data, manifest, None, path) == result
+    assert calls == list(range(6))
+    direct = v18_lid.reference_panel(rt, data, manifest, None, tmp_path / "once.json")
+    assert direct["references"] == result["references"]
+    del result["references"]["item-1"]
+    write_json(path, result)
+    with pytest.raises(ValueError, match="reference"):
+        v18_lid.reference_panel(rt, data, manifest, None, path)
+
+
 def test_new_owner_does_not_receive_old_buffer(tmp_path):
     rt, calls = sampling_runtime()
     path = tmp_path / "sample.jsonl"
