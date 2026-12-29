@@ -30,7 +30,7 @@ def check_worker(gpus, log):
         raise SystemExit(gpu_check.NODE_FAULT_EXIT)
 
 
-def check_failure(ctx, leases, lease, task, error, log):
+def check_failure(ctx, leases, lease, task, error, log, *, event_id=None):
     """Require evidence across independent hosts before blaming a task for hardware faults."""
     gpu_check = probe()
     traceback.clear_frames(error.__traceback__)
@@ -44,9 +44,9 @@ def check_failure(ctx, leases, lease, task, error, log):
         key = sha256_json([task["pair"], task["id"], getattr(leases, "code", None)])
         folder = ctx.runs / ".node-faults" / key
         host = socket.gethostname()
-        event = {"host": host, "node_fault": str(reason)[:600]}
+        event = {"host": host, "event_id": event_id, "node_fault": str(reason)[:600]}
         if h100_ops._write(folder / (sha256_json(host) + ".json"), event):
             faults = [h100_ops.read(p) for p in folder.glob("*.json")]
             if gpu_check.counted([f for f in faults if f.get("host")]) and not lease.check():
-                leases.record_failure(task, error)
+                leases.record_failure(task, error, event_id=event_id, monitor=getattr(ctx, "monitor", None))
     raise SystemExit(gpu_check.NODE_FAULT_EXIT)

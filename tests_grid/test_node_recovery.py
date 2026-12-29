@@ -376,7 +376,9 @@ def test_disk_full_before_commit_preserves_rows_and_retry(gate, monkeypatch):
     monkeypatch.setattr(grid, "build_queue", lambda ctx: [t])
     monkeypatch.setattr(grid, "run_gate", run)
     leases = Leases(ctx.runs)
-    assert grid.run_queue(ctx, leases=leases, poll=0, max_tasks=1) == 1
+    messages = []
+    assert grid.run_queue(ctx, leases=leases, poll=0, max_tasks=1, log=messages.append) == 1
+    assert any(f"errno={errno.ENOSPC}" in m and "attempt=" in m for m in messages)
     assert seen == [[{"ok": 1}], [{"ok": 1}]] and not leases.failed_list()
     assert ctx.done(t) and not partial.exists()
 

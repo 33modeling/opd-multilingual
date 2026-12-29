@@ -5,7 +5,7 @@
 > Changing code: section 10 names the file and the test for each part.
 
 You operate the experiment queue of this repository on H100 nodes. Run every command from the repository root.
-When something you see is not described here, stop and report it to the human instead of guessing.
+For an unfamiliar failure, pause interventions, investigate read-only (section 6.1) and report the evidence.
 
 ## 0. Progress record: how many experiments are done and how many are left
 
@@ -229,6 +229,8 @@ and `smoke-runs-grid` in the checkout are links into it.
 |---|---|
 | `runs-grid/grid/<task id>/` | one task: `task.json`, `progress.json`, `COMPLETE.json` (exists = finished); training runs also `plan.json`, `updates.jsonl`, `latest.pt` + `latest.json` (resume point), `adapter.pt`, `adapter@u<N>.pt`; a running evaluation `<name>.partial.jsonl` (finished responses, saved about once an hour: `OPDGRID_SAVE_SECONDS`; another node continues from them) |
 | `runs-grid/.failures/<key>.json` | failure count, worker and traceback of a task (`<key>` = `grid__` + task id with `/` written as `~`) |
+| `runs-grid/.incidents/<key>/<event_id>.json` | one recorded failure, kept across retries. A matching `<event_id>.gpu.json` records a GPU fault confirmed on restart. |
+| `$OPD_WORK/.h100-ops/attempts/<prefix>/<digest>/<attempt>.json` | one monitored run. Siblings are attempts of the same project and task. |
 | `runs-grid/.leases/<key>/owner.json` | which worker holds a task now |
 | `runs-grid/.workers/*.json` | heartbeat of each worker |
 | `runs-grid/queue-logs/*.jsonl` | one line per finished task (hours, GPUs, peak memory) |
@@ -270,8 +272,9 @@ You may, without asking:
   a setup or check error. The script stays in the foreground for hours or days and holds the shell it was started
   in: start it only in a terminal the human gave you for that (for example a tmux window), never in the shell you
   need for your next command;
-- for a STOPPED task, fix the cause in the code and push it; the next plain `bash scripts/run.sh` on any node tries the
-  task again. Do not run `retry-failed` and do not ask the user to.
+- for a STOPPED task, diagnose it on the node (section 6.1). A confirmed code defect goes to the development
+  checkout for reproduction, a regression test and a push (section 10). The next eligible start with the fix
+  retries it automatically. Never run `retry-failed` or ask the user to.
 
 You must never:
 - delete, move, rename, create or edit anything under `$OPD_WORK` by hand (run folders, `COMPLETE.json`,
@@ -286,7 +289,7 @@ You must never:
   "about" figures of your own. Accuracy numbers come only from the report file or `runs-grid/analysis/`;
 - judge a research outcome. You report queue state; the registered analysis decides results.
 
-Stop and report, changing nothing, when: a task is STOPPED again after its cause was fixed or after two restarts under the same code; a worker log says `stopping this worker: ...`; `run.sh` ends with `a model
+Stop interventions, check the evidence (section 6.1) and report when: a task is STOPPED again after its cause was fixed or after two restarts under the same code; a worker log says `stopping this worker: ...`; `run.sh` ends with `a model
 could not be fetched`; or the case is not
 in section 6.
 
@@ -311,7 +314,7 @@ in section 6.
 |---|---|---|
 | `finish ... · N nodes, G GPUs working`, FAILED 0, no attention block (WAITING may be large) | running normally | nothing; report counts when asked |
 | attention: `restarting · ...` | failed once or node went silent; a worker continues it from what it saved (sections 5.1 and 8.1) | nothing; note it; check again later |
-| attention: `STOPPED · <error>` (FAILED ≥ 1) | failed 2 times; skipped by all workers; tasks that depend on it never start | read `runs-grid/.failures/<key>.json` and the worker log; fix the cause (section 5); the next `run.sh` start tries it again |
+| attention: `STOPPED · <error>` (FAILED ≥ 1) | failed 2 times; skipped by all workers; tasks that depend on it never start | trace the failing attempt (section 6.1) and follow the restart rules in section 5 |
 | attention: `hung? no progress record for over 30 min` | task is probably stuck | read the last lines of that node's worker log and report; do not kill the worker (section 5.1) |
 | nodes: `silent >30 min (names)` | that node's workers are gone; other workers take over its tasks (section 5.1) | if it is this node, apply the start rule of section 5; otherwise report the node names |
 | nodes: `idle (names)` while tasks are left | live workers found nothing they can take | `status --full` shows the reason per worker; report it |
@@ -326,13 +329,35 @@ in section 6.
 | `no task found (queue empty or not readable here)` | queue not readable from this checkout or account | report |
 | `ALL DONE n of N` | every experiment finished | run `report`, then report the file path |
 
+### 6.1 Trace a failure on the cluster
+
+For `FAIL`, `STOPPED`, a stall, a silent worker or a GPU fault, investigate on the node with read access.
+Use the current `bash scripts/run.sh status --full` output. Do not restart a task to collect evidence.
+
+1. Match the task, code revision, timestamp and worker (host, GPUs, PID) to the worker log in section 4.
+   Read the first error for that attempt and the final line. Check the lease and the next owner before
+   attributing a later error to this worker.
+2. Follow `event_id` from the failure counter to its incident. For earlier failures of that task, read the
+   other incidents in that directory by `recorded_at`. Match the worker log's `INCIDENT` line by ID.
+   The exception chain starts with the underlying exception.
+   Cite its type, errno when present and last frame. Treat `hint` as a search aid. Match any GPU correction by
+   event ID and worker, then check the probe output. A missing heartbeat or exit 137 alone cannot establish OOM.
+3. When present, open `attempt_path` relative to `$OPD_WORK` and match `attempt` to its filename.
+   Compare the last observed stage and step with the last saved stage and step. Verify recovery only when
+   the next attempt advances past the saved point in that stage or the task completes with validated artifacts. A new PID alone proves only a restart.
+4. Report the observed failure, evidence for any diagnosis, recovery outcome and missing evidence separately.
+   If the process died before writing an incident, use the worker log, lease and monitor. If the cause remains
+   unknown, name the missing record. Storage errors can prevent incident writes. Check the worker's
+   `WAIT` line for errno, attempt and progress. A GPU correction with `counter_corrected=false` arrived
+   after the retry counter was cleared. Keep raw logs on the cluster. Omit credentials and training examples.
+
 ## 7. Reporting to the human
 
-Write short, in this order. Copy numbers and error text exactly as printed; give the file each one came from.
+Write short, in this order. Quote exact numbers and safe error excerpts with their source paths.
 1. The title line (time, code version), then the two box lines as printed, and the preparation line if shown.
 2. Nodes working / idle / silent, with names.
-3. For every STOPPED, restarting or hung task: task id, node, kind, the last error line as printed, and the paths
-   `runs-grid/.failures/<key>.json` and `$OPD_WORK/logs/queue-<host>-gpu<ids>.log`.
+3. For each stopped, restarting or hung task, give the task ID, worker, revision, incident ID if recorded,
+   first error, diagnosis and recovery evidence from section 6.1. Include the source paths.
 4. What you did since the last report: each command, node, time, and what the next status showed; or "nothing".
 5. What needs a human decision, one line each, with the evidence.
 6. Anything you could not read or did not understand. Say "not checked" instead of guessing.
@@ -505,6 +530,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | design v27 | `src/opdgrid/v27.py`, `configs/v27.json`, `configs/prereg-v27.json` | `tests_grid/test_v27.py` |
 | designs v15 to v17 | the same, `v17_report.py` | `tests_grid/test_v15.py`, `test_v15_fixes.py`, `test_v16.py`, `test_v17.py` |
 | corrected scorers, second scoring | `src/opdgrid/rescore.py`, `src/opdgrid/tasks/*_v2.py` (all three studies); the registered `mc_scoring.py`, `mgsm_scoring.py`, `codeexec.py` and their copies are never changed | `tests_grid/test_rescore.py` |
+| failure evidence and delayed GPU probes | `src/opdgrid/lease.py`, `grid.py`, `incidents.py`, `orchestrate.py` | `tests_grid/test_incident_evidence.py`, `tests_grid/test_gpu_faults.py` |
 | frozen worker, closed terminal | `lease.py` (`Lease.check`), `scripts/grid/run.sh` (`follow`, `running_pid`) | `tests_grid/test_rescore.py` |
 | progress record | `scripts/progress.py`, `scripts/progress_plan.py`, `src/opdgrid/status.py` (`write_progress`) | `tests_grid/test_progress.py` |
 | short report | `scripts/short_report.py` | `tests/test_short_report.py` |

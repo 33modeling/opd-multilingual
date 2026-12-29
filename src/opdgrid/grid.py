@@ -66,9 +66,10 @@ import sys
 import threading
 import time
 import traceback
+import uuid
 
 from .data import Dataset
-from . import h100_ops, h100_recovery
+from . import h100_ops, h100_recovery, incidents
 from .lease import LeaseLost
 from . import gpu_check, receipt
 from .util import domain_of, length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
@@ -3755,7 +3756,11 @@ class StallWatch:
             if self.lease.check():   # this process was frozen and the task has a new owner: not a failure of the task
                 self.log(f"LOST  {self.t['id']}: another worker has it; this worker restarts")
             else:
-                count = self.leases.record_failure(self.t, Stalled(message), node_fault=fault)
+                stall_id = uuid.uuid4().hex
+                monitor = getattr(self.ctx, "monitor", None)
+                self.log(f"INCIDENT {self.t['id']} event_id={stall_id} {incidents.location(monitor)}")
+                count = self.leases.record_failure(self.t, Stalled(message), node_fault=fault,
+                                                   event_id=stall_id, stalled=True, monitor=monitor)
                 counts = not fault
                 self.log(f"FAIL  {self.t['id']} ({count}/{self.leases.max_failures}): Stalled")
         except Exception as error:  # noqa: BLE001
@@ -3773,7 +3778,8 @@ class StallWatch:
             leave(gpu_check.NODE_FAULT_EXIT)
         if self.health is not None:
             self.health.failure(self.t, stall=True)
-            self.health.charged = {"pair": self.t["pair"], "id": self.t["id"]} if counts else None
+            self.health.charged = ({"pair": self.t["pair"], "id": self.t["id"], "stall_id": stall_id}
+                                   if counts else None)
         _restart_worker(self.health)
 
     def stop(self):
@@ -3801,7 +3807,7 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
             except OSError as error:
                 if not wait or error.errno not in STORAGE_ERRORS or max_tasks is not None:
                     raise
-                log(f"WAIT  queue storage unavailable: {error}")
+                log(f"WAIT  queue storage unavailable: {error} errno={error.errno} worker={leases.worker}")
                 time.sleep(poll)
     finally:  # also on Ctrl-C / SIGTERM, so status does not show a stopped worker as live
         ctx._scanning = False
@@ -3818,6 +3824,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         if fault:
             try:
                 if health.charged:
+                    log(f"GPU probe {health.charged['id']} event_id={health.charged.get('stall_id', '?')}")
                     leases.blame_node(health.charged, fault)
             except OSError as problem:            # the worker ends all the same
                 log(f"could not correct the failure record of {health.charged['id']}: {problem}")
@@ -3930,16 +3937,19 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             if isinstance(error, OSError) and error.errno in STORAGE_ERRORS:
                 if leases is None:
                     raise
-                log(f"WAIT  {t['id']}: storage error {error} (not counted as a failure)")
+                log(f"WAIT  {t['id']}: storage error {error} (not counted as a failure) "
+                    f"errno={error.errno} {incidents.location(ctx.monitor)}")
                 time.sleep(poll)
                 continue
             if leases is None:
                 raise
+            event_id = uuid.uuid4().hex
+            log(f"INCIDENT {t['id']} event_id={event_id} {incidents.location(ctx.monitor)}")
             if os.getenv("OPDGRID_WORKER_PROBE") == "1":
                 from .orchestrate import check_failure
                 if watch is not None:
                     watch.stop()
-                check_failure(ctx, leases, lease, t, error, log)
+                check_failure(ctx, leases, lease, t, error, log, event_id=event_id)
                 if lease.check():
                     log(f"LOST  {t['id']}: reassigned during GPU check")
                     continue
@@ -3956,7 +3966,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
                 ctx.node_fault = fault
                 break
             try:
-                count = leases.record_failure(t, error, node_fault=fault)
+                count = leases.record_failure(t, error, node_fault=fault, monitor=ctx.monitor, event_id=event_id)
             except OSError as problem:
                 if not fault:
                     raise

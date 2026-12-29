@@ -7,7 +7,7 @@ removes it and may take the task (the task then resumes from its latest.pt where
 
 Failures: runs/.failures/<key>.json counts the exceptions of a task. After `max_failures` the task is skipped by
 every worker (STOPPED) until it may be tried again: every start of run.sh does that by itself, within the limits of
-Leases.restart_failures. A failure caused by a broken GPU is recorded but not counted (record_failure). `opdgrid queue retry-failed` deletes every record.
+Leases.restart_failures. A failure caused by a broken GPU is recorded but not counted (record_failure). `opdgrid queue retry-failed` deletes the counters. Diagnostic records in runs/.incidents/ survive resets.
 """
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ import time
 import traceback
 import uuid
 
+from . import incidents
 from .gpu_check import counted
 
 
@@ -207,46 +208,94 @@ class Leases:
         except (OSError, ValueError):
             return False
 
-    def record_failure(self, t, error, node_fault=None):
-        """node_fault: why the GPU check blames this node (gpu_check.node_fault). Such a failure is kept in the record
-        but does not count against the task until it has met faults on 3 different hosts (gpu_check.counted)."""
+    @contextmanager
+    def _failure_lock(self, path):
+        # Lock a stable inode, never the counter that os.replace swaps out.
+        import fcntl
+        folder = self.failures.parent / ".failure-locks"
+        folder.mkdir(exist_ok=True)
+        with (folder / path.stem).open("a") as guard:
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"busy failure record: {path.name}")
+                    time.sleep(.05)
+            yield
+
+    @staticmethod
+    def _current_failure(path):
+        try:
+            return json.loads(path.read_text())
+        except (FileNotFoundError, ValueError):
+            return {}
+
+    @staticmethod
+    def _event_id_ok(event_id):
+        return isinstance(event_id, str) and len(event_id) == 32 and all(c in "0123456789abcdef" for c in event_id)
+
+    def _incident_path(self, path, event_id):
+        return self.failures.parent / ".incidents" / path.stem / (event_id + ".json")
+
+    def record_failure(self, t, error, node_fault=None, *, event_id=None, stalled=False, monitor=None):
+        """A delayed GPU result may correct only the stall that requested the probe."""
         path = self.failure_path(t)
         text = "".join(traceback.format_exception(type(error), error, error.__traceback__))
-        try:
-            old = json.loads(path.read_text())
-        except (OSError, ValueError):
-            old = {}
-        if old.get("code") and getattr(self, "code", None) and self._older(old["code"]):
-            old = {}   # failures and restarts of older code do not count against this code
-        own, resets = int(old.get("task_failures", old.get("count", 0))), int(old.get("resets", 0))
-        return self._write_failure(path, {"task": t["id"], "pair": t["pair"], "worker": self.worker,
-                                          "code": getattr(self, "code", None), "resets": resets,
-                                          "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "error": text[-4000:],
-                                          "task_failures": own + (not node_fault),
-                                          "node_faults": old.get("node_faults", [])}, node_fault)
+        event_id = event_id or uuid.uuid4().hex
+        if not self._event_id_ok(event_id):
+            raise ValueError("invalid event ID")
+        with self._failure_lock(path):
+            old = self._current_failure(path)
+            if old.get("code") and getattr(self, "code", None) and self._older(old["code"]):
+                old = {}
+            own = int(old.get("task_failures", old.get("count", 0)))
+            pending = old.get("pending_stalls", {})
+            rec = {"task": t["id"], "pair": t["pair"], "worker": self.worker,
+                   "code": getattr(self, "code", None), "resets": int(old.get("resets", 0)),
+                   "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "error": text[-4000:],
+                   "task_failures": own + (not node_fault), "event_id": event_id,
+                   "pending_stalls": pending, "node_faults": old.get("node_faults", []),
+                   "node_fault": node_fault}
+            source = {"worker": rec["worker"], "time": rec["time"], "event_id": event_id}
+            if node_fault:
+                rec["node_faults"].append(dict(source, node_fault=str(node_fault)[:600]))
+            elif stalled:
+                pending[event_id] = source
+            self._store_failure(path, rec)
+        if not incidents.write(self._incident_path(path, event_id), rec, error, monitor):
+            print(f"could not write incident {event_id} for {path.stem}", flush=True)
+        return rec["count"]
 
-    def _write_failure(self, path, rec, node_fault):
-        """count = failures of the task itself + the node faults that count; returns it."""
-        rec["node_fault"] = node_fault   # of the last failure
-        if node_fault:
-            rec["node_faults"] = [*rec["node_faults"], {"worker": self.worker, "time": rec["time"],
-                                                        "node_fault": str(node_fault)[:600]}]
+    @staticmethod
+    def _store_failure(path, rec):
         rec["count"] = rec["task_failures"] + len(counted(rec["node_faults"]))
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps(rec, indent=1))
         os.replace(tmp, path)
-        return rec["count"]
 
     def blame_node(self, t, node_fault):
-        """The failure this worker has just counted against the task turned out to be a fault of its GPU."""
-        path = self.failure_path(t)
-        try:
-            rec = json.loads(path.read_text())
-        except (OSError, ValueError):   # already cleared by a start of run.sh
-            return 0
-        own = int(rec.get("task_failures", rec.get("count", 0)))
-        rec.update(task_failures=max(0, own - 1), node_faults=rec.get("node_faults", []))
-        return self._write_failure(path, rec, node_fault)
+        """A new owner may have recorded its own failure while this worker was restarting."""
+        path, event_id = self.failure_path(t), t.get("stall_id")
+        if not node_fault or not self._event_id_ok(event_id):
+            return self.failure_count(t)
+        with self._failure_lock(path):
+            rec = self._current_failure(path)
+            pending = rec.get("pending_stalls", {})
+            source = pending.get(event_id)
+            applied = bool(source and source["worker"] == self.worker and rec.get("task_failures"))
+            if applied:
+                del pending[event_id]
+                rec["task_failures"] -= 1
+                rec["node_faults"].append(dict(source, node_fault=str(node_fault)[:600]))
+                if rec.get("event_id") == event_id:
+                    rec["node_fault"] = node_fault
+                self._store_failure(path, rec)
+            if not incidents.correction(self._incident_path(path, event_id), self.worker, applied=applied):
+                print(f"could not write GPU correction for {event_id}", flush=True)
+        return rec.get("count", 0)
 
     def _stopped(self):
         for path in sorted(self.failures.glob("*.json")):
@@ -266,14 +315,16 @@ class Leases:
         repeat a task with a code bug forever. Returns the three counts."""
         out = {"new_code": self.drop_older_failures(root), "retried": 0, "kept": 0}
         for path, rec in self._stopped():
-            if int(rec.get("resets", 0)) >= max_resets:
-                out["kept"] += 1
-                continue
-            rec.update(count=0, task_failures=0, node_faults=[], resets=int(rec.get("resets", 0)) + 1, reset_time=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
-            tmp = path.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(rec, indent=1))
-            os.replace(tmp, path)
-            out["retried"] += 1
+            with self._failure_lock(path):
+                if self._current_failure(path) != rec:
+                    continue
+                if int(rec.get("resets", 0)) >= max_resets:
+                    out["kept"] += 1
+                    continue
+                rec.update(count=0, task_failures=0, node_faults=[], pending_stalls={},
+                           resets=int(rec.get("resets", 0)) + 1, reset_time=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+                self._store_failure(path, rec)
+                out["retried"] += 1
         return out
 
     def drop_older_failures(self, root=None, start=True):
@@ -287,7 +338,10 @@ class Leases:
         for path, rec in self._stopped():
             if not self._older(rec.get("code"), root, unplaced=start) or (not start and polls.get(path.name, 0) >= 2):
                 continue
-            path.unlink(missing_ok=True)
+            with self._failure_lock(path):
+                if self._current_failure(path) != rec:
+                    continue
+                path.unlink(missing_ok=True)
             removed += 1
             if not start:
                 polls[path.name] = polls.get(path.name, 0) + 1
@@ -320,7 +374,8 @@ class Leases:
     def clear_failures(self):
         removed = 0
         for path in self.failures.glob("*.json"):
-            path.unlink()
+            with self._failure_lock(path):
+                path.unlink(missing_ok=True)
             removed += 1
         return removed
 

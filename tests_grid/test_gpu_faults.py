@@ -201,6 +201,14 @@ def test_a_gpu_that_breaks_during_a_task_is_not_the_fault_of_the_task(node, kind
     assert not any(leases.root.glob("grid__*")) and gone(node)
     assert broken[0] not in left                            # done on GPU 1
     assert ("before it takes a task" in text) == (kind == "hang-late")   # found by the test after the restart
+    if kind == "hang-late":
+        folder = leases.root.parent / ".incidents" / leases.failure_path({"pair": "grid", "id": broken[0]}).stem
+        event_id = record["event_id"]
+        before = json.loads((folder / f"{event_id}.json").read_text())
+        after = json.loads((folder / f"{event_id}.gpu.json").read_text())
+        assert before["worker"] == after["worker"] == record["worker"]
+        assert before["stalled"] and not before["gpu_fault_reported"]
+        assert after["event_id"] == event_id and after["counter_corrected"]
 
 
 def test_a_broken_link_ends_the_pair_worker(node):
