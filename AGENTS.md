@@ -31,7 +31,7 @@ User rule (2026-12-28): every push records the state of the experiments, so that
 ## 1. What is being run
 
 **Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
-development (designs v3 to v16, the order stage of v17, the 48 v18 tasks, v19 to v25 share this queue) and the one whose `status` you watch.
+development (designs v3 to v16, the order stage of v17, the 48 v18 tasks, v19 to v27 share this queue) and the one whose `status` you watch.
 
 Abbreviations, once:
 - **SFT**: supervised fine-tuning on teacher-written target answers. The "handoff SFT" gives every student one common
@@ -109,15 +109,19 @@ half of the explanation in the question language) from the SFT start and after O
 Bengali. The answer-only runs of the same cells are finished runs of earlier designs. See [v24](docs/v24.md).
 v25 (`v25-*`, 376 tasks, after v24 and before v22) supplements v24: the same reward on Chinese and Spanish, a scheduled
 language reward, and 2,048 responses. See [v25](docs/v25.md).
-v22 (`v22-*`, 2,168 tasks after v25) trains one Qwen3 1.7B student on eight languages at once: OPD from one, group or
+v22 (`v22-*`, 2,168 tasks after v27) trains one Qwen3 1.7B student on eight languages at once: OPD from one, group or
 language teachers (Qwen3 8B after RLVR), GRPO against RLOO, one shared adapter against one per language group. One
 teacher model stays loaded and its frozen adapter changes with the language of the question. See [v22](docs/v22.md).
 v23 (`v23-*`, 4,405 tasks after v22) runs both orders with six more model pairs (OLMo 3 7B, Gemma 4 E4B, Llama 3.2 3B,
 Qwen2.5 1.5B, Granite 4.1 3B, Qwen3 8B) on the nine languages and eight seeds that Qwen3 1.7B and 4B finished. New models
 download on demand (about 130 GB). OPD of OLMo, Gemma and Qwen3 8B needs two GPUs. See [v23](docs/v23.md).
+v26 (`v26-*`, 576 tasks, after v25) asks why Bengali declines more than German during answer-only RLVR: Qwen3 1.7B and 4B, three
+advantage rules (`plain`, `within`, `scaled`) at training limits of 512 and 2,048 tokens. See [v26](docs/v26.md).
+v27 (`v27-*`, 3,392 tasks, after v26 and before v22) measures how much OPD after RLVR restores the question language on small budgets: Bengali,
+Swahili, Russian and German, Qwen3 1.7B and 4B. See [v27](docs/v27.md).
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
-(`grid.json`, `v4.json` ... `v25.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
+(`grid.json`, `v4.json` ... `v27.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
 points; secondary: strict pass@1 and pass@16. A status screen is not a result. Smoke outputs are not results.
 
 Other experiment families in this checkout (earlier studies, kept unchanged to reproduce earlier results):
@@ -485,6 +489,8 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | design v25 | `src/opdgrid/v25.py`, `configs/v25.json`, `configs/prereg-v25.json` | `tests_grid/test_v25.py` |
 | design v22 | `src/opdgrid/v22.py`, `configs/v22.json`, `configs/prereg-v22.json` | `tests_grid/test_v22.py` |
 | design v23 | `src/opdgrid/v23.py`, `configs/v23.json`, `configs/prereg-v23.json` | `tests_grid/test_v23.py` (also the logits rule, templates and vocabulary check of `runtime.py`) |
+| design v26 | `src/opdgrid/v26.py`, `configs/v26.json`, `configs/prereg-v26.json` | `tests_grid/test_v26.py` |
+| design v27 | `src/opdgrid/v27.py`, `configs/v27.json`, `configs/prereg-v27.json` | `tests_grid/test_v27.py` |
 | designs v15 to v17 | the same, `v17_report.py` | `tests_grid/test_v15.py`, `test_v15_fixes.py`, `test_v16.py`, `test_v17.py` |
 | corrected scorers, second scoring | `src/opdgrid/rescore.py`, `src/opdgrid/tasks/*_v2.py` (all three studies); the registered `mc_scoring.py`, `mgsm_scoring.py`, `codeexec.py` and their copies are never changed | `tests_grid/test_rescore.py` |
 | frozen worker, closed terminal | `lease.py` (`Lease.check`), `scripts/grid/run.sh` (`follow`, `running_pid`) | `tests_grid/test_rescore.py` |

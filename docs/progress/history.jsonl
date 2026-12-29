@@ -6,3 +6,4 @@
 {"at": "2026-12-29 08:38 KST", "total": 32412, "done": 25151, "left": 7261, "failed": 4, "delta": {}, "note": "run.sh: the second scoring of older code is replaced too; a start on some GPUs leaves workers on the others alone"}
 {"at": "2026-12-29 12:04 KST", "total": 32988, "done": 25151, "left": 7837, "failed": 4, "delta": {"v26": 576}, "note": "opd-v26에서 같은 문제를 같은 순서로 풀며 벵골어·독일어의 풀이 언어 변화와 보상 차이, 512·2048토큰 한도를 비교한다. 학습 192건과 평가 384건을 추가했다. CPU에서 저장·재개와 기록 검증을 마쳤고 실제 모델 결과는 미확인이다."}
 {"at": "2026-12-29 13:31 KST", "total": 36380, "done": 25151, "left": 11229, "failed": 4, "delta": {"v27": 3392}, "note": "opd-v27에 벵골어·스와힐리어·러시아어·독일어의 언어 회복 실험을 등록했다. 증류 강도 5조건과 2·4·8·16·25문항을 비교한다. 학습 832건, 평가 2,560건이다. CPU 및 현황·기록 검사 53건을 통과했고 실모델 결과는 미확인이다."}
+{"at": "2026-12-29 19:20 KST", "total": 36380, "done": 25151, "left": 11229, "failed": 4, "delta": {}, "note": "AGENTS.md에 v26, v27 설명과 코드 위치 추가"}
