@@ -1,0 +1,21 @@
+{
+ "name": "prereg-v28",
+ "date": "2026-12-29",
+ "design": "configs/v28.json and docs/v28.md",
+ "registered_before_any_run": "No v28 Qwen3 outcomes. CPU fixtures and input checks test implementation.",
+ "known_before_registration": [
+  "opd-v12 recovery at 25 questions and existing v16/v19/v20 baselines were known. Paired estimates are exploratory."
+ ],
+ "new_tasks": 2000,
+ "new_training_runs": 544,
+ "sha256": {
+  "configs/v28.json": "dcc7482f3239c55c557261aba1b192c06e122018844a6673b5c0c3f9c388c342",
+  "configs/v28-indic.json": "a8acc13d3adb2a1b0d24207f4f036557bf2a8f23745f4474a670192b92e746ec",
+  "src/opdgrid/v28.py": "82ff6acaaeb59825bbdcdd3947b9b393c639d46b4436b251a71dd2be82d47035",
+  "src/opdgrid/v28_indic.py": "a60813946556544771ccdb4012e59ee4d6797df03b85e757e07a0759823cd495",
+  "src/opdgrid/v28_analysis.py": "5e12a2749e10ea0a0099d3ea7e9b4358deca06cac2c15c80dab92337ffb4805c",
+  "docs/v28.md": "958f84dfa136d601c0c53d9d22edd3b19a1bbfc6aa20f522a6e60ec71ab69336"
+ },
+ "queue_sha256": "101bbed5f7cfc6e1ba1a81f955e7c7d3627d2d2348f93402819bc46d13e0c98b",
+ "ids_sha256": "a0f3c63a690cb7b97aefd0a8e67db127179da50e7ca5b6c7fc779bf17aaf2560"
+}

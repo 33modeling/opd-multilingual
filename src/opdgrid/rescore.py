@@ -36,7 +36,7 @@ from .util import mean, read_json, sha256_file, write_json
 
 VERSION = 2
 NAME = "rescore-v2"
-GRID_DESIGNS = ("v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27")
+GRID_DESIGNS = ("v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28")
 PATCHED = ("analysis", "records", "domains", "models", "v17_report", "v21_report") + GRID_DESIGNS
 OPEN = re.compile(r"partial|incomplete|insufficient|no verdict|no test|no data|not finished")
 
@@ -88,6 +88,11 @@ class Study:
         """The problem (gold answer or tests) a saved row answers: the evaluation set, else the training pool (the
         development evaluations)."""
         unit = row["lang"] if self.name == "mlopd" else row["unit"]
+        if self.name == "grid" and row.get("set") == "indic-math-500":
+            from .v28_indic import INDEX, SPLIT
+            if SPLIT not in self._problems:
+                self._problems[SPLIT] = read_json(INDEX)["answers"]
+            return {"gold": self._problems[SPLIT][row["id"]]}
         group = (row.get("set") or unit) if self.name == "mcopd" else unit
         if group not in self._problems:
             try:

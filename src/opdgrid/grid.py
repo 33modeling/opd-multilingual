@@ -468,6 +468,9 @@ def build_queue(ctx):
     if cfg.get("v27"):
         from .v27 import experiment as v27_tasks
         out.extend(v27_tasks(ctx, out))
+    if cfg.get("v28"):
+        from .v28 import experiment as v28_tasks
+        out.extend(v28_tasks(ctx, out))
     return out
 
 
@@ -4043,6 +4046,10 @@ def build_plan(ctx, t):
         plan["from_base"] = True
     else:
         start = ctx.complete(p["start"])
+    if "v28_start_step" in p:
+        from .v28 import starting_point
+        start = starting_point(start, p["v28_start_step"])
+        plan["v28_start_step"] = p["v28_start_step"]
     if start is None and p.get("from_base"):
         pass
     elif p.get("frozen") and p["frozen"] != p["start"]:   # design v22: second stage of a run with a frozen handoff
@@ -4146,6 +4153,10 @@ def build_plan(ctx, t):
         from .v22 import mixed_steps
         plan["steps"] = mixed_steps(cfg, p, {u: ctx.stage2_order(seed, u) for u in p["units"]}, updates, method)
         return plan
+    if p.get("v28"):
+        from .v28 import fixed_steps
+        plan["steps"] = fixed_steps(ctx, p)
+        return plan
     if "v27_arm" in p:
         from .v27 import fixed_steps
         plan["v27_arm"] = p["v27_arm"]
@@ -4215,6 +4226,9 @@ def run_curve(ctx, t, out):
         raise RuntimeError(f"{p['adapter']} is not complete")
     plan = _read(ctx.runs / PAIR / p["adapter"] / "plan.json")
     start = ctx.complete(plan["start"]["task"])
+    if "v28_start_step" in plan:
+        from .v28 import starting_point
+        start = starting_point(start, plan["v28_start_step"])
     points = [(0, start["adapter"], start["adapter_sha256"], start["final_policy_hash"])] + curve_points(complete)
     if p.get("split") == "v27-dev":
         from .v27 import development
@@ -4271,6 +4285,9 @@ def run_eval(ctx, t, out):
     if p.get("split") == "v27-dev":
         from .v27 import development
         problems = development(ctx, p["unit"])
+    elif p.get("split") == "indic-math-500":
+        from .v28_indic import problems as indic_problems
+        problems = indic_problems(ctx.root)
     elif p.get("split") == "dev" and p.get("dev_exclude_seeds"):   # design v15 tuning: F/U of its selection seeds
         problems = ctx.dataset.dev_problems(p["unit"], exclude_seeds=p["dev_exclude_seeds"],
                                             units=list(ctx.cfg["grid"]["units"]))

@@ -171,6 +171,11 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v27-control", "v27 SFT dev and prompt", "evaluations"),
           ("v27-strength", "v27 OPD strength", "tasks (training and budget evaluations)"),
           ("v27-curve", "v27 development curves", "held-out curves"),
+          ("v28-resume", "v28 RLVR after OPD", "training and evaluations"),
+          ("v28-anchor", "v28 single-language OPD", "training and evaluations"),
+          ("v28-curve", "v28 fixed evaluations", "held-out curves"),
+          ("v28-transfer", "v28 transfer", "evaluations"),
+          ("v28-external", "v28 Indic-MATH", "evaluations"),
           ("v22-start", "v22 starts", "evaluations"),
           ("v22-teacher", "v22 language teachers", "tasks (training + its evaluations)"),
           ("v22-opd", "v22 teachers, OPD, RL", "tasks (training + its evaluations)"),
@@ -1278,7 +1283,7 @@ def experiments(recs):
 
 
 UNIT = "one experiment run"
-SOLO_BLOCKS = ("v18", "v21-step", "v21-prompt", "v21-teacher", "v17-eval", "v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam",
+SOLO_BLOCKS = ("v28-external", "v28-transfer", "v18", "v21-step", "v21-prompt", "v21-teacher", "v17-eval", "v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam",
                "v16-evallong")   # evaluation-only blocks (grid.V13_SOLO, V14_SOLO, V15_SOLO, V16_SOLO)
 
 

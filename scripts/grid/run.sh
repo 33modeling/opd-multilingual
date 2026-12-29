@@ -14,7 +14,7 @@
 #                                       (reports/<UTC date>/grid-report-<host>-<UTC time>.txt, reports/grid-report-latest.txt points to it);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
-#   bash scripts/grid/run.sh records    design v6-v16 and v18-v27 intermediate records: export runs-grid/analysis/v6-records.jsonl,
+#   bash scripts/grid/run.sh records    design v6-v16 and v18-v28 intermediate records: export runs-grid/analysis/v6-records.jsonl,
 #                                       v7- to v16-records.jsonl and verify them (every update, adapters and
 #                                       held-out points every <= 25 updates; v8/v9 MGSM runs: r in every measured point)
 #   bash scripts/grid/run.sh existing   design v8 step 1 (exploratory): target-language ratio r before / after stage 2
@@ -124,6 +124,7 @@ CONFIG=$CONFIG,configs/v22.json  # design v22: one student for eight languages (
 CONFIG=$CONFIG,configs/v23.json  # design v23: both training orders, six more model pairs (OLMo 3, Gemma 4, Llama 3, Qwen2.5, Granite 4.1, Qwen3 8B) x nine languages
 CONFIG=$CONFIG,configs/v26.json  # design v26: matched Bengali and German reward attribution and rollout caps
 CONFIG=$CONFIG,configs/v27.json  # small-data OPD strength after RLVR (bn, sw, ru, de)
+CONFIG=$CONFIG,configs/v28.json  # persistence, transfer and response diagnostics
 # OPD_EXTRA_CONFIG: one more JSON merged last (CPU end-to-end check of this script with tiny models; not for runs)
 CONFIG=$CONFIG${OPD_EXTRA_CONFIG:+,$OPD_EXTRA_CONFIG}
 export OPD_MLOPD_RUNS=${OPD_MLOPD_RUNS:-$OLD_WORK/runs}   # multilingual study runs, read by "v8 --existing" only
@@ -426,6 +427,7 @@ analyze() {
   echo; "$py" -m opdgrid --config "$CONFIG" v25 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v26 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v27 || { [ "$rc" != 0 ] || rc=$?; }
+  echo; "$py" -m opdgrid --config "$CONFIG" v28 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v22 || { [ "$rc" != 0 ] || rc=$?; }
   echo; "$py" -m opdgrid --config "$CONFIG" v23 || { [ "$rc" != 0 ] || rc=$?; }
   return "$rc"
@@ -473,6 +475,7 @@ case "$ACTION" in
            "$(python_path)" -m opdgrid --config "$CONFIG" v25 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v26 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v27 --records || rc=$?
+           "$(python_path)" -m opdgrid --config "$CONFIG" v28 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v22 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v23 --records || rc=$?; exit $rc ;;
   existing) "$(python_path)" -m opdgrid --config "$CONFIG" v8 --existing ;;
@@ -523,6 +526,7 @@ case "$ACTION" in
       echo; echo "== v25 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v25 --records 2>&1 | tail -20 || true
       echo; echo "== v26 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v26 --records 2>&1 | tail -20 || true
       echo; echo "== v27 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v27 --records 2>&1 | tail -20 || true
+      echo; echo "== v28 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v28 --records 2>&1 | tail -20 || true
       echo; echo "== v22 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v22 --records 2>&1 | tail -20 || true
       echo; echo "== v23 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v23 --records 2>&1 | tail -20 || true
       echo; echo "== pending paper values (multilingual study, mlopd export of $OPD_MLOPD_RUNS)"
@@ -530,9 +534,10 @@ case "$ACTION" in
         "$(python_path)" -m mlopd --config configs/h100.json export --runs "$OPD_MLOPD_RUNS" \
           --workers-per-gpu 2 2>&1 || echo "(export failed, rc $?)"
       else echo "(no runs folder at $OPD_MLOPD_RUNS)"; fi
-      for J in runs-grid/analysis/v27.json runs-grid/analysis/v26.json runs-grid/analysis/v25.json runs-grid/analysis/v24.json runs-grid/analysis/v23.json runs-grid/analysis/v22.json runs-grid/analysis/v21.json runs-grid/analysis/v20.json runs-grid/analysis/v19.json runs-grid/analysis/v18.json runs-grid/analysis/domains.json runs-grid/analysis/v17.json runs-grid/analysis/v16.json runs-grid/analysis/v15.json runs-grid/analysis/v14.json runs-grid/analysis/v13.json runs-grid/analysis/v13-lid-sheet.json runs-grid/analysis/v13-lid-sheet-key.json runs-grid/analysis/v12.json runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
+      for J in runs-grid/analysis/v28.json runs-grid/analysis/v27.json runs-grid/analysis/v26.json runs-grid/analysis/v25.json runs-grid/analysis/v24.json runs-grid/analysis/v23.json runs-grid/analysis/v22.json runs-grid/analysis/v21.json runs-grid/analysis/v20.json runs-grid/analysis/v19.json runs-grid/analysis/v18.json runs-grid/analysis/domains.json runs-grid/analysis/v17.json runs-grid/analysis/v16.json runs-grid/analysis/v15.json runs-grid/analysis/v14.json runs-grid/analysis/v13.json runs-grid/analysis/v13-lid-sheet.json runs-grid/analysis/v13-lid-sheet-key.json runs-grid/analysis/v12.json runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
         echo "-- $J"
         if [ ! -f "$J" ]; then echo "(none)"
+        elif [ "$J" = runs-grid/analysis/v28.json ]; then "$(python_path)" -c 'import json, sys; from opdgrid.v28 import report; print(report(json.load(open(sys.argv[1]))))' "$J"
         elif [ "$J" = runs-grid/analysis/v27.json ]; then cat "$J"
         else head -c 300000 "$J"; fi
       done

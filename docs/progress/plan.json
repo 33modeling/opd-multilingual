@@ -1125,5 +1125,40 @@
   "group": "v27",
   "total": 832,
   "exp_total": 0
+ },
+ {
+  "id": "v28-resume",
+  "label": "v28 RLVR after OPD",
+  "group": "v28",
+  "total": 768,
+  "exp_total": 384
+ },
+ {
+  "id": "v28-curve",
+  "label": "v28 fixed evaluations",
+  "group": "v28",
+  "total": 544,
+  "exp_total": 0
+ },
+ {
+  "id": "v28-external",
+  "label": "v28 Indic-MATH",
+  "group": "v28",
+  "total": 80,
+  "exp_total": 80
+ },
+ {
+  "id": "v28-anchor",
+  "label": "v28 single-language OPD",
+  "group": "v28",
+  "total": 320,
+  "exp_total": 160
+ },
+ {
+  "id": "v28-transfer",
+  "label": "v28 transfer",
+  "group": "v28",
+  "total": 288,
+  "exp_total": 288
  }
 ]

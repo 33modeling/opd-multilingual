@@ -1,0 +1,15 @@
+{"v28": {
+  "design": "configs/prereg-v28.json",
+  "replay_updates": 100,
+  "anchor_items": 25,
+  "anchor_languages": {
+    "mgsm-bn": ["mgsm-en","mgsm-bn"],
+    "mgsm-de": ["mgsm-en","mgsm-de"],
+    "mgsm-fr": ["mgsm-en","mgsm-es","mgsm-fr"],
+    "mgsm-es": ["mgsm-en","mgsm-fr","mgsm-es"]
+  },
+  "transfer_source": "mgsm-bn",
+  "transfer_targets": ["mgsm-de","mgsm-es","mgsm-fr","mgsm-ja","mgsm-zh","mgsm-ru","mgsm-th","mgsm-sw","mgsm-en"],
+  "external": true,
+  "record": {"snapshot_every":25,"max_gap_updates":25,"curve_items":64,"curve_samples":4}
+}}
