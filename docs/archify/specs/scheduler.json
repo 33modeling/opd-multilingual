@@ -1,0 +1,315 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "대기열 · 작업을 맡고 결과를 확정하는 조건",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "scheduler.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "tasks",
+      "type": "messagebus",
+      "icon": "queue",
+      "tone": "amber",
+      "label": "대기 중인 작업",
+      "sublabel": "작업별 의존 관계",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 342,
+          "end_line": 365
+        }
+      ]
+    },
+    {
+      "id": "ready",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "실행 가능 여부",
+      "sublabel": "선행 작업 · GPU 수",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3408,
+          "end_line": 3442
+        }
+      ]
+    },
+    {
+      "id": "wait",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "배정 대기",
+      "sublabel": "실행 가능한 작업 없음",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3715,
+          "end_line": 3732
+        }
+      ]
+    },
+    {
+      "id": "fail",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "실패 기록",
+      "sublabel": "횟수 상한에서 중단",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3757,
+          "end_line": 3765
+        },
+        {
+          "path": "src/opdgrid/lease.py",
+          "line": 175,
+          "end_line": 201
+        }
+      ]
+    },
+    {
+      "id": "execute",
+      "type": "backend",
+      "icon": "server",
+      "tone": "violet",
+      "label": "학습 또는 평가",
+      "sublabel": "공간 확인 후 실행",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3823,
+          "end_line": 3860
+        }
+      ]
+    },
+    {
+      "id": "lease",
+      "type": "database",
+      "icon": "bookmark",
+      "tone": "cyan",
+      "label": "작업 선점",
+      "sublabel": "소유자와 갱신 시각",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/lease.py",
+          "line": 1,
+          "end_line": 10
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3703,
+          "end_line": 3713
+        }
+      ]
+    },
+    {
+      "id": "lost",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "저장 취소",
+      "sublabel": "선점 해제는 실패에서 제외",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3754,
+          "end_line": 3756
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3858,
+          "end_line": 3865
+        }
+      ]
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "소유권 확인",
+      "sublabel": "저장 직전에 다시 검사",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3858,
+          "end_line": 3865
+        },
+        {
+          "path": "src/opdgrid/lease.py",
+          "line": 308,
+          "end_line": 321
+        }
+      ]
+    },
+    {
+      "id": "done",
+      "type": "database",
+      "icon": "database",
+      "tone": "slate",
+      "label": "완료 기록",
+      "sublabel": "COMPLETE.json",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3858,
+          "end_line": 3866
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "tasks-ready",
+      "from": "tasks",
+      "to": "ready",
+      "label": "조건 확인",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3408,
+          "end_line": 3440
+        }
+      ]
+    },
+    {
+      "id": "ready-wait",
+      "from": "ready",
+      "to": "wait",
+      "label": "후보 없음",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3715,
+          "end_line": 3726
+        }
+      ]
+    },
+    {
+      "id": "ready-lease",
+      "from": "ready",
+      "to": "lease",
+      "label": "후보 선택",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3700,
+          "end_line": 3713
+        }
+      ]
+    },
+    {
+      "id": "lease-execute",
+      "from": "lease",
+      "to": "execute",
+      "label": "선점 성공",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3734,
+          "end_line": 3743
+        }
+      ]
+    },
+    {
+      "id": "execute-fail",
+      "from": "execute",
+      "to": "fail",
+      "label": "처리 오류",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3757,
+          "end_line": 3765
+        }
+      ]
+    },
+    {
+      "id": "execute-guard",
+      "from": "execute",
+      "to": "guard",
+      "label": "처리 완료",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3855,
+          "end_line": 3865
+        }
+      ]
+    },
+    {
+      "id": "guard-lost",
+      "from": "guard",
+      "to": "lost",
+      "label": "권한 상실",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3754,
+          "end_line": 3756
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3858,
+          "end_line": 3865
+        }
+      ]
+    },
+    {
+      "id": "guard-done",
+      "from": "guard",
+      "to": "done",
+      "label": "권한 유효",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3858,
+          "end_line": 3866
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,290 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "진행 상황 · 실행 중인 노드와 Git 기록",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "progress.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "cmd",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "노드 상태 조회",
+      "sublabel": "run.sh status",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "scripts/grid/run.sh",
+          "line": 453
+        }
+      ]
+    },
+    {
+      "id": "model",
+      "type": "backend",
+      "icon": "server",
+      "tone": "violet",
+      "label": "작업별 상태",
+      "sublabel": "대기 · 실행 · 완료 · 실패",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/status.py",
+          "line": 342,
+          "end_line": 376
+        }
+      ]
+    },
+    {
+      "id": "live",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "실시간 현황",
+      "sublabel": "LIVE.md와 변경 이력",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/status.py",
+          "line": 1477,
+          "end_line": 1491
+        }
+      ]
+    },
+    {
+      "id": "queue",
+      "type": "messagebus",
+      "icon": "queue",
+      "tone": "amber",
+      "label": "실험 구성",
+      "sublabel": "기본 설정을 읽어 큐 생성",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "scripts/progress_plan.py",
+          "line": 61,
+          "end_line": 72
+        }
+      ]
+    },
+    {
+      "id": "count",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "개수 집계",
+      "sublabel": "작업과 실험을 구분",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/status.py",
+          "line": 1245,
+          "end_line": 1288
+        },
+        {
+          "path": "scripts/progress_plan.py",
+          "line": 42,
+          "end_line": 60
+        }
+      ]
+    },
+    {
+      "id": "cluster",
+      "type": "database",
+      "icon": "doc",
+      "tone": "slate",
+      "label": "클러스터 보고서",
+      "sublabel": "작성 당시의 완료 수",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "scripts/progress.py",
+          "line": 211,
+          "end_line": 228
+        }
+      ]
+    },
+    {
+      "id": "refuse",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "푸시 중단",
+      "sublabel": "기록 누락 또는 불일치",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "scripts/progress.py",
+          "line": 368,
+          "end_line": 403
+        }
+      ]
+    },
+    {
+      "id": "check",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "진행 기록 검증",
+      "sublabel": "새 이력과 작업 수 확인",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "scripts/progress.py",
+          "line": 368,
+          "end_line": 403
+        }
+      ]
+    },
+    {
+      "id": "ledger",
+      "type": "database",
+      "icon": "database",
+      "tone": "slate",
+      "label": "저장소 현황",
+      "sublabel": "PROGRESS.md와 이력",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "scripts/progress.py",
+          "line": 331,
+          "end_line": 351
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "cmd-model",
+      "from": "cmd",
+      "to": "model",
+      "label": "상태 수집",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3809,
+          "end_line": 3821
+        },
+        {
+          "path": "src/opdgrid/status.py",
+          "line": 342,
+          "end_line": 376
+        }
+      ]
+    },
+    {
+      "id": "model-live",
+      "from": "model",
+      "to": "live",
+      "label": "노드에 저장",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/status.py",
+          "line": 1477,
+          "end_line": 1491
+        }
+      ]
+    },
+    {
+      "id": "queue-count",
+      "from": "queue",
+      "to": "count",
+      "label": "예정 작업",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "scripts/progress_plan.py",
+          "line": 61,
+          "end_line": 73
+        }
+      ]
+    },
+    {
+      "id": "count-ledger",
+      "from": "count",
+      "to": "ledger",
+      "label": "계획 집계",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "scripts/progress.py",
+          "line": 331,
+          "end_line": 351
+        }
+      ]
+    },
+    {
+      "id": "cluster-ledger",
+      "from": "cluster",
+      "to": "ledger",
+      "label": "마지막 실측",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "scripts/progress.py",
+          "line": 228,
+          "end_line": 247
+        },
+        {
+          "path": "scripts/progress.py",
+          "line": 331,
+          "end_line": 351
+        }
+      ]
+    },
+    {
+      "id": "ledger-check",
+      "from": "ledger",
+      "to": "check",
+      "label": "푸시 전",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "scripts/progress.py",
+          "line": 368,
+          "end_line": 403
+        }
+      ]
+    },
+    {
+      "id": "check-refuse",
+      "from": "check",
+      "to": "refuse",
+      "label": "검증 실패",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "scripts/progress.py",
+          "line": 380,
+          "end_line": 403
+        }
+      ]
+    }
+  ]
+}

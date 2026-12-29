@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v24 · 정답과 풀이 언어의 공동 보상",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v24.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v24",
+      "sublabel": "벵골어 · Qwen3와 OLMo",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v24.json"
+        },
+        {
+          "path": "src/opdgrid/v24.py"
+        }
+      ],
+      "explanation": "벵골어 수학에서 Qwen3 1.7B·4B와 OLMo 3 7B를 비교한다. 각 모델에 시드 8개를 사용한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "SFT 직후",
+      "sublabel": "정답만 또는 언어도 보상",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v24.json"
+        },
+        {
+          "path": "src/opdgrid/v24.py"
+        }
+      ],
+      "explanation": "같은 SFT 상태에서 답 표시 줄만 채점한 기존 RLVR과 벵골 문자 비율이 50% 이상이어야 보상하는 RLVR을 비교한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "OPD 직후",
+      "sublabel": "같은 두 보상 규칙",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v24.json"
+        },
+        {
+          "path": "src/opdgrid/v24.py"
+        }
+      ],
+      "explanation": "같은 증류 결과에서 두 보상 규칙을 다시 비교한다. 문제 순서와 생성 시드를 맞추고 풀이 512개씩 사용한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "정답과 언어를 함께 충족",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v24.py"
+        },
+        {
+          "path": "configs/prereg-v24.json"
+        }
+      ],
+      "explanation": "정답이면서 질문 언어를 쓴 응답 비율, 숫자 정답률과 평균 벵골 문자 비율을 따로 비교한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v24.json"
+        },
+        {
+          "path": "src/opdgrid/v24.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v24.py"
+        },
+        {
+          "path": "configs/prereg-v24.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v24.json"
+        },
+        {
+          "path": "src/opdgrid/v24.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v24.py"
+        },
+        {
+          "path": "configs/prereg-v24.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "답이 맞아도 풀이 언어가 질문과 다르면 보상을 주지 않을 때, 정확도와 언어 사용이 함께 유지되는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "정답이면서 질문 언어를 쓴 응답 비율, 숫자 정답률과 평균 벵골 문자 비율을 따로 비교한다."
+      ]
+    }
+  ]
+}

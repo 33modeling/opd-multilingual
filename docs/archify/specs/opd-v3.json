@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v3 · 모델 크기와 학습 방식",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v3.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v3",
+      "sublabel": "Qwen3 5종 · 과제 9개",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/grid.json"
+        },
+        {
+          "path": "src/opdgrid/analysis.py"
+        }
+      ],
+      "explanation": "Qwen3 student 5종을 같은 방식으로 지도 미세조정(SFT)한 뒤 수학·코드 등 9개 과제에서 비교한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "증류 기준군",
+      "sublabel": "15개 모델 쌍의 OPD",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/grid.json"
+        },
+        {
+          "path": "src/opdgrid/analysis.py"
+        }
+      ],
+      "explanation": "Student가 생성한 풀이에서 teacher의 다음 토큰 분포를 따라 학습한다. 크기가 다른 15쌍을 비교한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "정답 보상 기준군",
+      "sublabel": "512개 풀이로 RLVR",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/grid.json"
+        },
+        {
+          "path": "src/opdgrid/analysis.py"
+        }
+      ],
+      "explanation": "같은 student와 과제에서 정답 검증 결과를 보상으로 사용한다. 양쪽 모두 student 풀이 512개를 생성한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "영어 풀이 지시",
+      "sublabel": "teacher 지시만 변경",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/grid.json"
+        },
+        {
+          "path": "src/opdgrid/analysis.py"
+        }
+      ],
+      "explanation": "독일어·일본어·벵골어 문제에서 30B-A3B teacher에만 영어로 풀라는 지시를 추가해 기본 지시와 비교한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "모델 크기별 정답률 차이",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/analysis.py"
+        },
+        {
+          "path": "configs/prereg-grid.json"
+        }
+      ],
+      "explanation": "같은 student·과제·시드의 정답률 차이를 구하고, 모델 크기에 따른 변화를 추정한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/grid.json"
+        },
+        {
+          "path": "src/opdgrid/analysis.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/analysis.py"
+        },
+        {
+          "path": "configs/prereg-grid.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/grid.json"
+        },
+        {
+          "path": "src/opdgrid/analysis.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/analysis.py"
+        },
+        {
+          "path": "configs/prereg-grid.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/grid.json"
+        },
+        {
+          "path": "src/opdgrid/analysis.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/analysis.py"
+        },
+        {
+          "path": "configs/prereg-grid.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "같은 수의 풀이를 생성할 때 student와 teacher의 크기에 따라 OPD와 RLVR의 정답률 차이가 달라지는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "같은 student·과제·시드의 정답률 차이를 구하고, 모델 크기에 따른 변화를 추정한다."
+      ]
+    }
+  ]
+}

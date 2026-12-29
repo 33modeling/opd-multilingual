@@ -1,0 +1,305 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "중단 후 재개 · 학습 상태와 평가 응답",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "recovery.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "train",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "학습 재시작",
+      "sublabel": "계획과 초기 어댑터",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 155,
+          "end_line": 167
+        }
+      ]
+    },
+    {
+      "id": "check",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "저장 상태 검사",
+      "sublabel": "파일과 메타데이터 대조",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 164,
+          "end_line": 176
+        }
+      ]
+    },
+    {
+      "id": "fresh",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "처음부터 실행",
+      "sublabel": "사용 가능한 저장본 없음",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 164,
+          "end_line": 176
+        }
+      ]
+    },
+    {
+      "id": "reject",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "재개 거부",
+      "sublabel": "계획 또는 모델 불일치",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 176,
+          "end_line": 187
+        }
+      ]
+    },
+    {
+      "id": "resume",
+      "type": "backend",
+      "icon": "server",
+      "tone": "violet",
+      "label": "학습 상태 복원",
+      "sublabel": "LoRA · 옵티마이저 · 회차",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 176,
+          "end_line": 187
+        }
+      ]
+    },
+    {
+      "id": "step",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "학습 계속",
+      "sublabel": "남은 업데이트 실행",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 187,
+          "end_line": 221
+        }
+      ]
+    },
+    {
+      "id": "partial",
+      "type": "database",
+      "icon": "doc",
+      "tone": "slate",
+      "label": "평가 재시작",
+      "sublabel": "기존 응답 일부 저장",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/measure.py",
+          "line": 89,
+          "end_line": 102
+        },
+        {
+          "path": "src/opdgrid/resume.py",
+          "line": 75,
+          "end_line": 102
+        }
+      ]
+    },
+    {
+      "id": "reuse",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "emerald",
+      "label": "응답 재사용 검사",
+      "sublabel": "입력 · 시드 · 모델 대조",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/resume.py",
+          "line": 75,
+          "end_line": 108
+        }
+      ]
+    },
+    {
+      "id": "rows",
+      "type": "database",
+      "icon": "database",
+      "tone": "slate",
+      "label": "평가 응답 완성",
+      "sublabel": "압축 원문과 점수 저장",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/measure.py",
+          "line": 89,
+          "end_line": 101
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "train-check",
+      "from": "train",
+      "to": "check",
+      "label": "latest.pt",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 160,
+          "end_line": 176
+        }
+      ]
+    },
+    {
+      "id": "check-fresh",
+      "from": "check",
+      "to": "fresh",
+      "label": "없음 또는 손상",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 164,
+          "end_line": 176
+        }
+      ]
+    },
+    {
+      "id": "check-resume",
+      "from": "check",
+      "to": "resume",
+      "label": "파일 일치",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 176,
+          "end_line": 185
+        }
+      ]
+    },
+    {
+      "id": "resume-reject",
+      "from": "resume",
+      "to": "reject",
+      "label": "복원 검사 실패",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 176,
+          "end_line": 185
+        }
+      ]
+    },
+    {
+      "id": "resume-step",
+      "from": "resume",
+      "to": "step",
+      "label": "검증 통과",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 181,
+          "end_line": 205
+        }
+      ]
+    },
+    {
+      "id": "fresh-step",
+      "from": "fresh",
+      "to": "step",
+      "label": "초기 상태",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 164,
+          "end_line": 195
+        }
+      ]
+    },
+    {
+      "id": "partial-reuse",
+      "from": "partial",
+      "to": "reuse",
+      "label": "기존 표본",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/measure.py",
+          "line": 85,
+          "end_line": 100
+        },
+        {
+          "path": "src/opdgrid/resume.py",
+          "line": 75,
+          "end_line": 108
+        }
+      ]
+    },
+    {
+      "id": "reuse-rows",
+      "from": "reuse",
+      "to": "rows",
+      "label": "누락분 생성",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/measure.py",
+          "line": 39,
+          "end_line": 75
+        },
+        {
+          "path": "src/opdgrid/resume.py",
+          "line": 75,
+          "end_line": 108
+        }
+      ]
+    }
+  ]
+}

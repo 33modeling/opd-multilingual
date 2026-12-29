@@ -1,0 +1,309 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "수학과 Python · 기존 mcopd 실행 경로",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "mcopd.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "data",
+      "type": "database",
+      "icon": "doc",
+      "tone": "slate",
+      "label": "수학 · Python",
+      "sublabel": "문제와 참조 답안",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "mathcode/src/mcopd/data.py"
+        }
+      ]
+    },
+    {
+      "id": "checker",
+      "type": "backend",
+      "icon": "server",
+      "tone": "violet",
+      "label": "채점기 검사",
+      "sublabel": "참조 답안과 테스트",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "mathcode/src/mcopd/experiment.py",
+          "line": 907,
+          "end_line": 930
+        }
+      ]
+    },
+    {
+      "id": "gate",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "진행 조건 확인",
+      "sublabel": "채점 기준과 과제 선택",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "mathcode/src/mcopd/gates.py",
+          "line": 48,
+          "end_line": 76
+        },
+        {
+          "path": "mathcode/src/mcopd/gates.py",
+          "line": 89,
+          "end_line": 138
+        }
+      ]
+    },
+    {
+      "id": "excluded",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "후속 작업 보류",
+      "sublabel": "검증 조건 미충족",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "mathcode/src/mcopd/experiment.py",
+          "line": 470,
+          "end_line": 480
+        }
+      ]
+    },
+    {
+      "id": "plan",
+      "type": "messagebus",
+      "icon": "queue",
+      "tone": "amber",
+      "label": "과제별 작업 구성",
+      "sublabel": "시작 모델과 후속 학습",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "mathcode/src/mcopd/experiment.py",
+          "line": 470,
+          "end_line": 500
+        }
+      ]
+    },
+    {
+      "id": "train",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "Student 학습",
+      "sublabel": "SFT · OPD · RLVR",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "mathcode/src/mcopd/train.py"
+        },
+        {
+          "path": "mathcode/src/mcopd/experiment.py",
+          "line": 1,
+          "end_line": 16
+        }
+      ]
+    },
+    {
+      "id": "stats",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "과제 간 전이",
+      "sublabel": "학습과 다른 과제도 평가",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "mathcode/src/mcopd/analysis.py",
+          "line": 392,
+          "end_line": 408
+        }
+      ]
+    },
+    {
+      "id": "code",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "emerald",
+      "label": "Python 평가",
+      "sublabel": "생성 코드의 테스트 통과",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "mathcode/src/mcopd/codeexec.py"
+        },
+        {
+          "path": "mathcode/src/mcopd/scoring.py"
+        }
+      ]
+    },
+    {
+      "id": "math",
+      "type": "frontend",
+      "icon": "search",
+      "tone": "cyan",
+      "label": "수학 평가",
+      "sublabel": "정답과 답안 형식",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "mathcode/src/mcopd/scoring.py"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "data-checker",
+      "from": "data",
+      "to": "checker",
+      "label": "기준 답안",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "mathcode/src/mcopd/experiment.py",
+          "line": 907,
+          "end_line": 930
+        }
+      ]
+    },
+    {
+      "id": "checker-gate",
+      "from": "checker",
+      "to": "gate",
+      "label": "통과율",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "mathcode/src/mcopd/gates.py",
+          "line": 48,
+          "end_line": 59
+        }
+      ]
+    },
+    {
+      "id": "gate-plan",
+      "from": "gate",
+      "to": "plan",
+      "label": "진행 허용",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "mathcode/src/mcopd/experiment.py",
+          "line": 470,
+          "end_line": 480
+        }
+      ]
+    },
+    {
+      "id": "gate-excluded",
+      "from": "gate",
+      "to": "excluded",
+      "label": "조건 미충족",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "mathcode/src/mcopd/experiment.py",
+          "line": 470,
+          "end_line": 480
+        }
+      ]
+    },
+    {
+      "id": "plan-train",
+      "from": "plan",
+      "to": "train",
+      "label": "학습 계획",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "mathcode/src/mcopd/experiment.py",
+          "line": 470,
+          "end_line": 500
+        }
+      ]
+    },
+    {
+      "id": "train-code",
+      "from": "train",
+      "to": "code",
+      "label": "코드 생성",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "mathcode/src/mcopd/experiment.py",
+          "line": 1115,
+          "end_line": 1128
+        }
+      ]
+    },
+    {
+      "id": "train-math",
+      "from": "train",
+      "to": "math",
+      "label": "수학 풀이",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "mathcode/src/mcopd/experiment.py",
+          "line": 1115,
+          "end_line": 1128
+        }
+      ]
+    },
+    {
+      "id": "code-stats",
+      "from": "code",
+      "to": "stats",
+      "label": "코드 점수",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "mathcode/src/mcopd/analysis.py",
+          "line": 392,
+          "end_line": 408
+        }
+      ]
+    },
+    {
+      "id": "math-stats",
+      "from": "math",
+      "to": "stats",
+      "label": "수학 점수",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "mathcode/src/mcopd/analysis.py",
+          "line": 392,
+          "end_line": 408
+        }
+      ]
+    }
+  ]
+}

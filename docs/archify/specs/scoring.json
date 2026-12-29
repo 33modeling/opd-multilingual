@@ -1,0 +1,343 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "평가 · 풀이가 맞았는지, 어떤 언어로 썼는지 확인",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "scoring.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "eval",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "평가 설정",
+      "sublabel": "저장 모델 · 문항 · 시드",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 4261,
+          "end_line": 4305
+        }
+      ]
+    },
+    {
+      "id": "sample",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "평가 응답 생성",
+      "sublabel": "문항과 표본별 고정 시드",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/measure.py",
+          "line": 77,
+          "end_line": 100
+        }
+      ]
+    },
+    {
+      "id": "select",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "과제별 채점",
+      "sublabel": "문제 유형에 따라 분기",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/tasks/__init__.py",
+          "line": 126,
+          "end_line": 140
+        }
+      ]
+    },
+    {
+      "id": "code",
+      "type": "backend",
+      "icon": "server",
+      "tone": "violet",
+      "label": "Python 과제",
+      "sublabel": "코드 추출과 테스트 실행",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/tasks/mc_scoring.py",
+          "line": 424,
+          "end_line": 456
+        },
+        {
+          "path": "src/opdgrid/tasks/codeexec.py",
+          "line": 75,
+          "end_line": 96
+        }
+      ]
+    },
+    {
+      "id": "math",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "emerald",
+      "label": "수학 과제",
+      "sublabel": "답 줄과 완화 기준",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/tasks/mc_scoring.py",
+          "line": 312,
+          "end_line": 319
+        },
+        {
+          "path": "src/opdgrid/tasks/mc_scoring.py",
+          "line": 424,
+          "end_line": 443
+        }
+      ]
+    },
+    {
+      "id": "lang",
+      "type": "backend",
+      "icon": "globe",
+      "tone": "cyan",
+      "label": "다국어 수학",
+      "sublabel": "숫자 정답과 풀이 언어",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/tasks/__init__.py",
+          "line": 140,
+          "end_line": 153
+        },
+        {
+          "path": "src/opdgrid/tasks/langid.py",
+          "line": 136,
+          "end_line": 159
+        }
+      ]
+    },
+    {
+      "id": "json",
+      "type": "database",
+      "icon": "database",
+      "tone": "slate",
+      "label": "응답 원문",
+      "sublabel": "rows.jsonl.gz",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/records.py",
+          "line": 88,
+          "end_line": 100
+        },
+        {
+          "path": "src/opdgrid/measure.py",
+          "line": 89,
+          "end_line": 101
+        }
+      ]
+    },
+    {
+      "id": "record",
+      "type": "database",
+      "icon": "bookmark",
+      "tone": "cyan",
+      "label": "응답별 기록",
+      "sublabel": "정답 · 형식 · 잘림",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/records.py",
+          "line": 20,
+          "end_line": 39
+        }
+      ]
+    },
+    {
+      "id": "sum",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "성능 집계",
+      "sublabel": "전체와 데이터셋별 성능",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/records.py",
+          "line": 40,
+          "end_line": 87
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "eval-sample",
+      "from": "eval",
+      "to": "sample",
+      "label": "질문 입력",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/measure.py",
+          "line": 77,
+          "end_line": 96
+        }
+      ]
+    },
+    {
+      "id": "sample-select",
+      "from": "sample",
+      "to": "select",
+      "label": "응답 전달",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/records.py",
+          "line": 20,
+          "end_line": 39
+        },
+        {
+          "path": "src/opdgrid/measure.py",
+          "line": 39,
+          "end_line": 75
+        }
+      ]
+    },
+    {
+      "id": "select-code",
+      "from": "select",
+      "to": "code",
+      "label": "코드",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/tasks/mc_scoring.py",
+          "line": 424,
+          "end_line": 456
+        }
+      ]
+    },
+    {
+      "id": "select-math",
+      "from": "select",
+      "to": "math",
+      "label": "수학",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/tasks/mc_scoring.py",
+          "line": 424,
+          "end_line": 450
+        }
+      ]
+    },
+    {
+      "id": "select-lang",
+      "from": "select",
+      "to": "lang",
+      "label": "언어",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/tasks/__init__.py",
+          "line": 126,
+          "end_line": 153
+        }
+      ]
+    },
+    {
+      "id": "code-record",
+      "from": "code",
+      "to": "record",
+      "label": "통과 여부",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/records.py",
+          "line": 20,
+          "end_line": 39
+        }
+      ]
+    },
+    {
+      "id": "math-record",
+      "from": "math",
+      "to": "record",
+      "label": "정답 여부",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/records.py",
+          "line": 20,
+          "end_line": 39
+        }
+      ]
+    },
+    {
+      "id": "lang-record",
+      "from": "lang",
+      "to": "record",
+      "label": "언어 비율",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/tasks/__init__.py",
+          "line": 140,
+          "end_line": 153
+        }
+      ]
+    },
+    {
+      "id": "record-json",
+      "from": "record",
+      "to": "json",
+      "label": "원문 보존",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "src/opdgrid/measure.py",
+          "line": 90,
+          "end_line": 101
+        }
+      ]
+    },
+    {
+      "id": "record-sum",
+      "from": "record",
+      "to": "sum",
+      "label": "집계",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/records.py",
+          "line": 48,
+          "end_line": 86
+        }
+      ]
+    }
+  ]
+}

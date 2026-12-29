@@ -12,8 +12,24 @@ Done and left experiments at the last push: [PROGRESS.md](PROGRESS.md). On the c
 
 `bash scripts/run.sh report` writes the full report and its short copy under `$OPD_WORK/reports/YYYY-MM-DD/` (UTC). The latest full report is linked at `$OPD_WORK/reports/grid-report-latest.txt`.
 
+## 실험 구조도 · Archify
+
+[**전체 그림 38장**](docs/archify/README.md) · [파일별 색인](docs/archify/files.md) · [학습](docs/archify/training.md) · [평가](docs/archify/scoring.md) · [결과 확인](docs/archify/reports.md)
+
+![실험 설정부터 평가 보고서까지](docs/archify/images/overview.svg)
+
+| 실험 설계 | 실험별 그림 |
+|---|---|
+| 모델 크기와 학습 비용 | [v3](docs/archify/opd-v3.md) · [v4](docs/archify/opd-v4.md) · [v5](docs/archify/opd-v5.md) · [v6](docs/archify/opd-v6.md) · [v7](docs/archify/opd-v7.md) |
+| 풀이 언어와 학습 순서 | [v8](docs/archify/opd-v8.md) · [v9](docs/archify/opd-v9.md) · [v10](docs/archify/opd-v10.md) · [v11](docs/archify/opd-v11.md) · [v12](docs/archify/opd-v12.md) · [v13](docs/archify/opd-v13.md) |
+| 새 과제와 채점 기준 | [v14](docs/archify/opd-v14.md) · [v15](docs/archify/opd-v15.md) · [v16](docs/archify/opd-v16.md) · [v17](docs/archify/opd-v17.md) · [v18](docs/archify/opd-v18.md) |
+| 다국어 및 모델 간 비교 | [v19](docs/archify/opd-v19.md) · [v20](docs/archify/opd-v20.md) · [v21](docs/archify/opd-v21.md) · [v22](docs/archify/opd-v22.md) · [v23](docs/archify/opd-v23.md) |
+| 언어 보상과 회복 | [v24](docs/archify/opd-v24.md) · [v25](docs/archify/opd-v25.md) · [v26](docs/archify/opd-v26.md) · [v27](docs/archify/opd-v27.md) · [v28](docs/archify/opd-v28.md) |
+
 | Folder | Contents |
 |---|---|
+| `src/opdgrid/` | [Active experiment queue](docs/archify/scheduler.md) and [CPU checks](docs/archify/checks.md) |
+| `mathcode/src/mcopd/` | [Math and Python pipeline](docs/archify/mcopd.md) |
 | `src/mlopd/` | experiment code (data, scoring, language ratio, SFT/OPD/RL, evaluation, stage 0, gates, analysis) |
 | `configs/` | run settings and pre-registration specs |
 | `tests/` | CPU tests (tiny random models) |

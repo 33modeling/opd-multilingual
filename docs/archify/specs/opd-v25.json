@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v25 · 언어 보상의 강도와 기간",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v25.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v25",
+      "sublabel": "벵골어 보상 비교 확장",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v25.json"
+        },
+        {
+          "path": "src/opdgrid/v25.py"
+        }
+      ],
+      "explanation": "벵골어 보상 실험을 바탕으로 Qwen3와 OLMo에서 각각 다른 조건을 검증한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "중국어·스페인어",
+      "sublabel": "언어 조건 유무",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v25.json"
+        },
+        {
+          "path": "src/opdgrid/v25.py"
+        }
+      ],
+      "explanation": "Qwen3의 SFT 상태에서 정답만 보상한 경우와 풀이 언어도 확인한 경우를 비교한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "언어 가중치",
+      "sublabel": "고정 또는 점차 강화",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v25.json"
+        },
+        {
+          "path": "src/opdgrid/v25.py"
+        }
+      ],
+      "explanation": "벵골어에서 언어 일치를 필수로 요구하거나 언어 보상 가중치를 점차 높인다. 정답 단독과 고정 보너스도 대조한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "Qwen3 장기 학습",
+      "sublabel": "SFT 후 풀이 2,048개",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v25.json"
+        },
+        {
+          "path": "src/opdgrid/v25.py"
+        }
+      ],
+      "explanation": "SFT 직후 벵골어 풀이 2,048개를 생성할 때까지 두 보상 규칙을 비교한다."
+    },
+    {
+      "id": "arm4",
+      "type": "backend",
+      "icon": "tool",
+      "tone": "slate",
+      "label": "OLMo 장기 학습",
+      "sublabel": "OPD 후 풀이 2,048개",
+      "row": 3,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v25.json"
+        },
+        {
+          "path": "src/opdgrid/v25.py"
+        }
+      ],
+      "explanation": "증류한 OLMo 3 7B에서 정답과 언어를 함께 보상하며 풀이 2,048개를 생성하고 증류 직후와 비교한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "정확도와 언어 일치율",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v25.py"
+        },
+        {
+          "path": "configs/prereg-v25.json"
+        }
+      ],
+      "explanation": "언어 사용과 정답을 함께 만족한 비율, 전체 정답률, 언어 비율을 계산한다. 언어 판정 기준을 바꿔 결과의 민감도도 살핀다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v25.json"
+        },
+        {
+          "path": "src/opdgrid/v25.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v25.py"
+        },
+        {
+          "path": "configs/prereg-v25.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v25.json"
+        },
+        {
+          "path": "src/opdgrid/v25.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v25.py"
+        },
+        {
+          "path": "configs/prereg-v25.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v25.json"
+        },
+        {
+          "path": "src/opdgrid/v25.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v25.py"
+        },
+        {
+          "path": "configs/prereg-v25.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm4",
+      "from": "study",
+      "to": "arm4",
+      "label": "조건 4",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v25.json"
+        },
+        {
+          "path": "src/opdgrid/v25.py"
+        }
+      ]
+    },
+    {
+      "id": "arm4-out",
+      "from": "arm4",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v25.py"
+        },
+        {
+          "path": "configs/prereg-v25.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "언어 보상 효과가 다른 언어와 긴 학습에서도 나타나며, 가중치를 점차 높이면 차이가 있는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "언어 사용과 정답을 함께 만족한 비율, 전체 정답률, 언어 비율을 계산한다. 언어 판정 기준을 바꿔 결과의 민감도도 살핀다."
+      ]
+    }
+  ]
+}

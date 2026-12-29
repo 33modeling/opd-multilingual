@@ -1,0 +1,305 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "다국어 실험 · 기존 mlopd 실행 경로",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "mlopd.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "questions",
+      "type": "database",
+      "icon": "doc",
+      "tone": "slate",
+      "label": "문제 구성",
+      "sublabel": "병렬 번역과 평가 자료",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/mlopd/data.py",
+          "line": 193,
+          "end_line": 252
+        }
+      ]
+    },
+    {
+      "id": "measure",
+      "type": "backend",
+      "icon": "server",
+      "tone": "violet",
+      "label": "초기 측정",
+      "sublabel": "언어별 풀이와 채점",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 134,
+          "end_line": 164
+        }
+      ]
+    },
+    {
+      "id": "gate",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "진행 조건 검사",
+      "sublabel": "언어와 시드 선택",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/mlopd/gates.py",
+          "line": 74,
+          "end_line": 154
+        }
+      ]
+    },
+    {
+      "id": "hold",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "후속 작업 보류",
+      "sublabel": "선행 판정이 없는 경우",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 528,
+          "end_line": 540
+        }
+      ]
+    },
+    {
+      "id": "handoff",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "공통 모델 준비",
+      "sublabel": "검증한 답안으로 SFT",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 164,
+          "end_line": 204
+        }
+      ]
+    },
+    {
+      "id": "train",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "violet",
+      "label": "학습 조건 비교",
+      "sublabel": "OPD · RLVR · SFT",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 528,
+          "end_line": 555
+        },
+        {
+          "path": "src/mlopd/train.py"
+        }
+      ]
+    },
+    {
+      "id": "evidence",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "실험 근거 묶음",
+      "sublabel": "수치와 비교 기록 내보내기",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/mlopd/export.py",
+          "line": 338
+        }
+      ]
+    },
+    {
+      "id": "stats",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "emerald",
+      "label": "언어별 분석",
+      "sublabel": "정답률과 언어 비율",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/mlopd/analysis.py",
+          "line": 121,
+          "end_line": 150
+        }
+      ]
+    },
+    {
+      "id": "final",
+      "type": "database",
+      "icon": "database",
+      "tone": "slate",
+      "label": "평가 응답",
+      "sublabel": "MGSM · MSVAMP",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 1140,
+          "end_line": 1178
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "questions-measure",
+      "from": "questions",
+      "to": "measure",
+      "label": "초기 문항",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 134,
+          "end_line": 163
+        }
+      ]
+    },
+    {
+      "id": "measure-gate",
+      "from": "measure",
+      "to": "gate",
+      "label": "기준 판정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 216,
+          "end_line": 236
+        }
+      ]
+    },
+    {
+      "id": "measure-handoff",
+      "from": "measure",
+      "to": "handoff",
+      "label": "시작 모델",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 164,
+          "end_line": 204
+        }
+      ]
+    },
+    {
+      "id": "gate-hold",
+      "from": "gate",
+      "to": "hold",
+      "label": "조건 미충족",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 528,
+          "end_line": 537
+        }
+      ]
+    },
+    {
+      "id": "gate-train",
+      "from": "gate",
+      "to": "train",
+      "label": "진행 허용",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 528,
+          "end_line": 537
+        }
+      ]
+    },
+    {
+      "id": "handoff-train",
+      "from": "handoff",
+      "to": "train",
+      "label": "초기 상태",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 164,
+          "end_line": 204
+        }
+      ]
+    },
+    {
+      "id": "train-final",
+      "from": "train",
+      "to": "final",
+      "label": "고정 평가",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/mlopd/experiment.py",
+          "line": 1140,
+          "end_line": 1178
+        }
+      ]
+    },
+    {
+      "id": "final-stats",
+      "from": "final",
+      "to": "stats",
+      "label": "실행별 점수",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/mlopd/analysis.py",
+          "line": 121,
+          "end_line": 150
+        }
+      ]
+    },
+    {
+      "id": "stats-evidence",
+      "from": "stats",
+      "to": "evidence",
+      "label": "분석 정리",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/mlopd/export.py",
+          "line": 338
+        }
+      ]
+    }
+  ]
+}

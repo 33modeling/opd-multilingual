@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v12 · 두 학습 단계의 순서",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v12.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v12",
+      "sublabel": "Qwen3 0.6B · 4B",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v12.json"
+        },
+        {
+          "path": "src/opdgrid/v12.py"
+        }
+      ],
+      "explanation": "Qwen3 0.6B와 4B를 시드 4개에서 비교한다. 각 단계에서 풀이 512개를 사용한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "OPD → RLVR",
+      "sublabel": "증류 후 정답 보상",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v12.json"
+        },
+        {
+          "path": "src/opdgrid/v12.py"
+        }
+      ],
+      "explanation": "증류를 마친 student를 정답 보상으로 학습한다. 두 번째 단계에서 풀이 128개를 생성한 시점도 평가한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "RLVR → OPD",
+      "sublabel": "정답 보상 후 증류",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v12.json"
+        },
+        {
+          "path": "src/opdgrid/v12.py"
+        }
+      ],
+      "explanation": "정답 보상 학습 후 같은 학습 문제에서 새 풀이를 생성해 증류한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "OPD → OPD",
+      "sublabel": "증류 2회",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v12.json"
+        },
+        {
+          "path": "src/opdgrid/v12.py"
+        }
+      ],
+      "explanation": "두 단계 모두 증류해 두 번째 단계에서 RLVR로 전환한 경우와 대조한다."
+    },
+    {
+      "id": "arm4",
+      "type": "backend",
+      "icon": "tool",
+      "tone": "slate",
+      "label": "RLVR → RLVR",
+      "sublabel": "정답 보상 학습 2회",
+      "row": 3,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v12.json"
+        },
+        {
+          "path": "src/opdgrid/v12.py"
+        }
+      ],
+      "explanation": "정답 보상만 두 번 적용해 두 번째 단계에서 증류로 전환한 경우와 대조한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "언어 · 정답률 · 답 줄",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v12.py"
+        },
+        {
+          "path": "configs/prereg-v12.json"
+        }
+      ],
+      "explanation": "단계별 정답률, 풀이의 질문 언어 비율과 답 표시 줄이 있는 응답 비율을 비교한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v12.json"
+        },
+        {
+          "path": "src/opdgrid/v12.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v12.py"
+        },
+        {
+          "path": "configs/prereg-v12.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v12.json"
+        },
+        {
+          "path": "src/opdgrid/v12.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v12.py"
+        },
+        {
+          "path": "configs/prereg-v12.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v12.json"
+        },
+        {
+          "path": "src/opdgrid/v12.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v12.py"
+        },
+        {
+          "path": "configs/prereg-v12.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm4",
+      "from": "study",
+      "to": "arm4",
+      "label": "조건 4",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v12.json"
+        },
+        {
+          "path": "src/opdgrid/v12.py"
+        }
+      ]
+    },
+    {
+      "id": "arm4-out",
+      "from": "arm4",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v12.py"
+        },
+        {
+          "path": "configs/prereg-v12.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "정답 보상과 증류를 어떤 순서로 적용하느냐에 따라 풀이 언어와 답안 형식이 달라지는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "단계별 정답률, 풀이의 질문 언어 비율과 답 표시 줄이 있는 응답 비율을 비교한다."
+      ]
+    }
+  ]
+}

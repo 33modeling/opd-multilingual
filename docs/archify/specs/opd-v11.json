@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v11 · 추론 모드와 소형 모델",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v11.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v11",
+      "sublabel": "Qwen3 · Qwen2.5",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v11.json"
+        },
+        {
+          "path": "src/opdgrid/v11.py"
+        }
+      ],
+      "explanation": "Qwen3의 추론 모드와 소형 모델을 각각 조사하고 Qwen2.5에서 별도로 반복한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "추론 모드",
+      "sublabel": "student 3종 · 과제 3개",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v11.json"
+        },
+        {
+          "path": "src/opdgrid/v11.py"
+        }
+      ],
+      "explanation": "세 student와 세 과제에서 추론 모드를 켜고 정방향·역방향 증류와 RLVR을 비교한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "0.6B 재현",
+      "sublabel": "새 시드 4개",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v11.json"
+        },
+        {
+          "path": "src/opdgrid/v11.py"
+        }
+      ],
+      "explanation": "Qwen3 0.6B에서 새 시드 4개를 사용한다. 같은 RLVR을 공유하는 다섯 teacher의 차이를 평균한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "Qwen2.5 확장",
+      "sublabel": "0.5B · 1.5B",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v11.json"
+        },
+        {
+          "path": "src/opdgrid/v11.py"
+        }
+      ],
+      "explanation": "Qwen2.5 0.5B와 1.5B student로 9개 과제에서 역방향 증류와 RLVR을 비교한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "일반 채점과 엄격한 채점",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v11.py"
+        },
+        {
+          "path": "configs/prereg-v11.json"
+        }
+      ],
+      "explanation": "일반 정답률과 엄격한 채점 결과를 분리하고, 추론 모드를 껐던 기존 실험과도 대조한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v11.json"
+        },
+        {
+          "path": "src/opdgrid/v11.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v11.py"
+        },
+        {
+          "path": "configs/prereg-v11.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v11.json"
+        },
+        {
+          "path": "src/opdgrid/v11.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v11.py"
+        },
+        {
+          "path": "configs/prereg-v11.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v11.json"
+        },
+        {
+          "path": "src/opdgrid/v11.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v11.py"
+        },
+        {
+          "path": "configs/prereg-v11.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "추론 모드를 켜거나 더 작은 student를 선택했을 때도 증류와 RLVR의 차이가 나타나는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "일반 정답률과 엄격한 채점 결과를 분리하고, 추론 모드를 껐던 기존 실험과도 대조한다."
+      ]
+    }
+  ]
+}

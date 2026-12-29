@@ -1,0 +1,340 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "데이터 · 학습 문항과 평가 문항의 분리",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "data.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "parallel",
+      "type": "database",
+      "icon": "doc",
+      "tone": "slate",
+      "label": "다국어 문제",
+      "sublabel": "번역 문항과 영어 원문",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/data.py",
+          "line": 25,
+          "end_line": 36
+        },
+        {
+          "path": "data/processed/manifest.json"
+        }
+      ]
+    },
+    {
+      "id": "pool",
+      "type": "backend",
+      "icon": "server",
+      "tone": "violet",
+      "label": "문항 식별자",
+      "sublabel": "시드별로 학습 풀 분할",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/data.py",
+          "line": 83,
+          "end_line": 108
+        }
+      ]
+    },
+    {
+      "id": "mc",
+      "type": "database",
+      "icon": "doc",
+      "tone": "slate",
+      "label": "수학과 Python",
+      "sublabel": "수학 문제 · 테스트 코드",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/data.py",
+          "line": 25,
+          "end_line": 36
+        },
+        {
+          "path": "mathcode/data/processed/manifest.json"
+        }
+      ]
+    },
+    {
+      "id": "dev",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "개발 문항 S0",
+      "sublabel": "제외할 학습 문항 확인",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/data.py",
+          "line": 118,
+          "end_line": 138
+        }
+      ]
+    },
+    {
+      "id": "sft",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "지도 학습용 F",
+      "sublabel": "teacher가 만든 정답 검증",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 350,
+          "end_line": 364
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3924,
+          "end_line": 3956
+        }
+      ]
+    },
+    {
+      "id": "online",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "violet",
+      "label": "후속 학습용 U",
+      "sublabel": "student가 풀이 생성",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 174,
+          "end_line": 175
+        },
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 368,
+          "end_line": 383
+        }
+      ]
+    },
+    {
+      "id": "hold",
+      "type": "database",
+      "icon": "database",
+      "tone": "slate",
+      "label": "평가 전용 문항",
+      "sublabel": "MGSM · MSVAMP 등",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/data.py",
+          "line": 69,
+          "end_line": 80
+        }
+      ]
+    },
+    {
+      "id": "pre",
+      "type": "database",
+      "icon": "bookmark",
+      "tone": "cyan",
+      "label": "공통 시작 모델",
+      "sublabel": "검증한 풀이로 SFT",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 353,
+          "end_line": 365
+        }
+      ]
+    },
+    {
+      "id": "measure",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "고정 문항 채점",
+      "sublabel": "학습 전후 점수 비교",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 4261,
+          "end_line": 4299
+        },
+        {
+          "path": "src/opdgrid/measure.py",
+          "line": 77,
+          "end_line": 102
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "parallel-pool",
+      "from": "parallel",
+      "to": "pool",
+      "label": "같은 문제 ID",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/data.py",
+          "line": 83,
+          "end_line": 92
+        }
+      ]
+    },
+    {
+      "id": "mc-pool",
+      "from": "mc",
+      "to": "pool",
+      "label": "영문 중복 제외",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/data.py",
+          "line": 93,
+          "end_line": 108
+        }
+      ]
+    },
+    {
+      "id": "pool-dev",
+      "from": "pool",
+      "to": "dev",
+      "label": "개발용",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "src/opdgrid/data.py",
+          "line": 118,
+          "end_line": 138
+        }
+      ]
+    },
+    {
+      "id": "pool-sft",
+      "from": "pool",
+      "to": "sft",
+      "label": "검증용",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/data.py",
+          "line": 83,
+          "end_line": 108
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 351,
+          "end_line": 364
+        }
+      ]
+    },
+    {
+      "id": "pool-online",
+      "from": "pool",
+      "to": "online",
+      "label": "추가 학습용",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 174,
+          "end_line": 175
+        },
+        {
+          "path": "src/opdgrid/data.py",
+          "line": 83,
+          "end_line": 108
+        }
+      ]
+    },
+    {
+      "id": "sft-pre",
+      "from": "sft",
+      "to": "pre",
+      "label": "검증 통과",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 350,
+          "end_line": 365
+        }
+      ]
+    },
+    {
+      "id": "pre-measure",
+      "from": "pre",
+      "to": "measure",
+      "label": "시작점",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 357,
+          "end_line": 366
+        }
+      ]
+    },
+    {
+      "id": "online-measure",
+      "from": "online",
+      "to": "measure",
+      "label": "학습 후",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 4261,
+          "end_line": 4299
+        }
+      ]
+    },
+    {
+      "id": "hold-measure",
+      "from": "hold",
+      "to": "measure",
+      "label": "별도 문제",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "src/opdgrid/data.py",
+          "line": 69,
+          "end_line": 80
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 4292,
+          "end_line": 4304
+        }
+      ]
+    }
+  ]
+}

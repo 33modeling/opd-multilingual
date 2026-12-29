@@ -1,0 +1,351 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "OPD 다국어 실험 · 설정부터 보고서까지",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "overview.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "run",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "실험 실행",
+      "sublabel": "scripts/run.sh",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "scripts/run.sh",
+          "line": 8
+        }
+      ]
+    },
+    {
+      "id": "queue",
+      "type": "messagebus",
+      "icon": "queue",
+      "tone": "amber",
+      "label": "작업 대기열",
+      "sublabel": "선행 작업과 GPU 수",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 342,
+          "end_line": 365
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3408,
+          "end_line": 3426
+        }
+      ]
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "작업 배정",
+      "sublabel": "실행 권한과 디스크 확인",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3700,
+          "end_line": 3715
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3823,
+          "end_line": 3829
+        }
+      ]
+    },
+    {
+      "id": "design",
+      "type": "database",
+      "icon": "doc",
+      "tone": "slate",
+      "label": "실험 설정",
+      "sublabel": "모델 · 언어 · 시드",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "scripts/grid/run.sh",
+          "line": 99,
+          "end_line": 127
+        },
+        {
+          "path": "configs/grid.json"
+        }
+      ]
+    },
+    {
+      "id": "train",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "모델 학습",
+      "sublabel": "SFT · OPD · RLVR",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 4186,
+          "end_line": 4214
+        },
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 136,
+          "end_line": 148
+        }
+      ]
+    },
+    {
+      "id": "hold",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "실행 보류",
+      "sublabel": "배정 실패 또는 공간 부족",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3700,
+          "end_line": 3715
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3823,
+          "end_line": 3829
+        }
+      ]
+    },
+    {
+      "id": "report",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "실험 보고서",
+      "sublabel": "설계별 분석과 재채점",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "scripts/grid/run.sh",
+          "line": 482,
+          "end_line": 503
+        }
+      ]
+    },
+    {
+      "id": "eval",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "emerald",
+      "label": "고정 문항 평가",
+      "sublabel": "정답 · 언어 · 출력 길이",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 4215,
+          "end_line": 4258
+        },
+        {
+          "path": "src/opdgrid/records.py",
+          "line": 20,
+          "end_line": 39
+        }
+      ]
+    },
+    {
+      "id": "store",
+      "type": "database",
+      "icon": "database",
+      "tone": "slate",
+      "label": "평가 기록",
+      "sublabel": "응답 원문과 집계값",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 4312,
+          "end_line": 4326
+        },
+        {
+          "path": "src/opdgrid/records.py",
+          "line": 88,
+          "end_line": 98
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "run-queue",
+      "from": "run",
+      "to": "queue",
+      "label": "큐 생성",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "scripts/grid/run.sh",
+          "line": 322
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 342,
+          "end_line": 351
+        }
+      ]
+    },
+    {
+      "id": "design-queue",
+      "from": "design",
+      "to": "queue",
+      "label": "설정 병합",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "scripts/grid/run.sh",
+          "line": 99,
+          "end_line": 127
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 342,
+          "end_line": 350
+        }
+      ]
+    },
+    {
+      "id": "queue-guard",
+      "from": "queue",
+      "to": "guard",
+      "label": "실행 가능",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3700,
+          "end_line": 3715
+        }
+      ]
+    },
+    {
+      "id": "guard-hold",
+      "from": "guard",
+      "to": "hold",
+      "label": "조건 미달",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3700,
+          "end_line": 3715
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3823,
+          "end_line": 3829
+        }
+      ]
+    },
+    {
+      "id": "guard-train",
+      "from": "guard",
+      "to": "train",
+      "label": "학습 작업",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3849,
+          "end_line": 3865
+        }
+      ]
+    },
+    {
+      "id": "train-eval",
+      "from": "train",
+      "to": "eval",
+      "label": "저장 모델",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 4215,
+          "end_line": 4237
+        }
+      ]
+    },
+    {
+      "id": "eval-store",
+      "from": "eval",
+      "to": "store",
+      "label": "결과 저장",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 4312,
+          "end_line": 4326
+        }
+      ]
+    },
+    {
+      "id": "eval-report",
+      "from": "eval",
+      "to": "report",
+      "label": "평가 집계",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "scripts/grid/run.sh",
+          "line": 482,
+          "end_line": 503
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "세 가지 학습 방식",
+      "items": [
+        "SFT는 검증된 풀이로 학습합니다. OPD는 student가 생성한 토큰에 teacher의 확률을 사용합니다. RLVR은 정답이나 테스트 통과 여부를 보상에 반영합니다."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "평가 기준",
+      "items": [
+        "학습 중 받은 보상과 고정 문항에서 측정한 성능을 따로 기록합니다."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v7 · 답 표시 줄과 학습 조건",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v7.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v7",
+      "sublabel": "Qwen3 · OPD와 RLVR",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v7.json"
+        },
+        {
+          "path": "src/opdgrid/v7.py"
+        }
+      ],
+      "explanation": "기존 Qwen3 역방향 증류와 RLVR을 대조군으로 삼고 세 가지 변경을 별도 실험으로 검사한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "생성 한도",
+      "sublabel": "768 또는 1,024토큰",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v7.json"
+        },
+        {
+          "path": "src/opdgrid/v7.py"
+        }
+      ],
+      "explanation": "학습 중 생성 한도를 평가와 맞춘다. 벵골어는 768토큰, 대수와 정수론은 1,024토큰으로 둔다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "정답 보상 결합",
+      "sublabel": "OPD에 정답 보상 추가",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v7.json"
+        },
+        {
+          "path": "src/opdgrid/v7.py"
+        }
+      ],
+      "explanation": "표본 토큰 역방향 증류에 그룹 안에서 정규화한 정답 보상을 가중치 1로 더한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "학습률 선택",
+      "sublabel": "후보 3개 · 새 시드",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v7.json"
+        },
+        {
+          "path": "src/opdgrid/v7.py"
+        }
+      ],
+      "explanation": "각 방법의 학습률 후보 세 개를 개발용 문제에서 비교하고 별도 시드로 평가한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "답 줄 기준 정답률",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v7.py"
+        },
+        {
+          "path": "configs/prereg-v7.json"
+        }
+      ],
+      "explanation": "지정한 답 표시 줄을 기준으로 한 정답률을 우선 비교하고 마지막 숫자 기준도 함께 기록한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v7.json"
+        },
+        {
+          "path": "src/opdgrid/v7.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v7.py"
+        },
+        {
+          "path": "configs/prereg-v7.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v7.json"
+        },
+        {
+          "path": "src/opdgrid/v7.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v7.py"
+        },
+        {
+          "path": "configs/prereg-v7.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v7.json"
+        },
+        {
+          "path": "src/opdgrid/v7.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v7.py"
+        },
+        {
+          "path": "configs/prereg-v7.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "정답을 지정한 줄에 써야 점수를 얻는 평가에서 출력 길이와 보상, 학습률이 성능에 어떤 영향을 주는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "지정한 답 표시 줄을 기준으로 한 정답률을 우선 비교하고 마지막 숫자 기준도 함께 기록한다."
+      ]
+    }
+  ]
+}

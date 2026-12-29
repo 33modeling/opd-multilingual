@@ -1,0 +1,329 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "결과 읽기 · 원래 점수와 재채점 분리",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "reports.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "input",
+      "type": "database",
+      "icon": "doc",
+      "tone": "slate",
+      "label": "평가 원본",
+      "sublabel": "응답별 채점과 요약",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/measure.py",
+          "line": 89,
+          "end_line": 101
+        }
+      ]
+    },
+    {
+      "id": "run",
+      "type": "backend",
+      "icon": "server",
+      "tone": "violet",
+      "label": "기존 판정",
+      "sublabel": "설계별 분석 수행",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "scripts/grid/run.sh",
+          "line": 404,
+          "end_line": 431
+        }
+      ]
+    },
+    {
+      "id": "saved",
+      "type": "database",
+      "icon": "bookmark",
+      "tone": "cyan",
+      "label": "등록 결과",
+      "sublabel": "기존 채점 기준 유지",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/analysis.py",
+          "line": 206,
+          "end_line": 244
+        },
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 1,
+          "end_line": 16
+        }
+      ]
+    },
+    {
+      "id": "new",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "emerald",
+      "label": "응답 재채점",
+      "sublabel": "수학 · 언어 · Python",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 147,
+          "end_line": 184
+        }
+      ]
+    },
+    {
+      "id": "separate",
+      "type": "database",
+      "icon": "database",
+      "tone": "slate",
+      "label": "새 점수 별도 저장",
+      "sublabel": "rescore-v2",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 1,
+          "end_line": 16
+        },
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 147,
+          "end_line": 172
+        }
+      ]
+    },
+    {
+      "id": "compare",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "판정 대조",
+      "sublabel": "동일한 분석 기준 적용",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 396,
+          "end_line": 411
+        },
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 450,
+          "end_line": 481
+        }
+      ]
+    },
+    {
+      "id": "brief",
+      "type": "frontend",
+      "icon": "search",
+      "tone": "cyan",
+      "label": "요약 보고서",
+      "sublabel": "길이에 맞춰 요약",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "scripts/short_report.py",
+          "line": 63,
+          "end_line": 110
+        }
+      ]
+    },
+    {
+      "id": "report",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "전체 보고서",
+      "sublabel": "날짜별 결과와 진단",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "scripts/grid/run.sh",
+          "line": 482,
+          "end_line": 503
+        }
+      ]
+    },
+    {
+      "id": "flip",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "결론 변화 표시",
+      "sublabel": "검정 결과가 바뀐 경우",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 396,
+          "end_line": 411
+        },
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 481,
+          "end_line": 515
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "input-run",
+      "from": "input",
+      "to": "run",
+      "label": "기존 점수",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/analysis.py",
+          "line": 27,
+          "end_line": 55
+        }
+      ]
+    },
+    {
+      "id": "run-saved",
+      "from": "run",
+      "to": "saved",
+      "label": "설계별 결과",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/analysis.py",
+          "line": 206,
+          "end_line": 244
+        }
+      ]
+    },
+    {
+      "id": "input-new",
+      "from": "input",
+      "to": "new",
+      "label": "저장한 응답",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 147,
+          "end_line": 172
+        }
+      ]
+    },
+    {
+      "id": "new-separate",
+      "from": "new",
+      "to": "separate",
+      "label": "별도 기록",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 147,
+          "end_line": 172
+        }
+      ]
+    },
+    {
+      "id": "saved-compare",
+      "from": "saved",
+      "to": "compare",
+      "label": "기존 값",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 450,
+          "end_line": 481
+        }
+      ]
+    },
+    {
+      "id": "separate-compare",
+      "from": "separate",
+      "to": "compare",
+      "label": "새 값",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 450,
+          "end_line": 481
+        }
+      ]
+    },
+    {
+      "id": "compare-flip",
+      "from": "compare",
+      "to": "flip",
+      "label": "판정 변경",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 396,
+          "end_line": 411
+        },
+        {
+          "path": "src/opdgrid/rescore.py",
+          "line": 481,
+          "end_line": 515
+        }
+      ]
+    },
+    {
+      "id": "compare-report",
+      "from": "compare",
+      "to": "report",
+      "label": "대조 결과",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "scripts/grid/run.sh",
+          "line": 482,
+          "end_line": 503
+        }
+      ]
+    },
+    {
+      "id": "report-brief",
+      "from": "report",
+      "to": "brief",
+      "label": "요약본",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "scripts/short_report.py",
+          "line": 63,
+          "end_line": 110
+        }
+      ]
+    }
+  ]
+}

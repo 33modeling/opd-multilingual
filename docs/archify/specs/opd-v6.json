@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v6 · 풀이 수와 갱신 횟수",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v6.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v6",
+      "sublabel": "같은 SFT 저장본",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v6.json"
+        },
+        {
+          "path": "src/opdgrid/v6.py"
+        }
+      ],
+      "explanation": "같은 SFT 상태에서 표본 토큰 역방향 증류와 GRPO 기반 RLVR을 비교한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "풀이 수 고정",
+      "sublabel": "방법별 512개",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v6.json"
+        },
+        {
+          "path": "src/opdgrid/v6.py"
+        }
+      ],
+      "explanation": "두 방식 모두 풀이 512개를 생성한다. 1.7B 이상 student에서는 새 시드 4개로 이 비교를 반복한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "갱신 횟수 고정",
+      "sublabel": "방법별 128회",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v6.json"
+        },
+        {
+          "path": "src/opdgrid/v6.py"
+        }
+      ],
+      "explanation": "RLVR도 증류와 같이 128회 갱신한다. 이 조건은 풀이 수에 상한을 두지 않는다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "긴 학습",
+      "sublabel": "풀이 2,048개",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v6.json"
+        },
+        {
+          "path": "src/opdgrid/v6.py"
+        }
+      ],
+      "explanation": "선정한 두 모델 조합에서 풀이 수를 2,048개로 늘려 중간 성능을 추적한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "최종 숫자와 답 줄",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v6.py"
+        },
+        {
+          "path": "configs/prereg-v6.json"
+        }
+      ],
+      "explanation": "마지막 숫자와 답 표시 줄의 정답률을 나누어 비교한다. 학습 중 보상과 별도 평가 점수를 따로 기록한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v6.json"
+        },
+        {
+          "path": "src/opdgrid/v6.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v6.py"
+        },
+        {
+          "path": "configs/prereg-v6.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v6.json"
+        },
+        {
+          "path": "src/opdgrid/v6.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v6.py"
+        },
+        {
+          "path": "configs/prereg-v6.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v6.json"
+        },
+        {
+          "path": "src/opdgrid/v6.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v6.py"
+        },
+        {
+          "path": "configs/prereg-v6.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "두 학습 방식의 비교 기준을 생성한 풀이 수에서 파라미터 갱신 횟수로 바꾸면 차이가 달라지는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "마지막 숫자와 답 표시 줄의 정답률을 나누어 비교한다. 학습 중 보상과 별도 평가 점수를 따로 기록한다."
+      ]
+    }
+  ]
+}

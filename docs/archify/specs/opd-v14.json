@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v14 · 새 과제에서 학습법 비교",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v14.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v14",
+      "sublabel": "언어 4개 · 수학과 코드",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v14.json"
+        },
+        {
+          "path": "src/opdgrid/v14.py"
+        }
+      ],
+      "explanation": "태국어·스와힐리어·스페인어·중국어, 수학 3개 영역과 코드 2개 과제를 사용한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "역방향 증류",
+      "sublabel": "teacher 성능도 측정",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v14.json"
+        },
+        {
+          "path": "src/opdgrid/v14.py"
+        }
+      ],
+      "explanation": "기존 SFT 상태에서 표본 토큰 역방향 증류를 수행한다. Teacher 자체의 성능도 측정한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "같은 비용의 RLVR",
+      "sublabel": "GPU 시간 고정",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v14.json"
+        },
+        {
+          "path": "src/opdgrid/v14.py"
+        }
+      ],
+      "explanation": "증류에 쓴 GPU 시간을 기준으로 RLVR 예산을 정해 과제별로 비교한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "두 단계 학습",
+      "sublabel": "태국어와 스와힐리어",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v14.json"
+        },
+        {
+          "path": "src/opdgrid/v14.py"
+        }
+      ],
+      "explanation": "태국어와 스와힐리어에서는 OPD 뒤에 RLVR을 적용하는 순서를 검증한다. 같은 방법만 두 번 반복한 조건들과 대조한다."
+    },
+    {
+      "id": "arm4",
+      "type": "backend",
+      "icon": "tool",
+      "tone": "slate",
+      "label": "추가 대조",
+      "sublabel": "온도 · 지시 · 길이",
+      "row": 3,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v14.json"
+        },
+        {
+          "path": "src/opdgrid/v14.py"
+        }
+      ],
+      "explanation": "기존 모델의 생성 온도, 태국어 문제에서 teacher의 영어 지시, 벵골어 학습의 길이 한도를 별도로 검사한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "과제별 정확도와 언어",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v14.py"
+        },
+        {
+          "path": "configs/prereg-v14.json"
+        }
+      ],
+      "explanation": "정답률과 함께 질문 언어 비율, 답 표시 줄 비율을 보고, 한 student와 시드에서 나온 측정값을 묶어 분석한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v14.json"
+        },
+        {
+          "path": "src/opdgrid/v14.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v14.py"
+        },
+        {
+          "path": "configs/prereg-v14.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v14.json"
+        },
+        {
+          "path": "src/opdgrid/v14.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v14.py"
+        },
+        {
+          "path": "configs/prereg-v14.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v14.json"
+        },
+        {
+          "path": "src/opdgrid/v14.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v14.py"
+        },
+        {
+          "path": "configs/prereg-v14.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm4",
+      "from": "study",
+      "to": "arm4",
+      "label": "조건 4",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v14.json"
+        },
+        {
+          "path": "src/opdgrid/v14.py"
+        }
+      ]
+    },
+    {
+      "id": "arm4-out",
+      "from": "arm4",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v14.py"
+        },
+        {
+          "path": "configs/prereg-v14.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "기존 과제에서 세운 학습법 선택 기준을 추가 언어와 수학·코드 과제에도 적용할 수 있는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "정답률과 함께 질문 언어 비율, 답 표시 줄 비율을 보고, 한 student와 시드에서 나온 측정값을 묶어 분석한다."
+      ]
+    }
+  ]
+}

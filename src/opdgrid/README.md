@@ -1,5 +1,9 @@
 # opdgrid: map from the design (docs/DESIGN-v3-size-grid-2026-11-29.md) to the code
 
+[실행 구조와 코드](../../docs/archify/README.md) · [전체 그림 목차](../../docs/archify/README.md)
+
+![OPD 다국어 실험 · 설정부터 보고서까지](../../docs/archify/images/overview.svg)
+
 One package for the size grid. The shared parts of the two earlier packages (`src/mlopd`, `mathcode/src/mcopd`) are
 merged here; the task families are modules under `tasks/`. The two earlier packages stay unchanged so their results
 can be reproduced.

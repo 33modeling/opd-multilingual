@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v15 · 과제별 teacher와 학습 비용",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v15.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v15",
+      "sublabel": "8B teacher · 과제 3개",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v15.json"
+        },
+        {
+          "path": "src/opdgrid/v15.py"
+        }
+      ],
+      "explanation": "벵골어 수학·대수·MBPP에서 Qwen3 8B teacher와 0.6B·1.7B student를 사용한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "기본 teacher",
+      "sublabel": "기본 8B 모델",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v15.json"
+        },
+        {
+          "path": "src/opdgrid/v15.py"
+        }
+      ],
+      "explanation": "추가 학습을 하지 않은 8B teacher가 각 과제의 student 풀이를 채점한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "과제별 teacher",
+      "sublabel": "과제별로 RLVR 수행",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v15.json"
+        },
+        {
+          "path": "src/opdgrid/v15.py"
+        }
+      ],
+      "explanation": "과제마다 RLVR로 8B teacher를 학습한다. 해당 어댑터를 고정한 뒤 같은 과제의 student를 증류한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "증류 시간만 반영",
+      "sublabel": "student 학습 시간",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v15.json"
+        },
+        {
+          "path": "src/opdgrid/v15.py"
+        }
+      ],
+      "explanation": "Student 증류에 쓴 GPU 시간만큼 같은 student에 RLVR을 적용한다."
+    },
+    {
+      "id": "arm4",
+      "type": "backend",
+      "icon": "tool",
+      "tone": "slate",
+      "label": "Teacher 비용 포함",
+      "sublabel": "양쪽 학습 시간 합산",
+      "row": 3,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v15.json"
+        },
+        {
+          "path": "src/opdgrid/v15.py"
+        }
+      ],
+      "explanation": "Teacher의 RLVR과 student 증류에 들어간 GPU 시간을 합산해 student의 RLVR 예산으로 사용한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "비용 기준별 정답률 차이",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v15.py"
+        },
+        {
+          "path": "configs/prereg-v15.json"
+        }
+      ],
+      "explanation": "같은 과제에서 두 가지 비용 기준의 정답률 차이를 구한다. 풀이 언어와 답안 형식도 대조한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v15.json"
+        },
+        {
+          "path": "src/opdgrid/v15.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v15.py"
+        },
+        {
+          "path": "configs/prereg-v15.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v15.json"
+        },
+        {
+          "path": "src/opdgrid/v15.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v15.py"
+        },
+        {
+          "path": "configs/prereg-v15.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v15.json"
+        },
+        {
+          "path": "src/opdgrid/v15.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v15.py"
+        },
+        {
+          "path": "configs/prereg-v15.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm4",
+      "from": "study",
+      "to": "arm4",
+      "label": "조건 4",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v15.json"
+        },
+        {
+          "path": "src/opdgrid/v15.py"
+        }
+      ]
+    },
+    {
+      "id": "arm4-out",
+      "from": "arm4",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v15.py"
+        },
+        {
+          "path": "configs/prereg-v15.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "과제에 맞춰 teacher를 추가 학습한 비용까지 포함하면 증류와 RLVR의 비교가 달라지는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "같은 과제에서 두 가지 비용 기준의 정답률 차이를 구한다. 풀이 언어와 답안 형식도 대조한다."
+      ]
+    }
+  ]
+}

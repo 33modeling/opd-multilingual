@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v20 · 다섯 언어의 유지와 회복",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v20.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v20",
+      "sublabel": "Qwen3 · 언어별 시드 8개",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v20.json"
+        },
+        {
+          "path": "src/opdgrid/v20.py"
+        }
+      ],
+      "explanation": "Qwen3 1.7B와 4B, 30B-A3B teacher를 사용한다. 각 언어에서 시드 8개를 맞춘다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "OPD → RLVR",
+      "sublabel": "강화학습 중 언어 유지",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v20.json"
+        },
+        {
+          "path": "src/opdgrid/v20.py"
+        }
+      ],
+      "explanation": "먼저 증류한 상태에서 RLVR 전후의 변화를 측정한다. SFT에서 바로 RLVR을 시작한 경우와 비교한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "RLVR → OPD",
+      "sublabel": "증류 중 언어 회복",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v20.json"
+        },
+        {
+          "path": "src/opdgrid/v20.py"
+        }
+      ],
+      "explanation": "정답 보상 학습을 거친 상태에서 증류 직전과 직후의 질문 언어 비율을 비교한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "4개 검정 · 1개는 관찰",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v20.py"
+        },
+        {
+          "path": "configs/prereg-v20.json"
+        }
+      ],
+      "explanation": "네 언어는 개별 결과와 동일 가중 평균을 검정한다. 스와힐리어는 두 판별기가 일치하지 않아 측정치만 제시한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v20.json"
+        },
+        {
+          "path": "src/opdgrid/v20.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v20.py"
+        },
+        {
+          "path": "configs/prereg-v20.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v20.json"
+        },
+        {
+          "path": "src/opdgrid/v20.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v20.py"
+        },
+        {
+          "path": "configs/prereg-v20.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "일본어·태국어·러시아어·프랑스어·스와힐리어에서는 학습 순서가 풀이 언어에 어떤 영향을 미치는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "네 언어는 개별 결과와 동일 가중 평균을 검정한다. 스와힐리어는 두 판별기가 일치하지 않아 측정치만 제시한다."
+      ]
+    }
+  ]
+}

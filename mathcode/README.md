@@ -1,5 +1,9 @@
 # OPD math and code (ACL 2027)
 
+[실행 구조와 코드](../docs/archify/mcopd.md) · [전체 그림 목차](../docs/archify/README.md)
+
+![수학과 Python · 기존 mcopd 실행 경로](../docs/archify/images/mcopd.svg)
+
 Small-student staged post-training (SFT, on-policy distillation, RL with verifiable rewards) on ten task units, six
 math (gsm8k and five MATH subjects) and four code (MBPP and three KodCode subsets): what each method imprints
 (math answer-line format, code docstring/comment habits) and when each method helps (teacher gap, student solve

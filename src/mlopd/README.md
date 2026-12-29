@@ -1,5 +1,9 @@
 # mlopd: map from the design (v0.2.0, Part II) to the code
 
+[실행 구조와 코드](../../docs/archify/mlopd.md) · [전체 그림 목차](../../docs/archify/README.md)
+
+![다국어 실험 · 기존 mlopd 실행 경로](../../docs/archify/images/mlopd.svg)
+
 | Design | What | Code |
 |---|---|---|
 | §3.1 | symbols p_l, q_l, g_l, r^S_l, r^T_l, Acc_l, D_{l,s}, G0 | `gates.stage0_a` (p, q, g, r), `analysis.collect_grid` (D, G0) |

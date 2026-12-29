@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v4 · 증류 손실의 방향",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v4.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v4",
+      "sublabel": "Qwen3 1.7B · 8B",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v4.json"
+        },
+        {
+          "path": "src/opdgrid/v4.py"
+        }
+      ],
+      "explanation": "Qwen3 1.7B와 8B student에 30B-A3B teacher를 연결한다. 앞선 실험의 정방향 증류와 정답 보상 결과를 대조군으로 쓴다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "표본 토큰 역방향 KL",
+      "sublabel": "생성한 토큰의 확률",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v4.json"
+        },
+        {
+          "path": "src/opdgrid/v4.py"
+        }
+      ],
+      "explanation": "Student가 실제로 생성한 토큰에서 두 모델의 로그 확률 차이를 학습에 쓴다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "전체 어휘 역방향 KL",
+      "sublabel": "전체 토큰의 분포",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v4.json"
+        },
+        {
+          "path": "src/opdgrid/v4.py"
+        }
+      ],
+      "explanation": "각 위치에서 어휘 전체의 확률 분포를 사용해 역방향 KL 발산을 계산한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "어댑터 크기",
+      "sublabel": "LoRA 랭크 32",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v4.json"
+        },
+        {
+          "path": "src/opdgrid/v4.py"
+        }
+      ],
+      "explanation": "별도 비교에서 LoRA의 랭크를 32로 높이고 정방향·표본 역방향 증류와 RLVR을 다시 비교한다."
+    },
+    {
+      "id": "arm4",
+      "type": "backend",
+      "icon": "tool",
+      "tone": "slate",
+      "label": "학습률",
+      "sublabel": "1.7B · 과제 3개",
+      "row": 3,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v4.json"
+        },
+        {
+          "path": "src/opdgrid/v4.py"
+        }
+      ],
+      "explanation": "1.7B student로 세 과제에서 학습률에 따른 변화를 확인한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "정답률과 답 줄 정답률",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v4.py"
+        },
+        {
+          "path": "configs/prereg-v4.json"
+        }
+      ],
+      "explanation": "정답률을 비교하고 답 표시 줄만 인정한 점수도 함께 본다. 어댑터 비교에서는 풀이 128개 시점도 평가한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v4.json"
+        },
+        {
+          "path": "src/opdgrid/v4.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v4.py"
+        },
+        {
+          "path": "configs/prereg-v4.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v4.json"
+        },
+        {
+          "path": "src/opdgrid/v4.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v4.py"
+        },
+        {
+          "path": "configs/prereg-v4.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v4.json"
+        },
+        {
+          "path": "src/opdgrid/v4.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v4.py"
+        },
+        {
+          "path": "configs/prereg-v4.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm4",
+      "from": "study",
+      "to": "arm4",
+      "label": "조건 4",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v4.json"
+        },
+        {
+          "path": "src/opdgrid/v4.py"
+        }
+      ]
+    },
+    {
+      "id": "arm4-out",
+      "from": "arm4",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v4.py"
+        },
+        {
+          "path": "configs/prereg-v4.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "Teacher와 student의 확률 분포를 어느 방향으로 비교하느냐에 따라 학습이 달라지는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "정답률을 비교하고 답 표시 줄만 인정한 점수도 함께 본다. 어댑터 비교에서는 풀이 128개 시점도 평가한다."
+      ]
+    }
+  ]
+}

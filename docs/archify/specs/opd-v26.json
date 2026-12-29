@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v26 · 언어별 보상 차이와 출력 한도",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v26.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v26",
+      "sublabel": "벵골어 · 독일어 128문항",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v26.json"
+        },
+        {
+          "path": "src/opdgrid/v26.py"
+        }
+      ],
+      "explanation": "Qwen3 1.7B·4B가 같은 128문항을 두 언어에서 같은 순서로 푼다. 각 방식에서 학습 한도를 512토큰과 2,048토큰으로 바꾼다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "기본 GRPO",
+      "sublabel": "한 문제에 풀이 4개",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v26.json"
+        },
+        {
+          "path": "src/opdgrid/v26.py"
+        }
+      ],
+      "explanation": "문항마다 풀이 네 개를 생성하고 정답 줄의 보상으로 그룹 내 상대 점수를 구한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "언어별 평균 제거",
+      "sublabel": "언어 일치 여부로 분리",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v26.json"
+        },
+        {
+          "path": "src/opdgrid/v26.py"
+        }
+      ],
+      "explanation": "질문 언어와 일치한 풀이와 나머지 풀이를 구분해 각 그룹 내의 평균 상대 점수를 뺀다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "점수 크기만 조절",
+      "sublabel": "방향 유지 · 크기 일치",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v26.json"
+        },
+        {
+          "path": "src/opdgrid/v26.py"
+        }
+      ],
+      "explanation": "기본 상대 점수의 방향은 그대로 두고, 벡터의 크기를 언어별 평균을 제거한 조건에 맞춘다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "언어 · 정답률 · 잘림",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v26.py"
+        },
+        {
+          "path": "configs/prereg-v26.json"
+        }
+      ],
+      "explanation": "평가 한도는 768토큰으로 고정한다. 두 언어에서 질문 언어 비율, 정답률과 출력이 잘린 비율을 비교한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v26.json"
+        },
+        {
+          "path": "src/opdgrid/v26.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v26.py"
+        },
+        {
+          "path": "configs/prereg-v26.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v26.json"
+        },
+        {
+          "path": "src/opdgrid/v26.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v26.py"
+        },
+        {
+          "path": "configs/prereg-v26.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v26.json"
+        },
+        {
+          "path": "src/opdgrid/v26.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v26.py"
+        },
+        {
+          "path": "configs/prereg-v26.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "벵골어와 독일어의 풀이 언어 변화에 언어별 보상 차이와 응답 길이 한도가 각각 얼마나 영향을 주는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "평가 한도는 768토큰으로 고정한다. 두 언어에서 질문 언어 비율, 정답률과 출력이 잘린 비율을 비교한다."
+      ]
+    }
+  ]
+}

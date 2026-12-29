@@ -9,3 +9,7 @@ runs
 .cluster_env.local.sh
 runs-grid
 smoke-runs-grid
+
+# Project-local Archify runtime and editable offline diagrams
+/.agents/skills/archify/
+/.archify/

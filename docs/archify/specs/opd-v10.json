@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v10 · GPU 시간으로 맞춘 비교",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v10.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v10",
+      "sublabel": "Qwen3 5종 · 과제 9개",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v10.json"
+        },
+        {
+          "path": "src/opdgrid/v10.py"
+        }
+      ],
+      "explanation": "Qwen3 student 5종과 30B-A3B teacher의 9개 과제에서 기존 증류 실행과 RLVR 시간 기록을 사용한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "증류 비용 측정",
+      "sublabel": "GPU 수 × 학습 시간",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v10.json"
+        },
+        {
+          "path": "src/opdgrid/v10.py"
+        }
+      ],
+      "explanation": "표본 토큰 역방향 증류에 사용한 GPU 수와 학습 시간을 곱해 조합별 목표 비용을 구한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "RLVR 횟수 산정",
+      "sublabel": "기록 기반 · 최대 512회",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "configs/v10.json"
+        },
+        {
+          "path": "src/opdgrid/v10.py"
+        }
+      ],
+      "explanation": "기존 RLVR 128회 기록에서 목표 시간에 도달하는 횟수를 찾는다. 더 필요하면 평균 비용으로 추정해 최대 512회로 제한한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "전체 문항 평가",
+      "sublabel": "동일 평가 세트",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "configs/v10.json"
+        },
+        {
+          "path": "src/opdgrid/v10.py"
+        }
+      ],
+      "explanation": "산정한 횟수만큼 RLVR을 학습하고 증류와 같은 전체 평가 문항에서 채점한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "정답률과 실제 GPU 시간",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/v10.py"
+        },
+        {
+          "path": "configs/prereg-v10.json"
+        }
+      ],
+      "explanation": "두 정답 기준에서 증류와 RLVR의 차이가 −1%포인트보다 큰지 검정한다. 목표와 실제 GPU 시간의 차이도 기록한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "실행 기록",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "configs/v10.json"
+        },
+        {
+          "path": "src/opdgrid/v10.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-arm2",
+      "from": "arm1",
+      "to": "arm2",
+      "label": "목표 시간",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "configs/v10.json"
+        },
+        {
+          "path": "src/opdgrid/v10.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-arm3",
+      "from": "arm2",
+      "to": "arm3",
+      "label": "학습 후",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "configs/v10.json"
+        },
+        {
+          "path": "src/opdgrid/v10.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "비교",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "configs/v10.json"
+        },
+        {
+          "path": "src/opdgrid/v10.py"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "증류에 사용한 GPU 시간만큼 RLVR을 학습시키면 정답률 차이는 얼마나 되는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "두 정답 기준에서 증류와 RLVR의 차이가 −1%포인트보다 큰지 검정한다. 목표와 실제 GPU 시간의 차이도 기록한다."
+      ]
+    }
+  ]
+}

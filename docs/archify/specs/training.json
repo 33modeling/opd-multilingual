@@ -1,0 +1,343 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "학습 · SFT, OPD, RLVR에 쓰는 신호",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "training.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "plan",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "학습 계획",
+      "sublabel": "모델과 업데이트 조건",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3980,
+          "end_line": 4004
+        }
+      ]
+    },
+    {
+      "id": "method",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "단계별 학습법",
+      "sublabel": "학습할 응답 선택",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 309,
+          "end_line": 325
+        }
+      ]
+    },
+    {
+      "id": "sft",
+      "type": "database",
+      "icon": "doc",
+      "tone": "slate",
+      "label": "SFT",
+      "sublabel": "검증된 모범 풀이",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 336,
+          "end_line": 353
+        },
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 3924,
+          "end_line": 3956
+        }
+      ]
+    },
+    {
+      "id": "sample",
+      "type": "backend",
+      "icon": "server",
+      "tone": "violet",
+      "label": "Student 생성",
+      "sublabel": "문항별로 풀이 표본 추출",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 368,
+          "end_line": 393
+        }
+      ]
+    },
+    {
+      "id": "opd",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "OPD",
+      "sublabel": "teacher의 토큰별 분포",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 404,
+          "end_line": 438
+        }
+      ]
+    },
+    {
+      "id": "update",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "파라미터 갱신",
+      "sublabel": "LoRA · 옵티마이저",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 309,
+          "end_line": 336
+        },
+        {
+          "path": "src/opdgrid/runtime.py",
+          "line": 1,
+          "end_line": 10
+        }
+      ]
+    },
+    {
+      "id": "rl",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "emerald",
+      "label": "RLVR",
+      "sublabel": "정답 보상과 상대 점수",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 486,
+          "end_line": 536
+        }
+      ]
+    },
+    {
+      "id": "log",
+      "type": "database",
+      "icon": "database",
+      "tone": "slate",
+      "label": "학습 기록",
+      "sublabel": "updates.jsonl",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 197,
+          "end_line": 229
+        }
+      ]
+    },
+    {
+      "id": "saved",
+      "type": "database",
+      "icon": "bookmark",
+      "tone": "cyan",
+      "label": "어댑터 저장",
+      "sublabel": "중간 저장본과 최종 모델",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 219,
+          "end_line": 258
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "plan-method",
+      "from": "plan",
+      "to": "method",
+      "label": "학습 단계",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/grid.py",
+          "line": 4186,
+          "end_line": 4214
+        },
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 309,
+          "end_line": 325
+        }
+      ]
+    },
+    {
+      "id": "method-sft",
+      "from": "method",
+      "to": "sft",
+      "label": "지도 학습",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 309,
+          "end_line": 325
+        }
+      ]
+    },
+    {
+      "id": "method-sample",
+      "from": "method",
+      "to": "sample",
+      "label": "직접 생성",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 368,
+          "end_line": 393
+        },
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 404,
+          "end_line": 412
+        },
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 486,
+          "end_line": 502
+        }
+      ]
+    },
+    {
+      "id": "sample-opd",
+      "from": "sample",
+      "to": "opd",
+      "label": "증류",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 404,
+          "end_line": 438
+        }
+      ]
+    },
+    {
+      "id": "sample-rl",
+      "from": "sample",
+      "to": "rl",
+      "label": "강화학습",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 486,
+          "end_line": 523
+        }
+      ]
+    },
+    {
+      "id": "sft-update",
+      "from": "sft",
+      "to": "update",
+      "label": "정답 토큰",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 336,
+          "end_line": 353
+        }
+      ]
+    },
+    {
+      "id": "opd-update",
+      "from": "opd",
+      "to": "update",
+      "label": "분포 차이",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 429,
+          "end_line": 471
+        }
+      ]
+    },
+    {
+      "id": "rl-update",
+      "from": "rl",
+      "to": "update",
+      "label": "보상 차이",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 516,
+          "end_line": 562
+        }
+      ]
+    },
+    {
+      "id": "update-log",
+      "from": "update",
+      "to": "log",
+      "label": "회차별 기록",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 197,
+          "end_line": 229
+        }
+      ]
+    },
+    {
+      "id": "update-saved",
+      "from": "update",
+      "to": "saved",
+      "label": "저장 시점",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/train.py",
+          "line": 211,
+          "end_line": 251
+        }
+      ]
+    }
+  ]
+}

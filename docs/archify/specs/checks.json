@@ -1,0 +1,312 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "회귀 시험 · 무엇을 어떤 조건에서 확인하는가",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "checks.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "cases",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "CPU 테스트",
+      "sublabel": "tests_grid",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "tests_grid/conftest.py"
+        }
+      ]
+    },
+    {
+      "id": "queue",
+      "type": "messagebus",
+      "icon": "queue",
+      "tone": "amber",
+      "label": "작업 정의 대조",
+      "sublabel": "시드 · 순서 · 선행 작업",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "tests_grid/test_v28.py",
+          "line": 17,
+          "end_line": 50
+        },
+        {
+          "path": "tests_grid/test_grid.py",
+          "line": 1094,
+          "end_line": 1126
+        }
+      ]
+    },
+    {
+      "id": "record",
+      "type": "database",
+      "icon": "doc",
+      "tone": "slate",
+      "label": "사전 등록 사양",
+      "sublabel": "이전 실험 정의 보존",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "configs/prereg-v28.json"
+        },
+        {
+          "path": "tests_grid/test_v27.py",
+          "line": 14,
+          "end_line": 34
+        }
+      ]
+    },
+    {
+      "id": "models",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "소형 모델 실행",
+      "sublabel": "학습과 평가 연결",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "tests_grid/test_v28.py",
+          "line": 89,
+          "end_line": 119
+        },
+        {
+          "path": "tests_grid/conftest.py"
+        }
+      ]
+    },
+    {
+      "id": "score",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "emerald",
+      "label": "채점 기준 확인",
+      "sublabel": "정답 · 언어 · 재채점",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "tests_grid/test_rescore.py",
+          "line": 25,
+          "end_line": 90
+        },
+        {
+          "path": "tests_grid/test_v28_analysis.py"
+        }
+      ]
+    },
+    {
+      "id": "restart",
+      "type": "backend",
+      "icon": "server",
+      "tone": "violet",
+      "label": "중단과 재개",
+      "sublabel": "누락 · 중복 · 작업 선점",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "tests_grid/test_resume.py",
+          "line": 35,
+          "end_line": 76
+        },
+        {
+          "path": "tests_grid/test_rescore.py",
+          "line": 255,
+          "end_line": 320
+        }
+      ]
+    },
+    {
+      "id": "reject",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "불일치 검출",
+      "sublabel": "잘못된 모델 식별값",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "tests_grid/test_v28.py",
+          "line": 128,
+          "end_line": 145
+        }
+      ]
+    },
+    {
+      "id": "ledger",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "진행 기록 검사",
+      "sublabel": "작업 수와 실측 분리",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "tests_grid/test_progress.py",
+          "line": 31,
+          "end_line": 76
+        }
+      ]
+    },
+    {
+      "id": "owner",
+      "type": "database",
+      "icon": "bookmark",
+      "tone": "cyan",
+      "label": "작업 소유권 검사",
+      "sublabel": "이전 작업자의 쓰기 차단",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "tests_grid/test_rescore.py",
+          "line": 255,
+          "end_line": 320
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "cases-queue",
+      "from": "cases",
+      "to": "queue",
+      "label": "구성 검사",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "tests_grid/test_v28.py",
+          "line": 17,
+          "end_line": 50
+        }
+      ]
+    },
+    {
+      "id": "record-queue",
+      "from": "record",
+      "to": "queue",
+      "label": "등록값",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "tests_grid/test_v28.py",
+          "line": 17,
+          "end_line": 50
+        }
+      ]
+    },
+    {
+      "id": "cases-models",
+      "from": "cases",
+      "to": "models",
+      "label": "실행 검사",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "tests_grid/test_v28.py",
+          "line": 89,
+          "end_line": 119
+        }
+      ]
+    },
+    {
+      "id": "models-score",
+      "from": "models",
+      "to": "score",
+      "label": "응답 검사",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "tests_grid/test_v28.py",
+          "line": 109,
+          "end_line": 145
+        },
+        {
+          "path": "tests_grid/test_rescore.py",
+          "line": 152,
+          "end_line": 193
+        }
+      ]
+    },
+    {
+      "id": "models-reject",
+      "from": "models",
+      "to": "reject",
+      "label": "변조 시험",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "tests_grid/test_v28.py",
+          "line": 128,
+          "end_line": 145
+        }
+      ]
+    },
+    {
+      "id": "cases-restart",
+      "from": "cases",
+      "to": "restart",
+      "label": "복구 검사",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "tests_grid/test_resume.py",
+          "line": 35,
+          "end_line": 76
+        }
+      ]
+    },
+    {
+      "id": "queue-ledger",
+      "from": "queue",
+      "to": "ledger",
+      "label": "집계 검사",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "tests_grid/test_progress.py",
+          "line": 31,
+          "end_line": 76
+        }
+      ]
+    },
+    {
+      "id": "restart-owner",
+      "from": "restart",
+      "to": "owner",
+      "label": "권한 상실",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "tests_grid/test_rescore.py",
+          "line": 255,
+          "end_line": 320
+        }
+      ]
+    }
+  ]
+}

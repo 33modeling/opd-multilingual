@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v13 · 언어 변화와 답안 형식",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v13.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v13",
+      "sublabel": "기존 응답과 추가 학습",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v13.json"
+        },
+        {
+          "path": "src/opdgrid/v13.py"
+        }
+      ],
+      "explanation": "기존 학습 결과와 저장한 풀이를 재분석하고 별도 조건에서 추가 학습한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "Teacher 직접 평가",
+      "sublabel": "student와 형식 비교",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v13.json"
+        },
+        {
+          "path": "src/opdgrid/v13.py"
+        }
+      ],
+      "explanation": "Teacher 자체의 풀이 언어와 답안 형식을 측정해 student와 대조한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "생성 방식 비교",
+      "sublabel": "최댓값 선택과 표본 추출",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v13.json"
+        },
+        {
+          "path": "src/opdgrid/v13.py"
+        }
+      ],
+      "explanation": "기존 어댑터로 매번 가장 확률이 높은 토큰을 고른 출력과 표본 추출한 출력을 비교한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "보상·길이 변경",
+      "sublabel": "숫자 보상 또는 한도 연장",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v13.json"
+        },
+        {
+          "path": "src/opdgrid/v13.py"
+        }
+      ],
+      "explanation": "수학에서는 마지막 숫자만 확인하는 보상을 시험한다. 언어 과제에서는 별도로 학습 한도를 2,048토큰으로 늘린다."
+    },
+    {
+      "id": "arm4",
+      "type": "backend",
+      "icon": "tool",
+      "tone": "slate",
+      "label": "순서와 언어 판별",
+      "sublabel": "언어 전환과 판별 오류",
+      "row": 3,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v13.json"
+        },
+        {
+          "path": "src/opdgrid/v13.py"
+        }
+      ],
+      "explanation": "1.7B student에 두 단계 학습을 추가한다. 저장된 응답에서 어떤 언어로 바뀌었는지와 판별 오류도 살핀다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "정답 · 답 줄 · 언어",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v13.py"
+        },
+        {
+          "path": "configs/prereg-v13.json"
+        }
+      ],
+      "explanation": "정답률·답 표시 줄 비율·풀이 언어를 각 비교에서 측정한다. 저장한 답안 분석과 새 학습을 구분한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v13.json"
+        },
+        {
+          "path": "src/opdgrid/v13.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v13.py"
+        },
+        {
+          "path": "configs/prereg-v13.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v13.json"
+        },
+        {
+          "path": "src/opdgrid/v13.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v13.py"
+        },
+        {
+          "path": "configs/prereg-v13.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v13.json"
+        },
+        {
+          "path": "src/opdgrid/v13.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v13.py"
+        },
+        {
+          "path": "configs/prereg-v13.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm4",
+      "from": "study",
+      "to": "arm4",
+      "label": "조건 4",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v13.json"
+        },
+        {
+          "path": "src/opdgrid/v13.py"
+        }
+      ]
+    },
+    {
+      "id": "arm4-out",
+      "from": "arm4",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v13.py"
+        },
+        {
+          "path": "configs/prereg-v13.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "생성 길이, 채점 규칙, teacher의 출력 특성 중 무엇이 두 방식의 차이와 관련되는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "정답률·답 표시 줄 비율·풀이 언어를 각 비교에서 측정한다. 저장한 답안 분석과 새 학습을 구분한다."
+      ]
+    }
+  ]
+}

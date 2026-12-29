@@ -1,0 +1,324 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v28 · 회복의 지속성과 언어 간 전이",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v28.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v28",
+      "sublabel": "Qwen3 1.7B · 4B",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v28.json"
+        },
+        {
+          "path": "src/opdgrid/v28.py"
+        }
+      ],
+      "explanation": "Qwen3 1.7B·4B에서 기존 정답 보상 학습 결과와 짧은 증류 도중 저장한 어댑터를 사용한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "강화학습 재개",
+      "sublabel": "100문항으로 재학습",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v28.json"
+        },
+        {
+          "path": "src/opdgrid/v28.py"
+        }
+      ],
+      "explanation": "증류 0·2·4·8·16·25문항 뒤 같은 100문항으로 RLVR을 재개한다. 증류용 25문항을 모두 제외한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "한 언어로 증류",
+      "sublabel": "언어별 25문항 비교",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v28.json"
+        },
+        {
+          "path": "src/opdgrid/v28.py"
+        }
+      ],
+      "explanation": "같은 목표 언어에서 영어와 목표 언어의 25문항 증류를 대조한다. 프랑스어와 스페인어는 서로 바꿔서도 시험한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "열 언어로 평가",
+      "sublabel": "영어 증류 전후 비교",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v28.json"
+        },
+        {
+          "path": "src/opdgrid/v28.py"
+        }
+      ],
+      "explanation": "벵골어 RLVR 이후 영어만 사용한 증류의 전후를 동일 student에서 열 언어에 걸쳐 평가한다."
+    },
+    {
+      "id": "arm4",
+      "type": "backend",
+      "icon": "tool",
+      "tone": "slate",
+      "label": "문항별 재분석",
+      "sublabel": "선별과 평가 표본 분리",
+      "row": 3,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v28.json"
+        },
+        {
+          "path": "src/opdgrid/v28.py"
+        }
+      ],
+      "explanation": "응답 네 개 중 둘로 하락 문항과 난이도를 정하고 나머지 둘로 회복을 본다. 전환 위치와 질문 복사 여부도 확인한다."
+    },
+    {
+      "id": "arm5",
+      "type": "backend",
+      "icon": "search",
+      "tone": "orange",
+      "label": "외부 수학 문항",
+      "sublabel": "Indic-MATH 64문항",
+      "row": 4,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v28.json"
+        },
+        {
+          "path": "src/opdgrid/v28.py"
+        }
+      ],
+      "explanation": "벵골어로 번역한 Indic-MATH-500의 64문항에서 SFT와 RLVR, 증류, 증류 유무에 따른 재학습 결과를 비교한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "언어와 정답 동시 충족",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v28.py"
+        },
+        {
+          "path": "configs/prereg-v28.json"
+        }
+      ],
+      "explanation": "모델·언어별로 시드 8개가 모두 갖춰진 비교만 추정한다. 질문 언어 비율과 숫자 정답률, 두 기준을 함께 충족한 비율을 따로 보고한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v28.json"
+        },
+        {
+          "path": "src/opdgrid/v28.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v28.py"
+        },
+        {
+          "path": "configs/prereg-v28.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v28.json"
+        },
+        {
+          "path": "src/opdgrid/v28.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v28.py"
+        },
+        {
+          "path": "configs/prereg-v28.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v28.json"
+        },
+        {
+          "path": "src/opdgrid/v28.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v28.py"
+        },
+        {
+          "path": "configs/prereg-v28.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm4",
+      "from": "study",
+      "to": "arm4",
+      "label": "조건 4",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v28.json"
+        },
+        {
+          "path": "src/opdgrid/v28.py"
+        }
+      ]
+    },
+    {
+      "id": "arm4-out",
+      "from": "arm4",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v28.py"
+        },
+        {
+          "path": "configs/prereg-v28.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm5",
+      "from": "study",
+      "to": "arm5",
+      "label": "조건 5",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v28.json"
+        },
+        {
+          "path": "src/opdgrid/v28.py"
+        }
+      ]
+    },
+    {
+      "id": "arm5-out",
+      "from": "arm5",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v28.py"
+        },
+        {
+          "path": "configs/prereg-v28.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "증류로 회복한 풀이 언어가 이후 정답 보상 학습에서도 유지되며, 한 언어로 증류한 효과가 다른 언어로 전이되는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "모델·언어별로 시드 8개가 모두 갖춰진 비교만 추정한다. 질문 언어 비율과 숫자 정답률, 두 기준을 함께 충족한 비율을 따로 보고한다."
+      ]
+    }
+  ]
+}

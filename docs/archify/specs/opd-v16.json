@@ -1,0 +1,324 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v16 · 언어 보상과 학습 출발점",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v16.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v16",
+      "sublabel": "Qwen3 · 5개 비교",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v16.json"
+        },
+        {
+          "path": "src/opdgrid/v16.py"
+        }
+      ],
+      "explanation": "Qwen3 모델로 보상, 출력 한도, 코드 특성, 출발점, 학습 순서를 각각 분리해 검증한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "언어 보상",
+      "sublabel": "정답과 문자 비율 50%",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v16.json"
+        },
+        {
+          "path": "src/opdgrid/v16.py"
+        }
+      ],
+      "explanation": "벵골어 수학에서 정답 줄이 맞고 풀이의 벵골 문자 비율이 50% 이상일 때만 보상한다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "평가 한도",
+      "sublabel": "최대 2,048토큰",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v16.json"
+        },
+        {
+          "path": "src/opdgrid/v16.py"
+        }
+      ],
+      "explanation": "기존 벵골어 어댑터를 응답당 최대 2,048토큰으로 다시 평가한다."
+    },
+    {
+      "id": "arm3",
+      "type": "backend",
+      "icon": "filter",
+      "tone": "amber",
+      "label": "코드 특성",
+      "sublabel": "저장 답안의 특성 7개",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v16.json"
+        },
+        {
+          "path": "src/opdgrid/v16.py"
+        }
+      ],
+      "explanation": "저장한 코드 응답에서 일곱 가지 특성을 추출해 OPD와 RLVR을 비교한다."
+    },
+    {
+      "id": "arm4",
+      "type": "backend",
+      "icon": "tool",
+      "tone": "slate",
+      "label": "출발점과 학습량",
+      "sublabel": "추가 SFT와 증류 비교",
+      "row": 3,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v16.json"
+        },
+        {
+          "path": "src/opdgrid/v16.py"
+        }
+      ],
+      "explanation": "벵골어·독일어에서 증류 손실, teacher 크기, 추가 SFT와 RLVR 학습량을 바꿔 비교한다."
+    },
+    {
+      "id": "arm5",
+      "type": "backend",
+      "icon": "search",
+      "tone": "orange",
+      "label": "순서 재현",
+      "sublabel": "새 시드 8개",
+      "row": 4,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v16.json"
+        },
+        {
+          "path": "src/opdgrid/v16.py"
+        }
+      ],
+      "explanation": "새 시드 8개에서 1.7B와 4B student에 OPD와 RLVR을 두 순서로 적용한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "언어 · 정답 · 출력 형식",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v16.py"
+        },
+        {
+          "path": "configs/prereg-v16.json"
+        }
+      ],
+      "explanation": "비교별로 풀이 언어 비율과 정답률을 따로 집계하고, 학습 단계 사이의 변화도 기록한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v16.json"
+        },
+        {
+          "path": "src/opdgrid/v16.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v16.py"
+        },
+        {
+          "path": "configs/prereg-v16.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v16.json"
+        },
+        {
+          "path": "src/opdgrid/v16.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v16.py"
+        },
+        {
+          "path": "configs/prereg-v16.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm3",
+      "from": "study",
+      "to": "arm3",
+      "label": "조건 3",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v16.json"
+        },
+        {
+          "path": "src/opdgrid/v16.py"
+        }
+      ]
+    },
+    {
+      "id": "arm3-out",
+      "from": "arm3",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v16.py"
+        },
+        {
+          "path": "configs/prereg-v16.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm4",
+      "from": "study",
+      "to": "arm4",
+      "label": "조건 4",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v16.json"
+        },
+        {
+          "path": "src/opdgrid/v16.py"
+        }
+      ]
+    },
+    {
+      "id": "arm4-out",
+      "from": "arm4",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v16.py"
+        },
+        {
+          "path": "configs/prereg-v16.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm5",
+      "from": "study",
+      "to": "arm5",
+      "label": "조건 5",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v16.json"
+        },
+        {
+          "path": "src/opdgrid/v16.py"
+        }
+      ]
+    },
+    {
+      "id": "arm5-out",
+      "from": "arm5",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v16.py"
+        },
+        {
+          "path": "configs/prereg-v16.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "풀이 언어의 변화는 정답을 보상하는 방식과 RLVR 직전의 학습 상태에 따라 어떻게 달라지는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "비교별로 풀이 언어 비율과 정답률을 따로 집계하고, 학습 단계 사이의 변화도 기록한다."
+      ]
+    }
+  ]
+}

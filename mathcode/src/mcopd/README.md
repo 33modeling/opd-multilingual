@@ -1,5 +1,9 @@
 # mcopd: map from the design (math and code, v0.1.0) to the code
 
+[실행 구조와 코드](../../../docs/archify/mcopd.md) · [전체 그림 목차](../../../docs/archify/README.md)
+
+![수학과 Python · 기존 mcopd 실행 경로](../../../docs/archify/images/mcopd.svg)
+
 | Design | What | Code |
 |---|---|---|
 | §2.1 | units T10 (6 math, 4 code), pinned sources (HF revision + parquet sha256), pools, E_t, HumanEval, dropped items, splits S0 128 / F 64 / U 128 | `util.T10`, `data.py` (`SOURCES`, `parse_all`, `assemble`, `third_party_imports`, `Dataset.splits`) |

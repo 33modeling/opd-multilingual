@@ -1,0 +1,274 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v17 · 기본 재평가와 선택 실행의 범위",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v17-full.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "args",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "설정 선택",
+      "sublabel": "기존 모델 사용",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v17.json"
+        },
+        {
+          "path": "configs/v17-order.json"
+        }
+      ]
+    },
+    {
+      "id": "order",
+      "type": "backend",
+      "icon": "server",
+      "tone": "violet",
+      "label": "기본 대기열",
+      "sublabel": "학습 순서 재평가",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "docs/v17.md",
+          "line": 20,
+          "end_line": 24
+        },
+        {
+          "path": "src/opdgrid/v17.py",
+          "line": 71,
+          "end_line": 106
+        }
+      ]
+    },
+    {
+      "id": "more",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "선택 실행",
+      "sublabel": "추가 SFT와 RLVR",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "docs/v17.md",
+          "line": 20,
+          "end_line": 29
+        },
+        {
+          "path": "src/opdgrid/v17.py",
+          "line": 102,
+          "end_line": 138
+        }
+      ]
+    },
+    {
+      "id": "wait",
+      "type": "security",
+      "icon": "stop",
+      "tone": "rose",
+      "label": "판정 보류",
+      "sublabel": "필수 평가 누락",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "docs/v17.md",
+          "line": 24
+        },
+        {
+          "path": "src/opdgrid/v17_report.py"
+        }
+      ]
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "icon": "decision",
+      "tone": "amber",
+      "label": "결과 검증",
+      "sublabel": "문항 · 표본 · 저장본 대조",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/v17_report.py"
+        },
+        {
+          "path": "docs/v17.md",
+          "line": 24
+        }
+      ]
+    },
+    {
+      "id": "full",
+      "type": "database",
+      "icon": "database",
+      "tone": "slate",
+      "label": "전체 평가",
+      "sublabel": "기존 96개와 신규 736개",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "docs/v17.md",
+          "line": 23
+        },
+        {
+          "path": "src/opdgrid/v17_report.py"
+        }
+      ]
+    },
+    {
+      "id": "compare",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "단계별 분석",
+      "sublabel": "출력 한도와 순서 효과",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/opdgrid/v17_report.py"
+        },
+        {
+          "path": "docs/v17.md",
+          "line": 22,
+          "end_line": 24
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "args-order",
+      "from": "args",
+      "to": "order",
+      "label": "기본",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "configs/v17-order.json"
+        },
+        {
+          "path": "docs/v17.md",
+          "line": 22
+        }
+      ]
+    },
+    {
+      "id": "args-more",
+      "from": "args",
+      "to": "more",
+      "label": "전체 선택",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v17.json"
+        },
+        {
+          "path": "docs/v17.md",
+          "line": 23
+        }
+      ]
+    },
+    {
+      "id": "order-guard",
+      "from": "order",
+      "to": "guard",
+      "label": "32개 재평가",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "docs/v17.md",
+          "line": 22
+        },
+        {
+          "path": "src/opdgrid/v17.py",
+          "line": 71,
+          "end_line": 102
+        }
+      ]
+    },
+    {
+      "id": "more-full",
+      "from": "more",
+      "to": "full",
+      "label": "전체 범위",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "docs/v17.md",
+          "line": 23
+        },
+        {
+          "path": "src/opdgrid/v17.py"
+        }
+      ]
+    },
+    {
+      "id": "full-guard",
+      "from": "full",
+      "to": "guard",
+      "label": "검증",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v17_report.py"
+        }
+      ]
+    },
+    {
+      "id": "guard-wait",
+      "from": "guard",
+      "to": "wait",
+      "label": "미완료",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "docs/v17.md",
+          "line": 24
+        },
+        {
+          "path": "src/opdgrid/v17_report.py"
+        }
+      ]
+    },
+    {
+      "id": "guard-compare",
+      "from": "guard",
+      "to": "compare",
+      "label": "검증 완료",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "docs/v17.md",
+          "line": 24
+        },
+        {
+          "path": "src/opdgrid/v17_report.py"
+        }
+      ]
+    }
+  ]
+}

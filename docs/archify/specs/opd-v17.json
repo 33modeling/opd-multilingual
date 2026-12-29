@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "opd-v17 · 출력 한도와 순서 효과",
+    "locale": "ko",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "opd-v17.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/33modeling/opd-multilingual",
+      "revision": "756ed0a5a982388d0e97ece421fcf5cfa98f9064"
+    },
+    "parentHref": "overview.html"
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "study",
+      "type": "frontend",
+      "icon": "terminal",
+      "tone": "cyan",
+      "label": "opd-v17",
+      "sublabel": "벵골어 · 어댑터 32개",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "configs/v17-order.json"
+        },
+        {
+          "path": "src/opdgrid/v17.py"
+        }
+      ],
+      "explanation": "벵골어 문제에서 두 순서로 학습을 마친 Qwen3 1.7B와 4B의 최종 어댑터 32개를 사용한다."
+    },
+    {
+      "id": "arm1",
+      "type": "backend",
+      "icon": "brain",
+      "tone": "violet",
+      "label": "기존 768토큰 평가",
+      "sublabel": "학습 순서별 기존 결과",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v17-order.json"
+        },
+        {
+          "path": "src/opdgrid/v17.py"
+        }
+      ],
+      "explanation": "두 학습 순서에서 이미 얻은 32개 평가를 기준으로 삼는다."
+    },
+    {
+      "id": "arm2",
+      "type": "backend",
+      "icon": "sync",
+      "tone": "cyan",
+      "label": "2,048토큰 재평가",
+      "sublabel": "같은 어댑터를 다시 평가",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "configs/v17-order.json"
+        },
+        {
+          "path": "src/opdgrid/v17.py"
+        }
+      ],
+      "explanation": "같은 어댑터와 문항에 더 긴 출력 한도를 적용한다. 기본 실행은 재학습 없이 평가 32개만 추가한다."
+    },
+    {
+      "id": "out",
+      "type": "frontend",
+      "icon": "chart",
+      "tone": "emerald",
+      "label": "평가 기준",
+      "sublabel": "출력 잘림과 정답률",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/opdgrid/v17.py"
+        },
+        {
+          "path": "configs/prereg-v17-order.json"
+        }
+      ],
+      "explanation": "각 출력 한도에서 OPD를 먼저 한 경우와 RLVR을 먼저 한 경우의 차이를 구한 뒤 두 차이를 비교한다."
+    }
+  ],
+  "connections": [
+    {
+      "id": "study-arm1",
+      "from": "study",
+      "to": "arm1",
+      "label": "조건 1",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v17-order.json"
+        },
+        {
+          "path": "src/opdgrid/v17.py"
+        }
+      ]
+    },
+    {
+      "id": "arm1-out",
+      "from": "arm1",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v17.py"
+        },
+        {
+          "path": "configs/prereg-v17-order.json"
+        }
+      ]
+    },
+    {
+      "id": "study-arm2",
+      "from": "study",
+      "to": "arm2",
+      "label": "조건 2",
+      "variant": "default",
+      "citations": [
+        {
+          "path": "configs/v17-order.json"
+        },
+        {
+          "path": "src/opdgrid/v17.py"
+        }
+      ]
+    },
+    {
+      "id": "arm2-out",
+      "from": "arm2",
+      "to": "out",
+      "label": "측정",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/opdgrid/v17.py"
+        },
+        {
+          "path": "configs/prereg-v17-order.json"
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "연구 질문",
+      "items": [
+        "같은 모델이 더 길게 답할 수 있으면 두 학습 순서의 평가 차이도 바뀌는가?"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "평가 기준",
+      "items": [
+        "각 출력 한도에서 OPD를 먼저 한 경우와 RLVR을 먼저 한 경우의 차이를 구한 뒤 두 차이를 비교한다."
+      ]
+    }
+  ]
+}
