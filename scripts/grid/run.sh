@@ -282,6 +282,10 @@ setup() {
 
 gpus() {
   if [ -n "${GPUS:-}" ]; then echo "$GPUS" | tr ',' ' '; return; fi
+  if ! declare -F good_gpus >/dev/null; then
+    "$(python_path)" "$REPO/scripts/h100/gpu_check.py" --list
+    return $?
+  fi
   nvidia-smi --query-gpu=index --format=csv,noheader | tr '\n' ' '
 }
 
@@ -415,7 +419,8 @@ run_workers() {
     # own session: Ctrl-C in the terminal reaches only this script, which then sends each worker one TERM (a
     # worker hit by SIGINT and TERM at once could leave its task lease behind); follow ignores Ctrl-C so the workers'
     # last lines are shown
-    ( CUDA_VISIBLE_DEVICES=$ids exec setsid nice -n 5 "$py" -m opdgrid --config "$config" queue worker --wait ) \
+    ( if ! declare -F good_gpus >/dev/null; then export OPDGRID_WORKER_PROBE=1; fi
+      CUDA_VISIBLE_DEVICES=$ids exec setsid nice -n 5 "$py" -m opdgrid --config "$config" queue worker --wait ) \
       >> "$logf" 2>&1 &
     pid=$!
     PIDS+=("$pid")
@@ -425,6 +430,11 @@ run_workers() {
     sleep 3   # was 20 s per worker (2+ minutes before the last GPU of a node started)
   done
   log "${#PIDS[@]} workers started ($name); logs: $WORK/logs/$name-$HOST-*"
+  if [ "${#PIDS[@]}" -eq 0 ]; then
+    trap - INT TERM
+    log "no GPUs were available for worker startup"
+    return 5
+  fi
   local rc=0
   for pid in "${PIDS[@]}"; do wait_pid "$pid" || rc=$?; done
   trap - INT TERM
@@ -544,6 +554,13 @@ case "$ACTION" in
     OUT="$REPORT_DIR/$DAY/grid-report-$HOST-$STAMP.txt"
     log "report: registered analyses, then up to ${OPD_RESCORE_MINUTES:-20} min of second scoring where it is not finished"
     { echo "== grid report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
+      if "$(python_path)" -c 'import sys; from opdgrid.ops_audit import fresh_queue; sys.exit(0 if fresh_queue(*sys.argv[1:]) else 1)' runs-grid "$OPD_MLOPD_RUNS"; then
+        echo; echo "== analysis"
+        echo "No task artifacts yet. Registered analyses, second scoring and intermediate measurements are pending."
+        echo; echo "== status"
+        OPDGRID_STATUS_RESULTS=1 OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status --full 2>&1 || exit $?
+        echo; echo "== measured hours"; echo "(no finished task yet)"
+      else
       echo; echo "== analysis"; analyze 2>&1 || echo "(analysis failed, rc $?)"
       echo; echo "== diagnosis"; "$(python_path)" -m opdgrid --config "$CONFIG" diagnose 2>&1 || echo "(diagnosis failed, rc $?)"
       echo; "$(python_path)" -m opdgrid --config "$CONFIG" domains 2>&1 || echo "(by task and domain failed, rc $?)"
@@ -593,6 +610,7 @@ case "$ACTION" in
         elif [ "$J" = runs-grid/analysis/v27.json ]; then cat "$J"
         else head -c 300000 "$J"; fi
       done
+      fi
     } > "$OUT.part" || { echo "report could not be written to $OUT.part" >&2; exit 1; }
     mv "$OUT.part" "$OUT"
     ln -sfnT "$DAY/$(basename "$OUT")" "$REPORT_DIR/grid-report-latest.txt" || log "cannot update latest report link"

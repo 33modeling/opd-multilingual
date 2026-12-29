@@ -67,7 +67,7 @@ import time
 import traceback
 
 from .data import Dataset
-from . import h100_ops
+from . import h100_ops, h100_recovery
 from .lease import LeaseLost
 from . import receipt
 from .util import domain_of, length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
@@ -3428,7 +3428,9 @@ def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
         return not all(have[n] for n in names)
 
     best, candidates = {}, []
-    balance = getattr(ctx, "balance", False)
+    left = h100_ops.remaining_seconds()
+    loaded = {key[:3] for key in getattr(ctx, "_runtime", {})}
+    balance = getattr(ctx, "balance", False) or left is not None or (os.getenv("OPDGRID_OPS_WORK") and loaded)
     window_end = None
     for index, t in enumerate(tasks):
         if window_end is not None and (index >= window_end or candidates[0]["block"] != t["block"]):
@@ -3454,8 +3456,14 @@ def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
             progress = h100_ops.read(ctx.dir(task) / "progress.json")
             done = h100_ops._num(progress.get("done"), 0)
             total = h100_ops._num(progress.get("total"))
-            return task["hours"] * (1 - min(1, done / total) if total else 1)
-        return max(candidates, key=remaining)
+            seconds = task["hours"] * 3600 * (1 - min(1, done / total) if total else 1)
+            params = task["params"]
+            model = (params.get("student"), params.get("teacher") if params.get("plan") in ("opd", "fixed")
+                     or task["kind"] == "teacher_targets" else None, task["gpus"])
+            fit, cold, estimate = h100_recovery.rank(ctx.runs.resolve().parent, task["id"], seconds,
+                                                    left, model=model, loaded=loaded)
+            return fit, cold, estimate if fit == 2 else -estimate
+        return min(candidates, key=remaining)
     return best[min(best)] if best else None
 
 
@@ -3700,6 +3708,9 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
     if leases is None:
         return _run_queue(ctx, max_tasks=max_tasks, log=log, stop_file=stop_file, leases=None, wait=wait, poll=poll,
                           gpus=gpus, max_streak=max_streak)
+    if os.getenv("OPDGRID_WORKER_PROBE") == "1":
+        from .orchestrate import check_worker
+        check_worker(gpus, log)
     leases.beat_worker("starting", gpus=gpus)
     try:
         while True:
@@ -3830,6 +3841,14 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
                 continue
             if leases is None:
                 raise
+            if os.getenv("OPDGRID_WORKER_PROBE") == "1":
+                from .orchestrate import check_failure
+                if watch is not None:
+                    watch.stop()
+                check_failure(ctx, leases, lease, t, error, log)
+                if lease.check():
+                    log(f"LOST  {t['id']}: reassigned during GPU check")
+                    continue
             count = leases.record_failure(t, error)
             log(f"FAIL  {t['id']} ({count}/{leases.max_failures}): {type(error).__name__}: {error}")
             ctx._runtime.clear()

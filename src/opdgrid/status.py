@@ -22,6 +22,7 @@ import socket
 import subprocess
 import textwrap
 import time
+from .lease import Leases
 
 COLOR = False   # set by the CLI only when stdout is a terminal (never in logs, pipes or tests)
 STYLE = {"done": "34", "ok": "32", "run": "1;32", "bad": "1;31", "warn": "33", "dim": "2", "head": "1", "info": "36"}
@@ -420,7 +421,7 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
                 r["frac"] = max(0., min(1., prog.get("gpu_spent", 0) / prog["gpu_target"]))
             elif prog.get("total"):
                 r["frac"] = max(0., min(1., prog.get("done", 0) / prog["total"]))
-        elif f is not None and f.get("count", 0) >= max_failures:
+        elif f is not None and f.get("count", 0) >= Leases.failure_limit(f, max_failures):
             r["state"] = "person"
             lines = [x.strip() for x in str(f.get("error", "")).splitlines() if x.strip()]
             used = int(f.get("resets") or 0)
@@ -435,7 +436,7 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
             elif f is not None:
                 lines = [x.strip() for x in str(f.get("error", "")).splitlines() if x.strip()]
                 again = f"restarted {f['resets']} of 2 times under this code" if f.get("resets") and not f.get("count") \
-                    else f"failed {f.get('count')} of {max_failures} so far"
+                    else f"failed {f.get('count')} of {Leases.failure_limit(f, max_failures)} so far"
                 r["state"], r["why"] = "retrying", (f"{again} · last error: "
                                                      f"{lines[-1][:200] if lines else '?'}")
                 r["host"] = short_host(f.get("worker"))

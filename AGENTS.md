@@ -360,9 +360,11 @@ deadline can shorten the interval. Check `recovery.json` for the step restored f
 
 For interrupted runs, read the H100 fleet section in the normal status or report. A missing heartbeat leaves the
 exit cause unknown. Only count a completed queue after its artifacts pass the audit. Keep training rewards and
-fixed evaluation scores separate. Check changes to this path with `tests_grid/test_ops_recovery.py` and
-`tests_grid/test_node_recovery.py`. The resumed weights and history must match an uninterrupted CPU run, and
-invalid generations or a lost lease must prevent publication.
+fixed evaluation scores separate. For scheduling, checkpoint or audit changes, run
+`PYTHONPATH=src python -m pytest -q tests_grid/test_{ops_recovery,node_recovery,resilience}.py` from the root.
+Resumed weights, random streams and history must match an uninterrupted CPU run. Check
+`$OPD_WORK/.h100-ops/reproduction.json` after `bash scripts/run.sh report` for missing measurements or conflicting
+outputs. Invalid generations or a lost lease must prevent publication.
 
 ### 8.2 Before the first check
 

@@ -63,7 +63,7 @@ import time
 import torch
 
 from . import lora
-from . import h100_ops, receipt, resume
+from . import h100_ops, h100_recovery, receipt, replay, resume
 from .lease import LeaseLost
 from .v17 import REWARDS as V17_REWARDS, components
 from .tasks import answer_part, score_responses, segments, think_closed
@@ -183,13 +183,14 @@ class Unit:
             nonlocal saved_at, saved_step, save_cost
             began = time.monotonic()
             self._check_guard()
-            self._keep_previous(rows, saved_step)
-            write_jsonl(self.out / "updates.jsonl", rows)
+            h100_recovery.io_retry(lambda: self._keep_previous(rows, saved_step), self._check_guard)
+            h100_recovery.io_retry(lambda: write_jsonl(self.out / "updates.jsonl", rows), self._check_guard)
             self._history_hash = sha256_json(rows)
-            self._checkpoint(optimizer, step)
+            h100_recovery.io_retry(lambda: self._checkpoint(optimizer, step), self._check_guard)
             saved_at, saved_step = time.monotonic(), step
             save_cost = saved_at - began
             if monitor:
+                monitor.checkpoint_cost(save_cost, (self.out / "latest.pt").stat().st_size)
                 monitor.progress(step, len(steps), saved=True)
         budget = self.plan.get("rollout_budget")
         per_unit = self.plan.get("rollout_budget_per_unit")   # design v22 teachers: every language gets the same
@@ -212,6 +213,7 @@ class Unit:
             if token_budget and loss_tokens(rows) >= token_budget["target_tokens"]:
                 break
             self._optimizer_started = False
+            self._before_step = replay.capture()
             try:
                 row = self.step(optimizer, step, steps[step], budget_left=left)
             except KeyboardInterrupt:
@@ -219,6 +221,7 @@ class Unit:
                 # or backward pass has changed gradients only. Never label a
                 # partially applied optimizer update as the preceding step.
                 if not self._optimizer_started and rows and rows[-1]["step"] + 1 == step and step > saved_step:
+                    replay.restore(self._before_step)
                     commit_step()
                 raise
             self._check_guard()
@@ -346,7 +349,7 @@ class Unit:
                 rows = meta.pop("rows") if backup else [
                     r for r in read_jsonl(self.out / "updates.jsonl") if r["step"] < step]
                 indices = [r["step"] for r in rows]
-                if (not rows or indices[-1] != step - 1 or indices != sorted(set(indices))
+                if (not rows or indices[-1] != step - 1 or indices != sorted(set(indices)) or not replay.matches(rows, self.plan)
                         or (self.plan.get("rollout_budget_per_unit") is None and indices != list(range(step)))
                         or ((backup or "history" in meta) and meta.get("history") != sha256_json(rows))):
                     continue
@@ -355,10 +358,16 @@ class Unit:
             state = torch.load(weights, map_location="cpu", weights_only=False)
             if state["step"] != step:
                 continue
+            if "rng" in state and replay.signature(state["rng"]) != meta.get("rng_sha256"):
+                continue
             lora.load_adapter_state(self.runtime.student, state["adapter"])
             if self.runtime.policy_hash() != meta["policy_hash"]:
                 continue
             optimizer.load_state_dict(state["optimizer"])
+            if "rng" in state:
+                replay.restore(state["rng"])
+            if changes := h100_recovery.changes(state.get("environment"), h100_recovery.environment()):
+                print("resume environment changed: " + ", ".join(changes), flush=True)
             if backup:
                 self._promote_backup(meta, rows, digest)
             elif source != published:
@@ -412,9 +421,13 @@ class Unit:
     def _checkpoint(self, optimizer, step):
         path = self.out / "latest.pt"
         tmp = path.with_name(f"latest.pt.tmp{os.getpid()}")
+        rng = replay.capture()
         torch.save({"adapter": lora.adapter_state(self.runtime.student), "optimizer": optimizer.state_dict(),
-                    "step": step}, tmp)
+                    "rng": rng, "environment": h100_recovery.environment(), "step": step}, tmp)
+        with tmp.open("rb") as saved:
+            os.fsync(saved.fileno())
         meta = {"step": step, "sha256": sha256_file(tmp), "plan_hash": self.plan_hash,
+                "rng_sha256": replay.signature(rng),
                 "policy_hash": self.runtime.policy_hash()}
         if hasattr(self, "_history_hash"):
             meta["history"] = self._history_hash

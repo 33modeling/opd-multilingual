@@ -192,8 +192,18 @@ class Leases:
         except (OSError, ValueError):
             return 0
 
+    @staticmethod
+    def failure_limit(rec, default):
+        from .h100_recovery import retry_limit
+        lines = str(rec.get("error") or "").strip().splitlines()
+        return retry_limit(lines[-1] if lines and not rec.get("node_fault") else "", default)
+
     def failed(self, t):
-        return self.failure_count(t) >= self.max_failures
+        try:
+            rec = json.loads(self.failure_path(t).read_text())
+            return int(rec.get("count", 0)) >= self.failure_limit(rec, self.max_failures)
+        except (OSError, ValueError):
+            return False
 
     def record_failure(self, t, error):
         path = self.failure_path(t)
@@ -218,7 +228,7 @@ class Leases:
                 rec = json.loads(path.read_text())
             except (OSError, ValueError):
                 continue
-            if int(rec.get("count", 0)) >= self.max_failures:
+            if int(rec.get("count", 0)) >= self.failure_limit(rec, self.max_failures):
                 yield path, rec
 
     def restart_failures(self, root=None, max_resets=2):

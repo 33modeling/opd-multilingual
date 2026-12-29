@@ -1,13 +1,32 @@
 """Deep completion checks for the operations snapshot, outside the worker's hot path."""
 import math
 import os
+from pathlib import Path
 
-from . import h100_ops, receipt
+from . import h100_ops, h100_recovery, receipt, replay
 from .util import read_json, read_jsonl, sha256_file, sha256_json
 
 
 def _number(x):
     return type(x) in (int, float) and math.isfinite(x)
+
+
+def fresh_queue(runs, legacy):
+    """A status-only directory has no model outputs to analyse. Fail closed on unreadable mounts."""
+    try:
+        names = {p.name for p in Path(runs).iterdir()}
+        if names - {".leases", ".failures", ".workers", "progress"}:
+            return False
+        for name in names - {"progress"}:
+            if any((Path(runs) / name).iterdir()):
+                return False
+        try:
+            Path(legacy).stat()
+        except FileNotFoundError:
+            return not Path(legacy).is_symlink()
+    except OSError:
+        pass
+    return False
 
 
 def _check_digest(path, expected):
@@ -75,7 +94,7 @@ def audit(ctx, task):
         if not plan or sha256_json(plan) != record["plan_hash"]:
             raise ValueError("plan changed")
         indices = [r["step"] for r in updates]
-        if (indices != sorted(set(indices)) or indices[-1] >= len(plan["steps"])
+        if (indices != sorted(set(indices)) or indices[-1] >= len(plan["steps"]) or not replay.matches(updates, plan)
                 or (plan.get("rollout_budget_per_unit") is None and indices != list(range(len(updates))))):
             raise ValueError("missing, duplicate or out-of-order updates")
         if len(updates) != len(plan["steps"]):
@@ -127,11 +146,72 @@ def audit(ctx, task):
     return []
 
 
+def evidence(ctx, task):
+    """Keep measured training rewards and fixed-set scores in distinct series."""
+    params = task["params"]
+    folder = ctx.dir(task)
+    result = receipt.read_complete(folder, task["id"])
+    if not result:
+        raise ValueError("invalid completion record")
+    base = dict(id=task["id"], done=True, seed=params.get("seed"), model=params.get("student"),
+                arm=params.get("plan", task["kind"]), config=params)
+    if result.get("skipped"):
+        return dict(base, arm="skipped", outputs={"gate": result["skipped"]})
+    base["outputs"] = {k: v for k, v in result.items() if k.endswith("_sha256") or k == "final_policy_hash"}
+    if task["kind"] == "v18":
+        from .v18_grid import design
+        points = result["heldout_curve"]
+        last = points[-1]
+        table = ["strict", "language_match", "joint"]
+        base.update(arm=result["arm"], seed=result["seed"], outputs=result["digests"],
+                    config=[params, result.get("source")], group=["v18-updates", base["model"], result["seed"]],
+                    budget=design()["updates"], used=len(result["training_batches"]),
+                    train={r["update"]: r["strict_batch"] for r in result["training_batches"]},
+                    heldout={int(r["update"]): float(r["strict"]) for r in points},
+                    required=table, metrics={name: float(last[name]) for name in table if last.get(name) not in ("", None)})
+    elif task["kind"] == "train":
+        plan = read_json(folder / "plan.json")
+        base["config"] = [params, result["plan_hash"]]
+        rows = read_jsonl(folder / "updates.jsonl")
+        _train_steps(rows)
+        values = {}
+        for k, row in enumerate(rows, 1):
+            if row["method"] in ("rl", "opd"):
+                rewards = row["rewards" if row["method"] == "rl" else "strict_rewards"]
+                values[k] = sum(rewards) / len(rewards)
+        if values:
+            base["train"] = values
+        # Variable-length token/time stops and per-language caps are validated by audit().
+        if plan.get("rollout_budget") is not None:
+            base.update(budget=plan["rollout_budget"], used=sum(row.get("responses", 0) for row in rows))
+            # Only compare matched response arms. Other blocks deliberately vary their budgets.
+            if plan.get("snapshot_responses") and not any(k in params for k in ("rollout_budget", "updates")):
+                base["group"] = [task["block"], base["model"], params.get("unit"), base["seed"], "responses"]
+        elif not any(plan.get(k) for k in ("rollout_budget_per_unit", "gpu_budget", "token_budget")):
+            base.update(budget=len(plan["steps"]), used=len(rows))
+    elif params.get("curve"):
+        base["heldout"] = {k: point.get("strict_acc") for k, point in result["points"].items()}
+        base["outputs"].update({k: point["rows_sha256"] for k, point in result["points"].items()})
+    elif task["kind"] == "eval" and not any(params.get(k) for k in (
+            "probe", "states", "step_probe", "completion")):
+        base.update(required=["strict_acc", "acc"], metrics=result.get("combined") or {})
+    return base
+
+
 def publish(work, ctx, records):
     left = [r for r in records if r["state"] != "done"]
     issues = []
     report = os.environ.get("OPDGRID_STATUS_RESULTS") == "1"
+    entries = []
     for r in records:
+        if not left or report:
+            entry = {"id": r["id"], "done": False}
+            if r["state"] == "done":
+                try:
+                    entry = evidence(ctx, r["task"])
+                except (ValueError, TypeError, KeyError, OSError, AttributeError, OverflowError) as error:
+                    issues.append(f"{r['id']}: missing evidence: {error}")
+            entries.append(entry)
         # During a live run, a short status must stay cheap. Reports audit completed
         # reward curves. Only a fully finished queue can earn a completion verdict.
         if r["state"] != "done" or (left and not (report and r["task"]["params"].get("curve"))):
@@ -140,8 +220,10 @@ def publish(work, ctx, records):
             issues.extend(f"{r['id']}: {msg}" for msg in audit(ctx, r["task"]))
         except (ValueError, TypeError, KeyError, OSError, AttributeError, OverflowError) as e:
             issues.append(f"{r['id']}: {e}")
+    if entries:
+        issues.extend(h100_recovery.audit(work, "opd-multilingual", entries))
     remaining = sum((r["left_s"] if r["left_s"] is not None else r["dur_low"]) * r["gpus"] for r in left)
     h100_ops.publish(work, "opd-multilingual", len(records), len(records) - len(left),
                      failed=sum(r["state"] == "person" for r in left),
                      running=sum(r["state"] == "running" for r in left),
-                     remaining_gpu_hours=remaining / 3600, issues=issues)
+                     remaining_gpu_hours=remaining / 3600, issues=issues, calibrated=True)

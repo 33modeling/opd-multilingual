@@ -15,6 +15,7 @@ depend on which other sequences share its batch (needed for resumable runs and f
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import wraps
 
 import torch
 from torch.nn import functional as F
@@ -22,6 +23,25 @@ from torch.utils.checkpoint import checkpoint
 
 from . import lora
 from .tasks import mass_rule, student_messages, teacher_messages, token_mask
+
+
+def reduce_inference_batch(sample):
+    """Retry independent seeded requests only. Leave optimizer batches and sample counts intact."""
+    @wraps(sample)
+    def bounded(self, network, prompts, seeds, **kwargs):
+        batch = kwargs.pop("batch_seqs", 32)
+        while True:
+            try:
+                return sample(self, network, prompts, seeds, batch_seqs=batch, **kwargs)
+            except torch.cuda.OutOfMemoryError:
+                if min(batch, len(prompts)) <= 1:
+                    raise
+            # Drop the failed traceback and cached tensors before the next forward pass.
+            batch = max(1, min(len(prompts), batch) // 2)
+            if torch.cuda.is_initialized():
+                torch.cuda.empty_cache()
+            print(f"out of memory: retrying generation with {batch} sequences per batch", flush=True)
+    return bounded
 
 
 def _dtype(name):
@@ -252,6 +272,7 @@ class Runtime:
         return lora.policy_hash(self.student)
 
     # ------------------------------------------------------------ sampling
+    @reduce_inference_batch
     @torch.no_grad()
     def sample(self, network, prompts, seeds, *, max_new, greedy=False, batch_seqs=32, stats=False, temperature=None,
                top_p=None, top_k=None):
