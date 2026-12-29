@@ -1,0 +1,18 @@
+{
+ "name": "prereg-v29",
+ "date": "2026-12-30",
+ "design": "configs/v29.json and docs/v29.md",
+ "registered_before_any_run": "The 32 new SFT prompt evaluations have no observed results. CPU fixtures test the code.",
+ "known_before_registration": [
+  "Earlier SFT and RLVR outcomes on these languages informed the comparison. Three conditions reuse the opd-v27 control set. This analysis is exploratory."
+ ],
+ "new_tasks": 32,
+ "new_training_runs": 0,
+ "sha256": {
+  "configs/v29.json": "85e60693b0c6140ed490cd6b1addaeef835ffa0904a81dccf34900274ef17997",
+  "src/opdgrid/v29.py": "e6f0e02ab303b4b6d46d5a0d5aacf1ed744679e655bffd66e26b67600ab45ca8",
+  "docs/v29.md": "5e03f6c91757b910c71e643cb33dcc236e04816df1ba5b69c3b709590d12a9fa"
+ },
+ "queue_sha256": "a0cbc26e98ee3067bfbad36f1f31d305bd1f85b328371142872ce007f2ce806a",
+ "ids_sha256": "e771421b01ac3486c003ab71aef9d11fb7fbd293d2bee670e98e470c28d84749"
+}

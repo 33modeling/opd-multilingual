@@ -480,6 +480,9 @@ def build_queue(ctx):
     if cfg.get("v28"):
         from .v28 import experiment as v28_tasks
         out.extend(v28_tasks(ctx, out))
+    if cfg.get("v29"):
+        from .v29 import experiment as v29_tasks
+        out.extend(v29_tasks(ctx, out))
     return out
 
 

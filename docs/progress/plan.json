@@ -1160,5 +1160,12 @@
   "group": "v28",
   "total": 288,
   "exp_total": 288
+ },
+ {
+  "id": "v29-prompt",
+  "label": "v29 explicit language at SFT",
+  "group": "v29",
+  "total": 32,
+  "exp_total": 32
  }
 ]
