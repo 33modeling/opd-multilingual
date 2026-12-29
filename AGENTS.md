@@ -500,3 +500,24 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 The queue, plans and analysis of every earlier design are fingerprinted (`configs/prereg-v<N>.json`; tests
 `-k prereg_fingerprint`). A new design leaves these fingerprints unchanged. Tests run on the CPU with tiny models;
 they say nothing about results on H100.
+
+<!-- local-model:begin -->
+## 로컬 모델에 맡겨 볼 일
+
+새 PC에서 Muse Glimmer 30B나 Qwen4-35B-A3B 같은 로컬 모델로 작업할 때 이 목록에서 고른다. 두 모델은 글과 이미지를 읽고 글만 쓴다. 이 저장소에서 돌려 본 기록은 아직 없으니(2026-12-29) 한 번에 한 가지만 맡기고, 위 규칙과 검사로 결과를 확인한다.
+
+- `src/opdgrid/status_box.py`의 상태 화면에서 긴 이름·없는 값이 칸을 밀어내는 경우 찾기와 시험 작성
+- `scripts/progress.py`의 보고서 읽기 `parse_report`에 줄이 빠진 짧은 보고서 시험 추가(같은 파일을 쓰는 세 저장소를 함께 맞춤)
+- `src/opdgrid/diagnose.py`의 `run_stats`에 모든 답이 잘린 자료·토큰 수가 없는 자료를 넣은 시험 작성
+- `docs/v24.md`부터 `docs/v27.md`까지 바뀐 조건을 원문 문장과 함께 한 표로 정리
+- `src/mlopd/stats.py`의 신뢰 구간 함수에 표본 하나·모두 정답인 입력 시험을 `tests/test_stats.py`에 추가
+- `PROGRESS.md`에서 단계별 완료·남음·실패 수를 뽑아 짧은 현황 글로 요약
+- 언어별 응답 표본에서 풀이 언어가 질문 언어와 다른 답을 분류하고 `src/mlopd/langid.py` 결과와 비교
+- `src/opdgrid/README.md`의 파일 설명과 `src/opdgrid/` 실제 파일을 대조해 빠진 설명 추가
+
+로컬 모델만으로 안 되는 일:
+
+- GPU에서 도는 SFT·증류·RL 학습과 평가
+- 열 개 언어 답의 자연스러움에 대한 원어민 확인
+- 등록한 가설의 판정과 결과 해석
+<!-- local-model:end -->
