@@ -315,7 +315,7 @@ def parts_of(t):
     seed = next((int(x[1:]) for x in parts if re.fullmatch(r"s\d+", x)), t["params"].get("seed"))
     if parts[0].startswith("targets"):   # targets, targets+U (design v21)
         return None, seed, "targets"
-    if parts[0] in ("v18", "v21", "v22"):   # ids that name the arm first: one line per block under the grid
+    if parts[0] in ("v18", "v21", "v22", "v26", "v27", "v28"):   # ids that name the arm first: one line per block
         return None, seed, "by block"
     if parts[0] == "v7":              # design v7 learning-rate selection (CPU): one line under the grid
         return None, None, "lr select"
@@ -1336,6 +1336,14 @@ def compact(model, *, root=None, width=None):
     notes = [f"preparation (shared tasks, not experiments): {pdone:,} of {len(prep):,} done, {prun:,} running"] if pdone < len(prep) else []
     if (Path(model["runs"]) / "STOP").exists():
         notes.append("STOP REQUESTED: workers stop after their current task")
+    # Keep stopped, retrying and quiet tasks visible even when many designs
+    # share the queue. The full screen still lists every stage and seed.
+    rows = sb.table_rows(rows)
+    if len(rows) > 12:
+        ranked = sorted(rows, key=lambda r: (not r["failed"], not r["running"], r["done"] == r["total"]))
+        rest = ranked[11:]
+        rows = ranked[:11] + [dict(name=f"other ({len(rest)} stages, --full)",
+                                   **{k: sum(r[k] for r in rest) for k in ("total", "done", "running", "failed")})]
     last = max((m["t"] for m in model.get("measured") or [] if m.get("t")), default=None)
     lines = sb.screen("opd-multilingual", code_version(root or Path(__file__).resolve().parents[2]), now, rows, box,
                       lo=lo, hi=hi, gpus=sum(w["gpus"] for w in live if w["host"] in working) or None,

@@ -298,10 +298,15 @@ stop_older() {   # <pid> <config list of this start> <name> [file with its code 
   sleep 2
 }
 
+FOLLOWED=()
 wait_pid() {   # a child of this shell, or a worker of an earlier start
   local rc=0
   wait "$1" 2>/dev/null || rc=$?
-  if [ "$rc" = 127 ]; then rc=0; while kill -0 "$1" 2>/dev/null; do sleep 2; done; fi
+  # wait also returns 127 for a child that really exited with that code.
+  if [[ "$rc" == 127 && " ${FOLLOWED[*]} " == *" $1 "* ]]; then
+    rc=0
+    while kill -0 "$1" 2>/dev/null; do sleep 2; done
+  fi
   return "$rc"
 }
 
@@ -310,7 +315,11 @@ wait_pid() {   # a child of this shell, or a worker of an earlier start
 RESCORE=
 rescore_start() {
   local logf=$WORK/logs/rescore-$HOST.log pidf=$RT/rescore.pid
-  if RESCORE=$(running_pid "$pidf" "opdgrid.rescore") && ! stop_older "$RESCORE" "$CONFIG" "second scoring" "$RT/rescore.code"; then log "second scoring is already running (pid $RESCORE)"; return; fi
+  if RESCORE=$(running_pid "$pidf" "opdgrid.rescore") && ! stop_older "$RESCORE" "$CONFIG" "second scoring" "$RT/rescore.code"; then
+    FOLLOWED+=("$RESCORE")
+    log "second scoring is already running (pid $RESCORE)"
+    return
+  fi
   log_start "$logf"
   ( exec setsid env CUDA_VISIBLE_DEVICES= nice -n 19 ionice -c3 "$(python_path)" -m opdgrid.rescore --config "$CONFIG" run ) \
     >> "$logf" 2>&1 &
@@ -351,6 +360,7 @@ run_workers() {
     all=("${free[@]}")
     case "$ids" in *-*) pairs=$((pairs - 1)) ;; esac
     PIDS+=("$pid")
+    FOLLOWED+=("$pid")
     logf=$(ls -t "$WORK"/logs/*-"$HOST-gpu$ids.log" 2>/dev/null | head -1 || true)
     log "GPU $ids: worker $pid of an earlier start is still running; following it"
     if [ -n "$logf" ]; then log_start "$logf"; follow "$logf" "$pid" "gpu$ids"; fi
@@ -393,9 +403,12 @@ smoke() {
   if [ -f "$stamp" ] && [ "$ACTION" != smoke ]; then log "smoke already passed ($(cat "$stamp"))"; return; fi
   queue_cmd "$SMOKE_CONFIG" retry-failed >/dev/null
   log "smoke: real models, 3 students (4B x 30B-A3B on 2 GPUs), 2 teachers, 3 units, 1 seed (outputs in smoke-runs-grid, not results)"
-  run_workers "$SMOKE_CONFIG" smoke || true
-  queue_cmd "$SMOKE_CONFIG" status | tee "$WORK/logs/smoke-status-$HOST.txt"
-  [ -z "$(unfinished "$SMOKE_CONFIG")" ] || { echo "smoke did not finish every task (smoke-runs-grid/.failures/)" >&2; exit 1; }
+  local rc=0 left
+  run_workers "$SMOKE_CONFIG" smoke || rc=$?
+  queue_cmd "$SMOKE_CONFIG" status | tee "$WORK/logs/smoke-status-$HOST.txt" || { err=$?; exit "$((rc ? rc : err))"; }
+  [ "$rc" -eq 0 ] || exit "$rc"
+  left=$(unfinished "$SMOKE_CONFIG")
+  [ -z "$left" ] || { echo "INCOMPLETE: smoke did not finish $left task(s)" >&2; exit 3; }
   echo "$(date -Iseconds) $HOST" > "$stamp"
 }
 
@@ -563,13 +576,17 @@ case "$ACTION" in
     log "real queue including v18 (config $CONFIG)"
     queue_cmd "$CONFIG" restart-failed || log "could not restart the STOPPED tasks"
     rescore_start
-    run_workers "$CONFIG" queue || true
+    worker_rc=0
+    run_workers "$CONFIG" queue || worker_rc=$?
     [ -n "$PREFETCH" ] && kill -TERM "$PREFETCH" 2>/dev/null || true
     if [ -e runs-grid/STOP ]; then kill -TERM -- "-$RESCORE" 2>/dev/null || true; fi   # a stop asks for the whole node
-    queue_cmd "$CONFIG" status
-    left=$(unfinished "$CONFIG")
+    queue_cmd "$CONFIG" status || { err=$?; exit "$((worker_rc ? worker_rc : err))"; }
+    left=$(unfinished "$CONFIG") || { err=$?; exit "$((worker_rc ? worker_rc : err))"; }
     if [ -z "$left" ]; then log "queue finished; analysis"
-    else log "$left task(s) not finished (STOPPED ones and what waits on them are listed in status above); analysis of what is done"; fi
+    else
+      log "INCOMPLETE: $left task(s) unfinished; worker exit $worker_rc. The next start resumes on shared storage."
+      if [ "$worker_rc" -eq 0 ]; then worker_rc=3; fi
+    fi
     analyze || true
     if kill -0 "$RESCORE" 2>/dev/null; then
       log "second scoring of saved responses goes on (CPU only; Ctrl-C stops it, the next start or report continues)"
@@ -577,6 +594,7 @@ case "$ACTION" in
       wait_pid "$RESCORE" || true
       trap - INT TERM
     fi
-    corrected || true ;;
+    corrected || true
+    exit "$worker_rc" ;;
   *) sed -n '2,24p' "$0"; exit 2 ;;
 esac

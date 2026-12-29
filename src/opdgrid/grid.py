@@ -3860,6 +3860,11 @@ def execute(ctx, t):
     if t["kind"] != "train":
         ctx.still_mine()
     write_json(out / "COMPLETE.json", {**result, "task": t["id"], "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+    for partial in out.glob("*.partial.jsonl"):
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError as exc:
+            print(f"completed {t['id']}, leftover partial: {exc}", flush=True)
     return result
 
 
@@ -4212,6 +4217,32 @@ def curve_points(complete):
     return pts
 
 
+def reusable_point(out, name, problems, samples, eval_seed, cap, metadata):
+    """Only reuse a matched summary and response set, including legacy files without a digest."""
+    from .records import read_rows, summarize_eval
+    import gzip
+    import zlib
+    raw = out / f"{name}.rows.jsonl.gz"
+    try:
+        info = read_json(out / f"{name}.json")
+        expected = {**metadata, "samples": samples, "eval_seed": eval_seed, "max_new_tokens": cap}
+        if not isinstance(info, dict) or any(info.get(k) != v for k, v in expected.items()):
+            return False
+        if "rows_sha256" in info and sha256_file(raw) != info["rows_sha256"]:
+            return False
+        rows = read_rows(raw)
+        def keys(r):
+            return r["unit"], r["id"], r.get("set")
+        wanted = {(keys(q), j) for q in problems for j in range(samples)}
+        if len(rows) != len(problems) * samples or {(keys(r), r["sample"]) for r in rows} != wanted:
+            return False
+        if "decoding" in metadata and any(not {"entropy", "logprob", "top1"} <= r.keys() for r in rows):
+            return False
+        return info["combined"] == summarize_eval(rows)["combined"]
+    except (FileNotFoundError, EOFError, ValueError, KeyError, TypeError, gzip.BadGzipFile, zlib.error):
+        return False
+
+
 def run_curve(ctx, t, out):
     """Design v6 held-out curve: the fixed first `limit` items of E_u (final-evaluation seeds) at update 0 (start
     adapter), at every kept adapter and at the end. One file pair curve-u<k>.rows.jsonl.gz / .json per point;
@@ -4238,13 +4269,15 @@ def run_curve(ctx, t, out):
     result = {}
     for k, adapter, sha, policy in points:
         name = f"curve-u{k}"
-        if not (out / f"{name}.json").exists():
+        meta = {"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"], "update": k,
+                "policy_hash": policy}
+        if not reusable_point(out, name, problems, p["samples"], cfg["eval"]["eval_seed"],
+                              task_max_new(cfg, "eval", p), meta):
             load_adapter(adapter, runtime, sha256=sha)
             evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=p["samples"],
                      max_new=task_max_new(cfg, "eval", p), out_dir=out, name=name, executor=ctx.executor,
                      identifier=ctx.identifier, batch_seqs=cfg["runtime"]["sample_batch"], ks=(1,),
-                     meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"], "update": k,
-                           "policy_hash": policy})
+                     meta=meta)
         c = _read(out / f"{name}.json")["combined"]
         result[str(k)] = {"update": k, "acc": c["acc"], "strict_acc": c["strict_acc"], "format": c.get("format"),
                           "truncated": c.get("truncated"), "mean_tokens": c.get("mean_tokens"),
@@ -4376,15 +4409,16 @@ def run_probe(ctx, t, out):
     samples = int(p.get("samples") or 1) if p.get("temperatures") else 1
     for name, greedy, temperature in plan:
         file = f"probe-{name}"
-        if not (out / f"{file}.json").exists():
+        meta = {"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"], "decoding": name,
+                "policy_hash": complete["final_policy_hash"],
+                **({"temperature": temperature} if temperature is not None else {})}
+        if not reusable_point(out, file, problems, samples, cfg["eval"]["eval_seed"],
+                              task_max_new(cfg, "eval", p), meta):
             more = {"temperature": temperature} if temperature is not None else {"greedy": greedy}
             evaluate(runtime, problems, role="student", eval_seed=cfg["eval"]["eval_seed"], samples=samples,
                      max_new=task_max_new(cfg, "eval", p), out_dir=out, name=file, executor=ctx.executor,
                      identifier=ctx.identifier, batch_seqs=cfg["runtime"]["sample_batch"], ks=(1,),
-                     stats=True, **more,
-                     meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"], "decoding": name,
-                           "policy_hash": complete["final_policy_hash"],
-                           **({"temperature": temperature} if temperature is not None else {})})
+                     stats=True, **more, meta=meta)
         c = _read(out / f"{file}.json")["combined"]
         rows = read_rows(out / f"{file}.rows.jsonl.gz")
         n = sum(r["tokens"] for r in rows)

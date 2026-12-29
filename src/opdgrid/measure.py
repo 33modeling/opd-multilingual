@@ -11,7 +11,7 @@ import time
 
 from .resume import saved_sample
 from .records import response_rows, summarize, summarize_eval, write_rows
-from .util import stable_seed, write_json
+from .util import sha256_file, stable_seed, write_json
 
 
 @contextmanager
@@ -71,6 +71,8 @@ def generate(runtime, problems, *, role, condition="T-def", samples, max_new, se
     rows = response_rows(texts, [p for p, _ in owners], response_ids=[o["response_ids"] for o in outputs],
                          truncated=[o["truncated"] for o in outputs], executor=executor, identifier=identifier,
                          extras=extras, **({"thinking": True} if thinking else {}))
+    if len(rows) != len(owners):
+        raise ValueError("incomplete response scoring")
     return rows, {"generation_s": generated, "seconds": time.monotonic() - started}
 
 
@@ -92,11 +94,15 @@ def evaluate(runtime, problems, *, role, eval_seed, samples, max_new, out_dir, n
                              seed_fn=lambda p, j: stable_seed(eval_seed, "eval", p["unit"], p["id"], j), **more)
     out_dir = Path(out_dir)
     _check_owner(runtime)
-    write_rows(out_dir / f"{name}.rows.jsonl.gz", rows)
+    raw = out_dir / f"{name}.rows.jsonl.gz"
+    write_rows(raw, rows)
     summary = {**(meta or {}), "eval_seed": eval_seed, "samples": samples, "max_new_tokens": max_new,
-               **seconds, "resumed": resumed, **summarize_eval(rows, ks)}
+               **seconds, "resumed": resumed, "rows_sha256": sha256_file(raw), **summarize_eval(rows, ks)}
+    _check_owner(runtime)
     write_json(out_dir / f"{name}.json", summary)
-    partial.unlink(missing_ok=True)
+    # In the shared queue, grid.execute owns cleanup after COMPLETE is durable.
+    if getattr(runtime, "guard", None) is None:
+        partial.unlink(missing_ok=True)
     return summary
 
 
@@ -112,7 +118,9 @@ def sample_teacher(runtime, problems, *, condition, samples, max_new, label, out
     out_dir = Path(out_dir)
     _check_owner(runtime)
     write_rows(out_dir / f"{name}.rows.jsonl.gz", rows)
+    _check_owner(runtime)
     write_json(out_dir / f"{name}.json", {"condition": condition, "samples": samples, "max_new_tokens": max_new,
                                           **seconds, "summary": summarize(rows)})
-    partial.unlink(missing_ok=True)
+    if getattr(runtime, "guard", None) is None:
+        partial.unlink(missing_ok=True)
     return rows

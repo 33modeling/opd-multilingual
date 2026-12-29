@@ -61,6 +61,7 @@ import time
 import torch
 
 from . import lora
+from . import resume
 from .lease import LeaseLost
 from .v17 import REWARDS as V17_REWARDS, components
 from .tasks import answer_part, score_responses, segments, think_closed
@@ -182,9 +183,26 @@ class Unit:
             step = state["step"]
             if runtime.policy_hash() != meta["policy_hash"]:
                 raise ValueError("policy hash mismatch on resume")
-            rows = [r for r in read_jsonl(self.out / "updates.jsonl") if r["step"] < step]
+            history = self.out / "updates.jsonl"
+            rows = [r for r in read_jsonl(history) if r["step"] < step] if history.is_file() else []
+            indices = [r["step"] for r in rows]
+            if (step != meta["step"] or not 0 < step <= len(self.plan["steps"])
+                    or not rows or indices[-1] != step - 1 or indices != sorted(set(indices))
+                    or (self.plan.get("rollout_budget_per_unit") is None and indices != list(range(step)))
+                    or ("history" in meta and meta["history"] != sha256_json(rows))):
+                raise ValueError(f"{latest}: checkpoint and update history disagree")
+            print(f"training continues: {len(rows)} saved updates, next step {step}", flush=True)
         steps = self.plan["steps"]
         every = int(self.plan.get("checkpoint_every", 16))
+        saved_at, saved_step = time.monotonic(), step
+
+        def commit_step():
+            nonlocal saved_at, saved_step
+            self._check_guard()
+            write_jsonl(self.out / "updates.jsonl", rows)
+            self._history_hash = sha256_json(rows)
+            self._checkpoint(optimizer, step)
+            saved_at, saved_step = time.monotonic(), step
         budget = self.plan.get("rollout_budget")
         per_unit = self.plan.get("rollout_budget_per_unit")   # design v22 teachers: every language gets the same
         snapshots = {int(x) for x in self.plan.get("snapshot_responses") or ()}
@@ -205,7 +223,16 @@ class Unit:
                 break
             if token_budget and loss_tokens(rows) >= token_budget["target_tokens"]:
                 break
-            row = self.step(optimizer, step, steps[step], budget_left=left)
+            self._optimizer_started = False
+            try:
+                row = self.step(optimizer, step, steps[step], budget_left=left)
+            except KeyboardInterrupt:
+                # The worker converts SIGTERM/INT to KeyboardInterrupt. A forward
+                # or backward pass has changed gradients only. Never label a
+                # partially applied optimizer update as the preceding step.
+                if not self._optimizer_started and rows and rows[-1]["step"] + 1 == step and step > saved_step:
+                    commit_step()
+                raise
             self._check_guard()
             row["step"] = step
             rows.append(row)
@@ -220,9 +247,9 @@ class Unit:
             if snap_every and made % snap_every == 0:
                 save_adapter(self.out / f"adapter@u{made}.pt", runtime,
                              {"plan_hash": self.plan_hash, "step": made, "responses": used})
-            if made % every == 0 or step == len(steps):
-                write_jsonl(self.out / "updates.jsonl", rows)
-                self._checkpoint(optimizer, step)
+            if (made % every == 0 or step == len(steps)
+                    or time.monotonic() - saved_at >= resume.save_seconds()):
+                commit_step()
         self._check_guard()
         write_jsonl(self.out / "updates.jsonl", rows)
         sha = save_adapter(self.out / "adapter.pt", runtime, {"plan_hash": self.plan_hash})
@@ -302,6 +329,9 @@ class Unit:
                     "step": step}, tmp)
         meta = {"step": step, "sha256": sha256_file(tmp), "plan_hash": self.plan_hash,
                 "policy_hash": self.runtime.policy_hash()}
+        if hasattr(self, "_history_hash"):
+            meta["history"] = self._history_hash
+        self._check_guard()
         write_json(self.out / "latest.next.json", meta)
         tmp.replace(path)
         write_json(self.out / "latest.json", meta)
@@ -327,6 +357,7 @@ class Unit:
         norm = torch.nn.utils.clip_grad_norm_(params, float(self.plan.get("clip", 1.)))
         if not torch.isfinite(norm):
             raise RuntimeError("nonfinite gradient")
+        self._optimizer_started = True
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
         self.runtime.student.eval()

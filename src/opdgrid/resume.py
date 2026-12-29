@@ -52,8 +52,9 @@ class Saver:
     """Keeps finished rows in memory and appends them to `path` once save_seconds() have passed; close() writes the
     rest (called when the sampling is interrupted)."""
 
-    def __init__(self, path):
+    def __init__(self, path, guard=None):
         self.path, self.rows, self.last = path, [], time.monotonic()
+        self.guard = guard
 
     def add(self, rows):
         self.rows += rows
@@ -62,6 +63,8 @@ class Saver:
 
     def close(self):
         if self.rows:
+            if self.guard is not None:
+                self.guard()
             append(self.path, self.rows)
             self.rows = []
         self.last = time.monotonic()
@@ -85,7 +88,7 @@ def saved_sample(runtime, network, prompts, seeds, *, path, role, batch_seqs, **
     if done:
         print(f"sampling continues: {done} of {len(out)} responses were saved before the restart", flush=True)
     report = getattr(runtime, "on_batch", None)
-    saver = Saver(path)
+    saver = Saver(path, getattr(runtime, "guard", None))
     try:
         for part in parts:
             left = sorted(i for i in part if out[i] is None)      # input order, as one call has it
@@ -95,14 +98,16 @@ def saved_sample(runtime, network, prompts, seeds, *, path, role, batch_seqs, **
                 runtime.on_batch = lambda d, total, done=done: report(done + d, len(out))
             got = runtime.sample(network, [prompts[i] for i in left], [seeds[i] for i in left], batch_seqs=batch_seqs,
                                  **settings)
+            if len(got) != len(left) or any(o is None for o in got):
+                raise ValueError(f"incomplete sampling batch: expected {len(left)} outputs")
             saver.add([{"key": keys[i], "out": o} for i, o in zip(left, got)])
             for i, o in zip(left, got):
                 out[i] = o
             done += len(left)
-    except BaseException:
-        saver.close()
-        raise
     finally:
         if report is not None:
             runtime.on_batch = report
+        # Decoding and grading can take longer than generation. Persist the final
+        # batch before returning to the grader, including on a graceful stop.
+        saver.close()
     return out

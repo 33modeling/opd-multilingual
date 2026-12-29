@@ -685,6 +685,8 @@ def glot_r(ctx, id):
     cache = ctx.__dict__.setdefault("_v14_glot_r", {})
     if id in cache:
         return cache[id]
+    if ctx.complete(id) is None:
+        return None
     glot, _ = second_identifier(ctx)
     path, rows = _rows(ctx, id) if glot is not None else (None, None)
     if rows is None:
@@ -726,9 +728,13 @@ def identifier_gate(ctx, L):
     out = {}
     for u in L["units"]["r"]:
         lang = language_of(u)
-        own = [p["question"] for p in ctx.dataset.eval_problems(u, limit=K)]
         per = {}
         names = [("r", None)] + ([("glot", "glot")] if u in L["units"]["two"] else [])
+        if getattr(ctx.dataset, "mgsm", ...) is None:
+            per = {name: {"status": "missing", "reason": f"no processed data for {u}"} for name, _ in names}
+            out[u] = {"identifiers": per, "passed": None, "min_accuracy": need, "items": 0}
+            continue
+        own = [p["question"] for p in ctx.dataset.eval_problems(u, limit=K)]
         for name, which in names:
             try:
                 ident = ctx.identifier if which is None else second_identifier(ctx)[0]

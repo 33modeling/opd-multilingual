@@ -294,12 +294,12 @@ smoke() {
   if [ -f "$stamp" ] && [ "$ACTION" != smoke ]; then log "smoke already passed ($(cat "$stamp"))"; return; fi
   queue_cmd "$SMOKE_CONFIG" retry-failed >/dev/null
   log "smoke: real models, 4 units, few items (outputs in $WORK/smoke-runs, not results)"
-  run_workers "$SMOKE_CONFIG" smoke || true
-  queue_cmd "$SMOKE_CONFIG" status --stop-file runs/STOP | tee "$WORK/logs/smoke-status-$HOST.txt"
-  if [ -n "$(unfinished "$SMOKE_CONFIG")" ]; then
-    echo "smoke did not finish every task: see the status above and smoke-runs/.failures/" >&2
-    exit 1
-  fi
+  local rc=0 left
+  run_workers "$SMOKE_CONFIG" smoke || rc=$?
+  queue_cmd "$SMOKE_CONFIG" status --stop-file runs/STOP | tee "$WORK/logs/smoke-status-$HOST.txt" || { err=$?; exit "$((rc ? rc : err))"; }
+  [ "$rc" -eq 0 ] || exit "$rc"
+  left=$(unfinished "$SMOKE_CONFIG")
+  [ -z "$left" ] || { echo "INCOMPLETE: smoke did not finish $left task(s)" >&2; exit 3; }
   "$(python_path)" - <<'PY'
 import json, collections
 rows = [json.loads(l) for l in open("smoke-runs/queue.log")]
@@ -373,15 +373,19 @@ case "$ACTION" in
     rl_guard
     code_guard
     log "real queue (config $CONFIG)"
-    run_workers "$CONFIG" queue || true
-    queue_cmd "$CONFIG" status
-    if [ -z "$(unfinished "$CONFIG")" ]; then
+    worker_rc=0
+    run_workers "$CONFIG" queue || worker_rc=$?
+    queue_cmd "$CONFIG" status || { err=$?; exit "$((worker_rc ? worker_rc : err))"; }
+    left=$(unfinished "$CONFIG") || { err=$?; exit "$((worker_rc ? worker_rc : err))"; }
+    if [ -z "$left" ]; then
       log "queue finished; analysis"
-      analyze
+      analyze || { err=$?; exit "$((worker_rc ? worker_rc : err))"; }
       corrected || true
     else
-      log "queue not finished on this node's view (failed tasks or gates); see status above"
+      log "INCOMPLETE: $left task(s) unfinished; worker exit $worker_rc. See status above."
+      if [ "$worker_rc" -eq 0 ]; then worker_rc=3; fi
     fi
+    exit "$worker_rc"
     ;;
   *) sed -n '2,13p' "$0"; exit 2 ;;
 esac

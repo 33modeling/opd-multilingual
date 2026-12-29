@@ -474,6 +474,12 @@ def lid(ctx, identifier=None):
     from .records import read_rows
     from .tasks.langid import MATCH_THRESHOLD, body_text, clean, lid_ratio
     from .util import language_of
+    ids = lid_eval_ids(ctx)
+    if not ids:
+        # A fresh node can report a partial queue before the first evaluation.
+        # There is nothing to score yet, so do not block on a model download.
+        return {"status": "pending", "evaluations": 0, "languages": {},
+                "reason": "no eligible evaluation has finished", "action": "checked again on the next report"}
     if identifier is None:
         try:
             path = glotlid_path(ctx.cfg)
@@ -490,7 +496,7 @@ def lid(ctx, identifier=None):
     cache_dir = ctx.runs / "analysis" / "v9-lid"
     cache_dir.mkdir(parents=True, exist_ok=True)
     per_eval, by_lang = {}, {}
-    for id in lid_eval_ids(ctx):
+    for id in ids:
         rows_path = ctx.runs / PAIR / id / "eval.rows.jsonl.gz"
         if not rows_path.exists():
             continue
