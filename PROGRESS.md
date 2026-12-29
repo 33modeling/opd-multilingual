@@ -9,7 +9,7 @@
 - 완료 수의 근거: 2026-12-28 21:51 KST 클러스터 report(LEFT 48 of 25,199 · DONE 25,151 · FAILED 4, 남은 48개는 모두 v18), 코드 `1826d46`. 그 뒤에 끝난 작업은 여기에 없다.
 - 그 보고서 뒤에 추가된 작업: 13,181개 (v24, v25, v22, v23, v26, v27, v28)
 - 세는 단위: 작업 1개 = 큐의 작업 하나(학습, 평가, 준비를 따로 셈). `status --full`과 보고서의 숫자와 같다. `status` 짧은 화면은 학습과 그 평가를 묶은 실험으로 센다.
-- 마지막 갱신: 2026-12-29 22:52 KST
+- 마지막 갱신: 2026-12-30 00:01 KST
 
 ## 현황을 답할 때
 
@@ -98,6 +98,7 @@
 
 | 시각 | 계획 | 완료 | 남음 | 실패 | 계획 변화 | 바꾼 내용 |
 |---|---:|---:|---:|---:|---|---|
+| 2026-12-30 00:01 KST | 38,380 | 25,151 | 13,229 | 4 | 없음 | 노드 종료 복구 보강. 완료 기록과 파일을 대조하고 저장소 오류와 인수 경합에서 기록을 보호한다. CPU에서 교차 종료와 3회 종료 뒤 최종 가중치와 이력 일치를 확인했다. 실제 H100 결과는 새로 측정하지 않았다. |
 | 2026-12-29 22:52 KST | 38,380 | 25,151 | 13,229 | 4 | 없음 | opd-v18 교사 답변 중간 저장 및 재개 확인. 이전 실행 시간이 누락되면 합계는 미측정. 새 H100 결과 없음. |
 | 2026-12-29 22:44 KST | 38,380 | 25,151 | 13,229 | 4 | 없음 | H100 노드 중단 시 학습·평가 복원 검증, 작업자 실패와 미완료 구분, 현황·빈 보고서 보완. CPU 시험이며 새로운 클러스터 측정은 없음. |
 | 2026-12-29 22:38 KST | 38,380 | 25,151 | 13,229 | 4 | 없음 | Archify 구조도 38개와 실험별 비교 조건, 소스 파일 색인 추가. 실험 설정 변경 없음. |
@@ -112,4 +113,3 @@
 | 2026-12-29 08:12 KST | 32,036 | 25,151 | 6,885 | 4 | v23 +4,405 | v23 추가: 두 학습 순서를 모델 6종(OLMo 3 7B, Gemma 4 E4B, Llama 3.2 3B, Qwen2.5 1.5B, Granite 4.1 3B, Qwen3 8B) × 9개 언어로 확대 |
 | 2026-12-29 08:01 KST | 27,631 | 25,151 | 2,480 | 4 | v24 +264 | Added v24 (264 tasks, 48 training runs, before v22): RLVR reward for a right answer in the question language, OLMo 3 and Qwen3 on Bengali. A start of run.sh now tries STOPPED tasks again by itself |
 | 2026-12-29 00:29 KST | 27,367 | 25,151 | 2,216 | 4 | 없음 | Five defects fixed: v18 seeds after a code or GPU change, v18 evaluation batch, blank and miscounted status rows, unequal teacher rollouts per language, evaluation time after a resume. No experiment added |
-| 2026-12-29 00:11 KST | 27,367 | 25,151 | 2,216 | 4 | 없음 | 현황 기록 추가: push마다 PROGRESS.md, 클러스터 status마다 LIVE.md |

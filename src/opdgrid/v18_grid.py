@@ -203,6 +203,8 @@ def report(ctx, records=False):
     rows, pending = [], []
     for t in tasks:
         done = ctx.complete(t["id"])
+        if records and not done and (ctx.dir(t) / "COMPLETE.json").exists():
+            raise ValueError(f"stale v18 task: {t['id']}")
         if not done or done.get("skipped"):
             pending.append(t["id"])
             continue

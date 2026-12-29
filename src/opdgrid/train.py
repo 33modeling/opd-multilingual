@@ -61,7 +61,7 @@ import time
 import torch
 
 from . import lora
-from . import resume
+from . import receipt, resume
 from .lease import LeaseLost
 from .v17 import REWARDS as V17_REWARDS, components
 from .tasks import answer_part, score_responses, segments, think_closed
@@ -135,8 +135,9 @@ def start_adapter(runtime, plan):
 
 
 class Unit:
-    def __init__(self, runtime, dataset, plan, out_dir, *, executor=None, identifier=None, guard=None):
+    def __init__(self, runtime, dataset, plan, out_dir, *, executor=None, identifier=None, guard=None, lease=None):
         self.runtime, self.dataset, self.plan = runtime, dataset, plan
+        self.lease = lease
         self.guard = guard   # true once the task's lease was taken over: stop without writing results (not in plan)
         self.out = Path(out_dir)
         self.executor, self.identifier = executor, identifier
@@ -151,7 +152,10 @@ class Unit:
     def run(self):
         complete = self.out / "COMPLETE.json"
         if complete.exists():
-            return read_json(complete)
+            record = receipt.prepare(self.out, None, getattr(self, "guard", None) or (lambda: False),
+                                     getattr(self, "lease", None))
+            if record is not None:
+                return record
         self.out.mkdir(parents=True, exist_ok=True)
         write_json(self.out / "plan.json", self.plan)
         runtime = self.runtime
@@ -164,17 +168,24 @@ class Unit:
         optimizer = runtime.optimizer(self.plan["lr"])
         rows, step = [], 0
         latest = self.out / "latest.pt"
-        meta = read_json(self.out / "latest.json") if (self.out / "latest.json").exists() else None
-        ahead = self.out / "latest.next.json"     # written before latest.pt: a kill between the two keeps the state
-        if latest.exists() and ahead.exists() and (meta is None or sha256_file(latest) != meta["sha256"]):
-            meta = read_json(ahead)
-        if latest.exists() and (meta is None or sha256_file(latest) != meta["sha256"]):
-            # Killed between writing latest.pt and latest.json: the pair does not match. Rollout seeds are fixed
-            # per step, so starting the unit again gives the same run.
-            for name in ("latest.pt", "latest.json", "latest.next.json", "updates.jsonl"):
-                (self.out / name).unlink(missing_ok=True)
-            meta = None
-        if latest.exists():
+        published = self.out / "latest.json"
+        if not latest.exists():
+            # The very first save may stop before latest.pt is installed. A published record, however,
+            # means we already had a checkpoint and must not overwrite its history by starting from zero.
+            if published.exists():
+                raise ValueError(f"{latest}: published checkpoint weights missing; preserving update history")
+        else:
+            digest = sha256_file(latest)
+            for source in (published, self.out / "latest.next.json"):
+                try:
+                    meta = read_json(source)
+                except (FileNotFoundError, ValueError):
+                    continue
+                if (isinstance(meta, dict) and meta.get("sha256") == digest
+                        and {"step", "plan_hash", "policy_hash"} <= meta.keys()):
+                    break
+            else:
+                raise ValueError(f"{latest}: no matching checkpoint metadata; preserving weights and history")
             if meta["plan_hash"] != self.plan_hash:
                 raise ValueError(f"{latest}: plan hash differs; refusing to resume")
             state = torch.load(latest, map_location="cpu", weights_only=False)
@@ -191,6 +202,11 @@ class Unit:
                     or (self.plan.get("rollout_budget_per_unit") is None and indices != list(range(step)))
                     or ("history" in meta and meta["history"] != sha256_json(rows))):
                 raise ValueError(f"{latest}: checkpoint and update history disagree")
+            if source != published:
+                # A kill after the weight rename left the only matching metadata in latest.next.json.
+                # Publish it before the next save can reuse that file, even if another kill interrupts that save.
+                self._check_guard()
+                write_json(published, meta)
             print(f"training continues: {len(rows)} saved updates, next step {step}", flush=True)
         steps = self.plan["steps"]
         every = int(self.plan.get("checkpoint_every", 16))
@@ -258,6 +274,7 @@ class Unit:
                    "plan_hash": self.plan_hash,
                    "start_policy_hash": start_hash, "final_policy_hash": runtime.policy_hash(),
                    "adapter": str(self.out / "adapter.pt"), "adapter_sha256": sha,
+                   "adapter_bytes": (self.out / "adapter.pt").stat().st_size,
                    "records": summarize_updates(rows), "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         if snapshots:
             summary["snapshots"] = {}
@@ -295,9 +312,9 @@ class Unit:
             summary["token_budget"] = {**token_budget, "spent_tokens": spent,
                                        "reached": spent >= token_budget["target_tokens"]}
         self._check_guard()
-        write_json(complete, summary)
-        for name in ("latest.pt", "latest.json", "latest.next.json"):
-            (self.out / name).unlink(missing_ok=True)
+        with receipt.publish(self.out, summary, write_json, getattr(self, "lease", None)):
+            for name in ("latest.pt", "latest.json", "latest.next.json"):
+                (self.out / name).unlink(missing_ok=True)
         return summary
 
     def _check_guard(self):

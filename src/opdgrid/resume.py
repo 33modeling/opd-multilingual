@@ -23,12 +23,14 @@ def save_seconds():
 def read_lines(path):
     rows = []
     try:
-        text = Path(path).read_text()
-    except OSError:
+        text = Path(path).read_bytes()
+    except FileNotFoundError:
         return rows
     for line in text.splitlines():
         try:
-            rows.append(json.loads(line))
+            row = json.loads(line)
+            if isinstance(row, dict):
+                rows.append(row)
         except ValueError:
             continue      # a line cut by a kill
     return rows

@@ -1,7 +1,7 @@
 """Task leases for several workers (one per GPU, on one or more nodes) sharing one runs/ directory.
 
 A lease is a directory runs/.leases/<pair>__<task id with / as ~>/ made with mkdir, which is atomic on local and
-network file systems. Its owner.json names the worker (host, GPU, pid); a heartbeat thread rewrites it every
+network file systems. Its owner.json names the worker (host, GPU, pid); a heartbeat thread touches its inode every
 `beat` seconds. A lease whose owner.json is older than `stale` seconds belongs to a worker that died; another worker
 removes it and may take the task (the task then resumes from its latest.pt where the executor supports it).
 
@@ -11,6 +11,7 @@ Leases.restart_failures. `opdgrid queue retry-failed` deletes every record.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ import subprocess
 import threading
 import time
 import traceback
+import uuid
 
 
 def key_of(t):
@@ -47,7 +49,8 @@ class Leases:
     # ------------------------------------------------------------ leases
     def _owner(self, path):
         try:
-            return json.loads((path / "owner.json").read_text())
+            obj = json.loads((path / "owner.json").read_text())
+            return obj if isinstance(obj, dict) else None
         except (OSError, ValueError):
             return None
 
@@ -55,8 +58,10 @@ class Leases:
         for name in ("owner.json", "."):
             try:
                 return time.time() - (path / name).stat().st_mtime
-            except OSError:
+            except FileNotFoundError:
                 continue
+            except OSError:
+                return None
         return None
 
     def _dead_local(self, path):
@@ -111,18 +116,26 @@ class Leases:
                 age = self._age(path)
                 if path.exists() and (age is None or age <= self.stale) and not self._dead_local(path):
                     return None
-                shutil.rmtree(path, ignore_errors=True)
-                if path.exists():
-                    raise OSError(f"cannot remove stale lease {path}")
-                path.mkdir()
+                if age is not None:
+                    shutil.rmtree(path)
+                try:
+                    path.mkdir()
+                except FileExistsError:
+                    return None
+                return self._claim(path, t)
             finally:
                 guard.rmdir()
-            return Lease(self, path, t)
         try:
             path.mkdir()
         except FileExistsError:
             return None
-        return Lease(self, path, t)
+        return self._claim(path, t)
+
+    def _claim(self, path, t):
+        try:
+            return Lease(self, path, t)
+        except FileExistsError:
+            return None
 
     # ------------------------------------------------------------ workers (for status only)
     def beat_worker(self, state, *, gpus=None, task=None, reason=None):
@@ -289,63 +302,81 @@ class Lease:
     def __init__(self, leases, path, t):
         self.leases, self.path, self.task = leases, path, t
         self.lost = False
-        self._mine = False       # true once this worker's owner.json was written
+        self.token = uuid.uuid4().hex
         self._stop = threading.Event()
-        self._write()
+        self._publish()
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
-    def _gone(self):
-        """owner.json is really not there (a read error of the shared volume does not count)."""
-        try:
-            os.stat(self.path / "owner.json")
-        except FileNotFoundError:
-            return True
-        except OSError:
-            pass
-        return False
+    def _lose(self):
+        self.lost = True
+        self._stop.set()
 
     def check(self):
         """True when this worker no longer holds the task. A worker that was frozen for longer than `stale` finds the
         new owner's name, or, when the new owner has already finished and removed the lease, no owner.json at all."""
         if not self.lost:
             current = self.leases._owner(self.path)
-            if current is not None:
-                self.lost = current.get("worker") != self.leases.worker
-            elif self._mine and self._gone():
-                time.sleep(min(1., self.leases.beat / 10))   # look twice before a long task is given up
-                self.lost = self._gone()
-            if self.lost:
-                self._stop.set()
+            if not current or current.get("worker") != self.leases.worker or current.get("token") != self.token:
+                self._lose()  # an unreadable owner is not permission to write
         return self.lost
 
     def _write(self):
-        if self.check():   # taken over after a stall: the task must not write its results (execute checks)
+        if self.check():
             return
-        info = {"worker": self.leases.worker, "task": self.task["id"], "pair": self.task["pair"],
+        try:
+            # A takeover between check() and utime must never refresh or replace the successor's file.
+            with (self.path / "owner.json").open("rb") as f:
+                if not os.path.samestat(os.fstat(f.fileno()), self.identity):
+                    self._lose()
+                    return
+                os.utime(f.fileno())
+        except OSError:
+            self._lose()
+
+    def _publish(self):
+        info = {"worker": self.leases.worker, "token": self.token, "task": self.task["id"], "pair": self.task["pair"],
                 "kind": self.task["kind"], "block": self.task["block"], "est_hours": self.task.get("hours"),
                 "started": getattr(self, "started", None) or time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "started_epoch": getattr(self, "started_epoch", None) or time.time(),
                 "beat": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         self.started = info["started"]
         self.started_epoch = info["started_epoch"]
-        tmp = self.path / f"owner.{os.getpid()}.tmp"
-        try:
-            tmp.write_text(json.dumps(info))
-            os.replace(tmp, self.path / "owner.json")
-            self._mine = True
-        except OSError:
-            pass  # a removed lease is found by the next check
+        # mkdir grants the claim. An interrupted first write leaves an invalid file that expires by age.
+        with (self.path / "owner.json").open("x") as f:
+            json.dump(info, f)
+            self.identity = os.fstat(f.fileno())
 
     def _loop(self):
         while not self._stop.wait(self.leases.beat):
             self._write()
 
+    @contextmanager
+    def publishing(self):
+        """Fence only the final rename / cleanup against takeover. Stage larger files outside."""
+        guard = self.leases.root / f".takeover-{key_of(self.task)}"
+        try:
+            guard.mkdir()
+        except FileExistsError as error:
+            raise LeaseLost(f"{self.task['id']}: takeover in progress") from error
+        try:
+            if self.check():
+                raise LeaseLost(f"{self.task['id']}: lease lost before publication")
+            yield
+        finally:
+            guard.rmdir()
+
     def release(self):
         self._stop.set()
         self._thread.join(timeout=5)
-        if not self.check():  # never remove a lease taken over by another
-            shutil.rmtree(self.path, ignore_errors=True)
+        if self.check():
+            return
+        try:
+            with self.publishing():
+                (self.path / "owner.json").unlink()
+                self.path.rmdir()
+        except (OSError, LeaseLost):
+            pass  # a failed cleanup expires just like a killed worker
 
     def __enter__(self):
         return self

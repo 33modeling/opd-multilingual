@@ -166,7 +166,7 @@ setup_python() {
   code_pytest "$py" || "$py" -m pip install -q --target "$WORK/pylib" pytest
   code_pytest "$py" || { echo "pytest is not importable by $py -I (needed by the code executor)" >&2; exit 1; }
   "$py" -c "import torch, transformers; print('torch', torch.__version__, 'transformers', transformers.__version__)"
-  echo "$py" > "$WORK/.python"
+  SETUP_PYTHON=$py
 }
 
 fetch_lid() {
@@ -194,50 +194,88 @@ for root in ("", "mathcode/"):
 PY
 }
 
-# Setup lock: $WORK/.setup.lock/owner holds "<host> <pid>" and is touched every 30 s by the node running setup.
-# A lock whose owner is dead on this host, or silent for 5 minutes on any host (killed run, closed terminal),
-# is removed and setup starts again here, so nobody waits on a lock nobody holds.
-lock_stale() {
-  local lock=$1 owner host pid age
-  [ -d "$lock" ] || return 0
-  owner=$(cat "$lock/owner" 2>/dev/null || true)
-  host=${owner%% *}; pid=${owner##* }
-  if [ -n "$owner" ] && [ "$host" = "$HOST" ] && ! kill -0 "$pid" 2>/dev/null; then return 0; fi
-  age=$(( $(date +%s) - $(stat -c %Y "$lock/owner" 2>/dev/null || stat -c %Y "$lock" 2>/dev/null || date +%s) ))
-  [ "$age" -gt 300 ]   # heartbeat every 30 s; 5 minutes also covers clock skew between nodes and the NFS server
+# Pin the directory we inspected. Reusing the lock name on another node must not redirect
+# a heartbeat, a stale-lock cleanup or an EXIT trap to the new owner's files.
+setup_owner() {
+  [ "$1" -ef "$WORK/.setup.lock" ] && [ "$(cat "$1/owner" 2>/dev/null)" = "$2" ]
+}
+
+drop_setup_lock() {
+  local dir=$1 owner=$2
+  setup_owner "$dir" "$owner" || return 0
+  rm -f "$dir/python.next" "$dir/stamp.next" "$dir/owner"
+  if [ "$dir" -ef "$WORK/.setup.lock" ]; then rmdir "$WORK/.setup.lock" 2>/dev/null || true; fi
+}
+
+reap_setup_lock() {
+  local fd dir owner pid modified lock=$WORK/.setup.lock
+  exec {fd}<"$lock" || return 0
+  dir=/proc/$$/fd/$fd
+  if [ ! -e "$dir/owner" ]; then
+    # A node may have died between mkdir and creating owner. Never recursively delete this path.
+    modified=$(stat -Lc %Y "$dir" 2>/dev/null || date +%s)
+    if (( $(date +%s) - modified > 300 )) && [ "$dir" -ef "$lock" ]; then
+      rmdir "$lock" 2>/dev/null || true
+    fi
+  elif owner=$(cat "$dir/owner" 2>/dev/null); then
+    pid=${owner##* }
+    modified=$(stat -c %Y "$dir/owner" 2>/dev/null || date +%s)
+    if { [[ ${owner%% *} = "$HOST" && "$pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$pid" 2>/dev/null; } ||
+       (( $(date +%s) - modified > 300 )); then
+      drop_setup_lock "$dir" "$owner"
+    fi
+  fi
+  exec {fd}<&-
+}
+
+release_setup() {
+  if [ -n "${SETUP_BEAT:-}" ]; then
+    kill "$SETUP_BEAT" 2>/dev/null || true
+    wait "$SETUP_BEAT" 2>/dev/null || true
+  fi
+  drop_setup_lock "$SETUP_DIR" "$SETUP_TOKEN"
+  exec {SETUP_FD}<&-
 }
 
 setup() {
-  local stamp=$WORK/.setup.done lock=$WORK/.setup.lock beat
-  if [ -f "$stamp" ]; then log "setup already done ($(cat "$stamp"))"; return; fi
-  while ! mkdir "$lock" 2>/dev/null; do
-    [ -f "$stamp" ] && { log "setup finished on $(cut -d' ' -f2 "$stamp")"; return; }
-    if lock_stale "$lock"; then
-      log "removing a setup lock nobody holds ($(cat "$lock/owner" 2>/dev/null || echo 'no owner'))"
-      rm -rf "$lock"
-      continue
-    fi
+  local stamp=$WORK/.setup.done lock=$WORK/.setup.lock
+  while :; do
+    if [ -f "$stamp" ]; then log "setup already done ($(cat "$stamp"))"; return; fi
+    if mkdir "$lock" 2>/dev/null; then break; fi
+    [ -d "$lock" ] || { log "cannot create setup lock $lock" >&2; return 1; }
+    reap_setup_lock
+    if [ ! -d "$lock" ]; then continue; fi
     log "setup is running on $(cut -d' ' -f1 "$lock/owner" 2>/dev/null || echo '?'); waiting"
     sleep 15
   done
-  if [ -f "$stamp" ]; then   # finished on another node between our last check and the lock
-    rm -rf "$lock"; log "setup already done ($(cat "$stamp"))"; return
-  fi
-  echo "$HOST $$" > "$lock/owner"
-  ( while [ -d "$lock" ]; do touch "$lock/owner" 2>/dev/null || true; sleep 30; done ) &
-  beat=$!
-  trap 'kill '"$beat"' 2>/dev/null || true; rm -rf "'"$lock"'"' EXIT
+  exec {SETUP_FD}<"$lock"
+  SETUP_DIR=/proc/$$/fd/$SETUP_FD
+  SETUP_TOKEN="$HOST $(cat /proc/sys/kernel/random/uuid) $$"
+  ( set -C; echo "$SETUP_TOKEN" > "$SETUP_DIR/owner" )
+  SETUP_BEAT=
+  trap release_setup EXIT
+  (
+    while kill -0 "$$" 2>/dev/null && setup_owner "$SETUP_DIR" "$SETUP_TOKEN"; do
+      touch -c "$SETUP_DIR/owner" || exit 1
+      sleep 30
+    done
+  ) </dev/null >/dev/null 2>&1 &
+  SETUP_BEAT=$!
+  if [ -f "$stamp" ]; then release_setup; trap - EXIT; return; fi
   setup_python
-  local py; py=$(python_path)
   log "setup: language identifier"
   fetch_lid
   log "setup: data check"
-  check_data "$py"
-  # no CPU tests here: tests_grid runs on the PC before every push (README "Size grid"); models are downloaded by the
-  # tasks that need them
-  echo "$(date -Iseconds) $HOST $py" > "$stamp"
-  kill "$beat" 2>/dev/null || true
-  rm -rf "$lock"
+  check_data "$SETUP_PYTHON"
+  if ! setup_owner "$SETUP_DIR" "$SETUP_TOKEN"; then
+    log "setup ownership changed; refusing to publish" >&2
+    return 1
+  fi
+  echo "$SETUP_PYTHON" > "$SETUP_DIR/python.next"
+  echo "$(date -Iseconds) $HOST $SETUP_PYTHON" > "$SETUP_DIR/stamp.next"
+  mv -f "$SETUP_DIR/python.next" "$WORK/.python"
+  mv -f "$SETUP_DIR/stamp.next" "$stamp"
+  release_setup
   trap - EXIT
 }
 

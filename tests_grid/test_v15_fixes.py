@@ -94,7 +94,11 @@ def _fake_unit(train, guard):
 def test_training_stops_without_results_once_the_lease_is_lost(tmp_path, monkeypatch):
     from opdgrid import train
     monkeypatch.setattr(train, "start_adapter", lambda *a, **k: None)
-    monkeypatch.setattr(train, "save_adapter", lambda *a, **k: "0" * 64)
+    def save_adapter(path, *args):
+        path.write_bytes(b"fixture")
+        return train.sha256_file(path)
+
+    monkeypatch.setattr(train, "save_adapter", save_adapter)
     lost = {"n": 0}
 
     def guard():
@@ -113,7 +117,8 @@ def test_run_train_passes_the_lease_to_the_unit(monkeypatch, tmp_path):
     seen = {}
 
     class U:
-        def __init__(self, runtime, dataset, plan, out, *, executor=None, identifier=None, guard=None):
+        def __init__(self, runtime, dataset, plan, out, *, executor=None, identifier=None, guard=None, lease=None):
+            seen["lease"] = lease
             seen["guard"] = guard
 
         def run(self):
@@ -125,6 +130,7 @@ def test_run_train_passes_the_lease_to_the_unit(monkeypatch, tmp_path):
     ctx = SimpleNamespace(dataset=None, executor=None, identifier=None, runtime=lambda **k: None, lease=lease)
     t = {"id": "x", "gpus": 1, "params": {"student": "s", "plan": "rl"}}
     grid.run_train(ctx, t, tmp_path)
+    assert seen["lease"] is lease
     assert seen["guard"]() is False
     lease.lost = True
     assert seen["guard"]() is True

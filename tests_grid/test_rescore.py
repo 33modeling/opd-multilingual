@@ -300,7 +300,7 @@ def test_lost_lease_is_not_a_failure_and_the_worker_goes_on(tmp_path, monkeypatc
 
     def execute(ctx, t):
         ctx.dir(t).mkdir(parents=True, exist_ok=True)
-        (ctx.dir(t) / "COMPLETE.json").write_text("{}")
+        (ctx.dir(t) / "COMPLETE.json").write_text('{"passed": true}')
         if t is tasks[0]:
             raise LeaseLost("taken over")
     monkeypatch.setattr(grid, "execute", execute)

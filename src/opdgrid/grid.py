@@ -1,7 +1,7 @@
 """The size grid of docs/DESIGN-v3-size-grid-2026-11-29.md as a resumable, GPU-aware task queue.
 
 No gates: every task is listed from the config alone, and a task runs once its inputs exist. A task is finished when
-runs/grid/<task id>/COMPLETE.json exists and is skipped afterwards.
+runs/grid/<task id>/COMPLETE.json and its declared artifacts pass validation.
 
 Tasks (S = student tag, T = teacher tag, u = unit, s = seed)
   targets/T/u/s<seed>          handoff teacher (30B-A3B) samples on the F items of u, and the verified SFT targets
@@ -55,6 +55,7 @@ its GPU count and prefers tasks that need exactly that many.
 from __future__ import annotations
 
 import copy
+import errno
 import json
 import math
 import os
@@ -67,6 +68,7 @@ import traceback
 
 from .data import Dataset
 from .lease import LeaseLost
+from . import receipt
 from .util import domain_of, length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
 
 PAIR = "grid"
@@ -180,28 +182,30 @@ class Context:
     def dir(self, t):
         return self.runs / t["pair"] / t["id"]
 
-    # A finished task stays finished, so a positive answer is kept per process: every queue pass used to stat each
-    # COMPLETE.json again (about 3,600 finished v3/v4 tasks before the first v5 task, on NFS, in every worker of
-    # every node), which kept workers in their first scan for minutes.
+    # Cache positive reads during a worker's scans of thousands of tasks on NFS. A new status command
+    # checks from disk, and execution checks its inputs again even if the queue cached an earlier result.
     def done(self, t):
         key = (t["pair"], t["id"])
         cache = self.__dict__.setdefault("_done", set())
-        if key in cache:
+        if self.__dict__.get("_scanning") and key in cache:
             return True
-        if (self.dir(t) / "COMPLETE.json").exists():
+        if receipt.read_complete(self.dir(t), t["id"]) is not None:
             cache.add(key)
             return True
+        cache.discard(key)
+        self.__dict__.get("_complete", {}).pop(t["id"], None)
         return False
 
     def complete(self, id):
         cache = self.__dict__.setdefault("_complete", {})
-        if id in cache:
+        if self.__dict__.get("_scanning") and id in cache:
             return cache[id]
-        path = self.runs / PAIR / id / "COMPLETE.json"
-        if not path.exists():
+        record = receipt.read_complete(self.runs / PAIR / id, id)
+        if record is None:
+            cache.pop(id, None)
             return None
-        cache[id] = read_json(path)
-        return cache[id]
+        cache[id] = record
+        return record
 
     def runtime(self, *, student=None, teacher=None, gpus=1, lora=None, frozen=None, thinking=False,
                 teacher_frozen=None, teacher_routes=None):
@@ -3666,6 +3670,9 @@ class StallWatch:
         self._stop.set()
 
 
+STORAGE_ERRORS = (errno.ENOSPC, errno.EDQUOT, errno.EIO, errno.ESTALE)
+
+
 def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wait=False, poll=60., gpus=1,
               max_streak=3):
     """Run ready tasks until none is left (with leases: shared with other workers on the same runs/ directory)."""
@@ -3674,9 +3681,17 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
                           gpus=gpus, max_streak=max_streak)
     leases.beat_worker("starting", gpus=gpus)
     try:
-        return _run_queue(ctx, max_tasks=max_tasks, log=log, stop_file=stop_file, leases=leases, wait=wait, poll=poll,
-                          gpus=gpus, max_streak=max_streak)
+        while True:
+            try:
+                return _run_queue(ctx, max_tasks=max_tasks, log=log, stop_file=stop_file, leases=leases, wait=wait,
+                                  poll=poll, gpus=gpus, max_streak=max_streak)
+            except OSError as error:
+                if not wait or error.errno not in STORAGE_ERRORS or max_tasks is not None:
+                    raise
+                log(f"WAIT  queue storage unavailable: {error}")
+                time.sleep(poll)
     finally:  # also on Ctrl-C / SIGTERM, so status does not show a stopped worker as live
+        ctx._scanning = False
         leases.beat_worker("stopped", gpus=gpus)
 
 
@@ -3684,7 +3699,12 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
     finished, skip = 0, set()
     health = Health.load()
     ctx.log = log
+    refresh = 0.
     while max_tasks is None or finished < max_tasks:
+        if time.monotonic() >= refresh:
+            ctx._done, ctx._complete = set(), {}
+            refresh = time.monotonic() + 300
+        ctx._scanning = True
         if stop_file and Path(stop_file).exists():
             log(f"stop file {stop_file} found; stopping")
             break
@@ -3705,11 +3725,18 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             try:
                 lease = leases.acquire(t)
             except OSError as error:
+                if error.errno in STORAGE_ERRORS:
+                    raise
                 log(f"lease error on {t['id']}: {error}")
             if lease is None:
                 skip.add((t["pair"], t["id"]))
                 continue
-            if ctx.done(t):
+            try:
+                already_done = ctx.done(t)
+            except BaseException:
+                lease.release()
+                raise
+            if already_done:
                 lease.release()
                 continue
         if t is None:
@@ -3740,6 +3767,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             if limit > 0:
                 watch = StallWatch(ctx, t, lease, leases, log=log, limit=limit, health=health)
         try:
+            ctx._scanning = False
             execute(ctx, t)
         except LowDisk as error:
             log(f"WAIT  {error}; retrying in {poll:.0f} s (not counted as a failure)")
@@ -3755,6 +3783,12 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             log(f"LOST  {error} (not counted as a failure)")
             continue
         except Exception as error:  # noqa: BLE001 - recorded, then the worker moves on
+            if isinstance(error, OSError) and error.errno in STORAGE_ERRORS:
+                if leases is None:
+                    raise
+                log(f"WAIT  {t['id']}: storage error {error} (not counted as a failure)")
+                time.sleep(poll)
+                continue
             if leases is None:
                 raise
             count = leases.record_failure(t, error)
@@ -3783,6 +3817,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
                                      "peak_gpu_gb": _peak_gpu_gb(),
                                      "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")}) + "\n")
         finished += 1
+    ctx._scanning = False
     return finished
 
 
@@ -3827,6 +3862,16 @@ def execute(ctx, t):
     free = shutil.disk_usage(out).free / 2 ** 30
     if free < need:
         raise LowDisk(f"only {free:.1f} GB free under {out}; need {need} GB")
+    lease = getattr(ctx, "lease", None)
+    for dep in t.get("deps", ()):
+        if ctx.complete(dep) is None:
+            ctx.__dict__.get("_done", set()).discard((PAIR, dep))
+            raise LeaseLost(f"{t['id']}: prerequisite {dep} no longer complete")
+    existing = receipt.prepare(out, t["id"], lease.check if lease is not None else lambda: False, lease)
+    if existing is not None:
+        if lease is not None:
+            raise LeaseLost(f"{t['id']}: already completed")
+        return existing
     write_json(out / "task.json", t)
     ctx.progress = None if t["kind"] == "train" else out / "progress.json"
     ctx.report(stage="loading")
@@ -3859,12 +3904,16 @@ def execute(ctx, t):
         raise LeaseLost(f"{t['id']}: lease taken over by another worker during the run; results not written")
     if t["kind"] != "train":
         ctx.still_mine()
-    write_json(out / "COMPLETE.json", {**result, "task": t["id"], "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
-    for partial in out.glob("*.partial.jsonl"):
-        try:
-            partial.unlink(missing_ok=True)
-        except OSError as exc:
-            print(f"completed {t['id']}, leftover partial: {exc}", flush=True)
+    sizes = dict(receipt.artifacts(out, result))
+    marker = {**result, **sizes, "task": t["id"], "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    with receipt.publish(out, marker, write_json, lease):
+        for partial in out.glob("*.partial.jsonl"):
+            if lease is not None and lease.check():
+                break
+            try:
+                partial.unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"completed {t['id']}, leftover partial: {exc}", flush=True)
     return result
 
 
@@ -4201,7 +4250,7 @@ def run_train(ctx, t, out):
                           gpus=t["gpus"], lora=p.get("lora"), frozen=p.get("frozen"),
                           thinking=p.get("thinking", False), **extra)
     lease = getattr(ctx, "lease", None)   # a run whose lease was taken over stops before writing COMPLETE.json
-    return Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier,
+    return Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier, lease=lease,
                 guard=(lambda: lease.check() or (out / "COMPLETE.json").exists()) if lease is not None else None).run()
 
 

@@ -1,4 +1,5 @@
 """Cut power before scoring or during an update and resume in the shared folder."""
+import errno
 import os
 from pathlib import Path
 import signal
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from opdgrid import grid, measure, resume, train
-from opdgrid.lease import LeaseLost
+from opdgrid.lease import LeaseLost, Leases
 from opdgrid.util import read_json, read_jsonl, write_json
 
 
@@ -218,6 +219,223 @@ def test_missing_history_is_not_a_completed_run(train_run, tmp_path):
     assert not (tmp_path / "COMPLETE.json").exists()
 
 
+def test_three_power_cuts_during_checkpoint_publication(train_run, tmp_path):
+    """Kill after replacing the weights, before publishing latest.json, on three different attempts."""
+    import multiprocessing
+    shared = tmp_path / "shared"
+
+    def interrupt(step):
+        original = train.write_json
+
+        def publish(path, record):
+            if path.name == "latest.json" and record["step"] == step:
+                os.kill(os.getpid(), signal.SIGKILL)
+            return original(path, record)
+
+        train.write_json = publish
+        train_run(shared, duration=3601.)
+
+    for k in (1, 3, 5):
+        child = multiprocessing.get_context("fork").Process(target=interrupt, args=(k,))
+        child.start()
+        child.join(15)
+        if child.is_alive():
+            child.kill()
+            child.join(5)
+            pytest.fail("checkpoint timeout")
+        assert child.exitcode == -signal.SIGKILL
+        assert read_json(shared / "latest.next.json")["step"] == k
+        assert not (shared / "COMPLETE.json").exists()
+    actual, visits = train_run(shared, duration=3601.)
+    expected, _ = train_run(tmp_path / "baseline", duration=3601.)
+    assert visits == [5] and actual["final_policy_hash"] == expected["final_policy_hash"]
+    assert read_jsonl(shared / "updates.jsonl") == read_jsonl(tmp_path / "baseline/updates.jsonl")
+
+
+@pytest.fixture
+def gate(tmp_path):
+    cfg = grid.load_config(overrides={"paths": {"runs": "runs"}, "queue": {"min_free_gb": 0, "stall_minutes": 0}})
+    ctx = grid.Context(cfg, root=tmp_path)
+    task = dict(pair="grid", id="gate/one", kind="gate", params={}, block="b", deps=[], gpus=1, hours=0.)
+    ctx.dir(task).mkdir(parents=True)
+    return ctx, task
+
+
+@pytest.mark.parametrize("bad", [b"{", b"\xff", b"[]", b"{}", b"null", b'{"task":"other"}',
+                                 b'{"rows":"eval.rows.jsonl.gz"}', b'{"adapter":"adapter.pt"}'])
+def test_bad_marker_blocks_children_until_replaced(gate, monkeypatch, bad):
+    ctx, t = gate
+    out = ctx.dir(t)
+    marker = out / "COMPLETE.json"
+    marker.write_bytes(bad)
+    child = dict(t, id="child", deps=[t["id"]])
+    assert not ctx.done(t) and ctx.complete(t["id"]) is None
+    assert grid.next_task(ctx, [child]) is None and marker.read_bytes() == bad
+    monkeypatch.setattr(grid, "run_gate", lambda *args: {"passed": True})
+    with Leases(ctx.runs).acquire(t) as ctx.lease:
+        grid.execute(ctx, t)
+    assert next(out.glob("COMPLETE.invalid.*.json")).read_bytes() == bad
+    assert ctx.done(t) and ctx.complete(t["id"])["passed"] and grid.next_task(ctx, [child]) == child
+
+
+def test_truncated_artifact_invalidates_status_and_dependents(gate, monkeypatch):
+    ctx, t = gate
+    out = ctx.dir(t)
+    path = out / "eval.rows.jsonl.gz"
+    path.write_bytes(b"1234")
+    monkeypatch.setattr(grid, "run_gate", lambda *args: {"rows": str(path)})
+    grid.execute(ctx, t)
+    assert ctx.done(t) and ctx.complete(t["id"])["rows_bytes"] == 4
+    path.write_bytes(b"123")
+    assert not ctx.done(t) and ctx.complete(t["id"]) is None
+    assert not list(out.glob("COMPLETE.invalid.*.json"))
+
+
+@pytest.mark.parametrize("action", ["_write", "release"])
+def test_read_failure_cannot_overwrite_another_lease(gate, monkeypatch, action):
+    ctx, t = gate
+    workers = Leases(ctx.runs, worker="same-pid", stale=5.)
+    old = workers.acquire(t)
+    owner = old.path / "owner.json"
+    os.utime(owner, (1, 1))
+    with workers.acquire(t) as successor:
+        before = owner.read_bytes(), owner.stat().st_mtime_ns
+        with monkeypatch.context() as patch:
+            def fail(*args):
+                raise OSError(errno.EIO, "shared volume disconnected")
+            patch.setattr(Path, "read_text", fail)
+            getattr(old, action)()
+        assert old.lost
+        old.release()
+        assert not successor.check() and before == (owner.read_bytes(), owner.stat().st_mtime_ns)
+        with pytest.raises(LeaseLost):
+            ctx.lease = old
+            grid.execute(ctx, t)
+
+
+def test_claim_race_and_reuse_of_worker_name(gate):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    ctx, t = gate
+    old = Leases(ctx.runs, worker="node", stale=5.).acquire(t)
+    os.utime(old.path / "owner.json", (1, 1))
+    start = Barrier(8)
+
+    def compete(i):
+        worker = Leases(ctx.runs, worker=f"node-{i}", stale=5.)
+        start.wait(timeout=5)
+        return worker.acquire(t)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        winner, = [lease for lease in pool.map(compete, range(8)) if lease]
+    with winner:
+        old.release()
+        assert old.lost and not winner.check()
+        stamp = winner.path / "owner.json"
+        before = stamp.stat().st_mtime_ns
+        winner._write()
+        assert not winner.check() and stamp.stat().st_mtime_ns >= before
+
+
+def test_io_error_does_not_quarantine_or_regenerate(gate, monkeypatch):
+    ctx, t = gate
+    marker = ctx.dir(t) / "COMPLETE.json"
+    marker.write_bytes(b'{"passed":true}')
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise OSError(errno.EIO, "unreadable")
+        patch.setattr(Path, "read_bytes", fail)
+        with pytest.raises(OSError):
+            grid.execute(ctx, t)
+        with pytest.raises(OSError):
+            resume.read_lines(marker)
+    assert ctx.done(t) and not list(marker.parent.glob("COMPLETE.invalid.*"))
+
+
+def test_disk_full_before_commit_preserves_rows_and_retry(gate, monkeypatch):
+    ctx, t = gate
+    out = ctx.dir(t)
+    partial = out / "eval.partial.jsonl"
+    partial.write_bytes(b'{"ok":1}\n{"cut":"\xe2')
+    seen = []
+    replace = os.replace
+
+    def full_once(src, dst):
+        if Path(dst).name == "COMPLETE.json" and len(seen) == 1:
+            raise OSError(errno.ENOSPC, "disk full")
+        replace(src, dst)
+
+    def run(*args):
+        assert not ctx.done(t)
+        seen.append(resume.read_lines(partial))
+        return {"passed": True}
+
+    monkeypatch.setattr(os, "replace", full_once)
+    monkeypatch.setattr(grid, "build_queue", lambda ctx: [t])
+    monkeypatch.setattr(grid, "run_gate", run)
+    leases = Leases(ctx.runs)
+    assert grid.run_queue(ctx, leases=leases, poll=0, max_tasks=1) == 1
+    assert seen == [[{"ok": 1}], [{"ok": 1}]] and not leases.failed_list()
+    assert ctx.done(t) and not partial.exists()
+
+
+def test_volume_disconnect_after_claim_is_retryable(gate, monkeypatch):
+    ctx, task = gate
+    leases = Leases(ctx.runs)
+    original = ctx.done
+    calls = []
+
+    def done(t):
+        calls.append(t["id"])
+        if len(calls) == 2:
+            assert leases.live()
+            raise OSError(errno.ESTALE, "stale file handle")
+        return original(t)
+
+    monkeypatch.setattr(ctx, "done", done)
+    monkeypatch.setattr(grid, "build_queue", lambda ctx: [task])
+    monkeypatch.setattr(grid, "run_gate", lambda *args: {"passed": True})
+    messages = []
+    assert grid.run_queue(ctx, leases=leases, wait=True, poll=0, log=messages.append) == 1
+    assert any("storage unavailable" in s for s in messages)
+    assert ctx.done(task) and not leases.live() and not leases.failed_list()
+
+
+def test_takeover_while_writing_marker_cannot_publish_or_clean_up(gate, monkeypatch):
+    ctx, task = gate
+    out = ctx.dir(task)
+    marker = out / "COMPLETE.json"
+    partial = out / "eval.partial.jsonl"
+    old = Leases(ctx.runs, worker="old", stale=5.).acquire(task)
+    new = Leases(ctx.runs, worker="new", stale=5.)
+    successor = []
+
+    def switch(path, record):
+        write_json(path, record)
+        if path.name.startswith(".complete-"):
+            os.utime(old.path / "owner.json", (1, 1))
+            successor.append(new.acquire(task))
+            write_json(marker, {"by": "new"})
+            partial.write_bytes(b"new rows")
+
+    monkeypatch.setattr(grid, "write_json", switch)
+    monkeypatch.setattr(grid, "run_gate", lambda *args: {"by": "old"})
+    with old as ctx.lease, pytest.raises(LeaseLost):
+        grid.execute(ctx, task)
+    with successor[0]:
+        assert read_json(marker) == {"by": "new"} and partial.read_bytes() == b"new rows"
+        assert not list(out.glob(".complete-*.tmp"))
+
+
+def test_direct_train_recovers_corrupt_receipt(train_run, tmp_path):
+    marker = tmp_path / "COMPLETE.json"
+    marker.write_bytes(b"not-finished")
+    result, steps = train_run(tmp_path)
+    assert len(steps) == 6 and result["adapter_bytes"] > 0
+    assert next(tmp_path.glob("COMPLETE.invalid.*.json")).read_bytes() == b"not-finished"
+    assert train_run(tmp_path) == (result, [])
+
+
 def test_killed_after_grading_before_complete(tmp_path, monkeypatch):
     rt, calls = sampling_runtime()
     rt.guard = lambda: None
@@ -317,3 +535,65 @@ corrected() { :; }
     assert result.returncode == expected, result.stderr
     assert not (work / ".smoke.done").exists()
     assert ("INCOMPLETE" in result.stdout + result.stderr) == bool(left)
+
+
+def test_checkpoint_power_cuts_on_opposite_sides_of_replace(train_run, tmp_path):
+    """Lose the committed metadata, then the next weights. The last valid weights must still be usable."""
+    import multiprocessing
+    shared = tmp_path / "shared"
+
+    def interrupt(step):
+        original = train.write_json
+
+        def publish(path, record):
+            if step == 2 and path.name == "latest.json" and record["step"] == step:
+                os.kill(os.getpid(), signal.SIGKILL)
+            result = original(path, record)
+            if step == 3 and path.name == "latest.next.json" and record["step"] == step:
+                os.kill(os.getpid(), signal.SIGKILL)
+            return result
+
+        train.write_json = publish
+        train_run(shared, duration=3601.)
+
+    for step in (2, 3):
+        child = multiprocessing.get_context("fork").Process(target=interrupt, args=(step,))
+        child.start()
+        child.join(20)
+        if child.is_alive():
+            child.kill()
+            child.join(5)
+            pytest.fail("checkpoint timeout")
+        assert child.exitcode == -signal.SIGKILL
+        assert read_json(shared / "latest.next.json")["step"] == step
+        assert not (shared / "COMPLETE.json").exists()
+        if step == 2:
+            assert read_json(shared / "latest.json")["step"] == 1
+            with pytest.raises(LeaseLost):
+                train_run(shared, duration=3601., guard=lambda: True)
+            assert read_json(shared / "latest.json")["step"] == 1
+
+    actual, visits = train_run(shared, duration=3601.)
+    assert visits == [2, 3, 4, 5]
+    expected, _ = train_run(tmp_path / "baseline", duration=3601.)
+    assert actual["final_policy_hash"] == expected["final_policy_hash"]
+    assert read_jsonl(shared / "updates.jsonl") == read_jsonl(tmp_path / "baseline/updates.jsonl")
+
+
+@pytest.mark.parametrize("damage", ["weights", "metadata", "missing"])
+def test_unmatched_checkpoint_preserves_evidence(train_run, tmp_path, damage):
+    with pytest.raises(KeyboardInterrupt):
+        train_run(tmp_path, stop="signal", duration=3601., when=2)
+    if damage == "weights":
+        (tmp_path / "latest.pt").write_bytes(b"short")
+    elif damage == "missing":
+        (tmp_path / "latest.pt").unlink()
+    else:
+        (tmp_path / "latest.json").write_text("{")
+        (tmp_path / "latest.next.json").write_text("[]")
+    paths = [*tmp_path.glob("latest.*"), tmp_path / "updates.jsonl"]
+    before = {path: path.read_bytes() for path in paths}
+    with pytest.raises(ValueError, match="checkpoint"):
+        train_run(tmp_path)
+    assert not (tmp_path / "COMPLETE.json").exists()
+    assert {path: path.read_bytes() for path in paths} == before
