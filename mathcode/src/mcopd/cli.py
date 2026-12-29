@@ -90,6 +90,10 @@ def main(argv=None):
                 tag = leases.worker
                 run_queue(ctx, max_tasks=args.max_tasks, stop_file=args.stop_file, leases=leases, wait=args.wait,
                           log=lambda m: print(f"{time.strftime('%H:%M:%S')} [{tag}] {m}", flush=True))
+                if ctx.node_fault:   # at once: freeing the CUDA context of a broken GPU can hang
+                    sys.stdout.flush()
+                    from os import _exit
+                    _exit(5)
             elif args.action == "retry-failed":
                 print(f"cleared {leases.clear_failures()} failure record(s)")
             else:

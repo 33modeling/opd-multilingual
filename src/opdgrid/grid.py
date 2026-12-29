@@ -61,6 +61,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import signal
 import sys
 import threading
 import time
@@ -69,7 +70,7 @@ import traceback
 from .data import Dataset
 from . import h100_ops, h100_recovery
 from .lease import LeaseLost
-from . import receipt
+from . import gpu_check, receipt
 from .util import domain_of, length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
 
 PAIR = "grid"
@@ -3544,6 +3545,32 @@ class Stalled(RuntimeError):
     """The running task gave no sign of life for the stall limit (a hung GPU call, a deadlock)."""
 
 
+def free_models(ctx, error):
+    """Drop the models of a failed task: the runtime, and the tensors its traceback still holds."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        traceback.clear_frames(error.__traceback__)
+        error = error.__cause__ or error.__context__
+    ctx._runtime.clear()
+    try:
+        ctx._gc()
+    except Exception:  # noqa: BLE001 - emptying the cache of a broken GPU raises; the check below decides
+        pass
+
+
+def gpu_fault(ctx, error="", log=print):
+    """Why the failure is the fault of this worker's GPU(s) and not of the task (gpu_check.node_fault), else None. A
+    check that fails itself says nothing about the GPU. A run on the CPU has no GPU to blame."""
+    if (getattr(ctx, "cfg", None) or {}).get("runtime", {}).get("device", "cpu") == "cpu":
+        return None
+    try:
+        return gpu_check.node_fault(error, group="copy", log=log)   # group: only for a worker with several GPUs
+    except Exception as problem:  # noqa: BLE001
+        log(f"the GPU check itself failed ({type(problem).__name__}: {problem}); this GPU stays in use")
+        return None
+
+
 class Health:
     """What a worker knows about its own GPU: the failures since its last finished task. Handed to the new process
     when a stall restarts the worker (environment variable, valid for the same process id only); without it every
@@ -3554,6 +3581,7 @@ class Health:
         self.avoid = set()             # families that failed here: other work first
         self.streak, self.families = 0, set()            # failures of any kind in a row
         self.stalls, self.stalled = 0, set()             # stalls among them
+        self.charged = None            # task the last stall was counted against, until the GPU test after the restart
 
     def failure(self, t, stall=False):
         self.avoid.add(family(t))
@@ -3579,7 +3607,8 @@ class Health:
         return None
 
     def save(self):
-        os.environ[self.ENV] = json.dumps({"pid": os.getpid(), "streak": self.streak, "stalls": self.stalls, **{
+        os.environ[self.ENV] = json.dumps({"pid": os.getpid(), "streak": self.streak, "stalls": self.stalls,
+                                            "charged": self.charged, **{
             k: [list(f) for f in getattr(self, k)] for k in ("avoid", "families", "stalled")}})
 
     @classmethod
@@ -3590,10 +3619,41 @@ class Health:
             if saved and saved["pid"] == os.getpid():
                 sets = {k: {tuple(f) for f in saved[k]} for k in ("avoid", "families", "stalled")}
                 health.streak, health.stalls = int(saved["streak"]), int(saved["stalls"])
+                health.charged = saved.get("charged")
                 health.__dict__.update(sets)
         except (ValueError, KeyError, TypeError):
             return cls()
         return health
+
+
+_signals = None    # read end of the pipe the C signal handler writes to
+
+
+def note_signals():
+    """Lets stop_asked() see a signal whose Python handler cannot run because the main thread hangs in a GPU call."""
+    global _signals
+    _signals, write = os.pipe()
+    os.set_blocking(_signals, False)
+    os.set_blocking(write, False)
+    signal.set_wakeup_fd(write, warn_on_full_buffer=False)
+
+
+def stop_asked():
+    try:
+        return _signals is not None and bool(os.read(_signals, 1))
+    except BlockingIOError:
+        return False
+
+
+def leave(code):
+    """End this process now. The normal end frees the CUDA context first, which can hang on a broken GPU and would keep
+    the GPU memory and run.sh waiting; the leases are released before."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # noqa: BLE001
+            pass
+    os._exit(code)
 
 
 def _restart_worker(health=None):
@@ -3620,7 +3680,8 @@ class StallWatch:
     (2026-12-20: an evaluation sat for 8 hours after loading its weights and stayed 'running'). After `limit`
     seconds without a sign the watch writes the stack of every thread to the worker log, records a failure of the
     task with the stack of the hung thread (after max_failures the task is STOPPED and shows that stack), gives the
-    lease back and restarts the worker process with its Health; the task is then taken again, by another GPU when one
+    lease back and restarts the worker process with its Health; the new process tests its GPU before it takes work. When
+    the GPU does not compute, the failure is not counted against the task and the worker ends instead. The task is then taken again, by another GPU when one
     is live. A model
     download is not watched here (models.download restarts a download that stops growing)."""
 
@@ -3660,10 +3721,11 @@ class StallWatch:
         while not self._stop.wait(self.tick):
             quiet = self.quiet()
             if quiet > self.limit and not self._stop.is_set():
-                self.fire(quiet)
-                return
+                if self.fire(quiet):
+                    return
 
     def fire(self, quiet):
+        """False: the task moved again while its GPU was tested, and the watch goes on."""
         self.fired = True
         frame = sys._current_frames().get(self.main)
         stack = "".join(traceback.format_stack(frame)) if frame is not None else ""
@@ -3675,11 +3737,26 @@ class StallWatch:
             faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
         except Exception:  # noqa: BLE001
             pass
+        fault = gpu_fault(self.ctx, log=self.log) if self.act is None else None   # the lease is still held and beating
+        if self._stop.is_set():      # the task ended after all while the GPU was tested
+            self.fired = False
+            return True
+        if self.act is None and self.quiet() < self.limit:
+            self.log(f"{self.t['id']} moves again; going on")
+            self.fired = False
+            return False
+        if self.act is None and stop_asked():   # Ctrl-C or TERM: a new process would not know of it and take work
+            self.log(f"stopped while {self.t['id']} hung; not counted against it")
+            self.lease.release()
+            self.leases.beat_worker("stopped")
+            leave(130)
+        counts = False
         try:
             if self.lease.check():   # this process was frozen and the task has a new owner: not a failure of the task
                 self.log(f"LOST  {self.t['id']}: another worker has it; this worker restarts")
             else:
-                count = self.leases.record_failure(self.t, Stalled(message))
+                count = self.leases.record_failure(self.t, Stalled(message), node_fault=fault)
+                counts = not fault
                 self.log(f"FAIL  {self.t['id']} ({count}/{self.leases.max_failures}): Stalled")
         except Exception as error:  # noqa: BLE001
             self.log(f"could not record the stall of {self.t['id']}: {error}")
@@ -3690,9 +3767,13 @@ class StallWatch:
             pass
         if self.act is not None:
             self.act()
-            return
+            return True
+        if fault:
+            self.log(f"NODE FAULT, stopping this worker: {fault}. Not counted against {self.t['id']}")
+            leave(gpu_check.NODE_FAULT_EXIT)
         if self.health is not None:
             self.health.failure(self.t, stall=True)
+            self.health.charged = {"pair": self.t["pair"], "id": self.t["id"]} if counts else None
         _restart_worker(self.health)
 
     def stop(self):
@@ -3731,6 +3812,19 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
     finished, skip = 0, set()
     health = Health.load()
     ctx.log = log
+    ctx.node_fault = None              # set when this worker ends because of its GPU (cli: exit code 5)
+    if leases is not None and health.stalls:   # restarted after a stall: the hung task is gone, is the GPU all right?
+        fault = gpu_fault(ctx, log=log)
+        if fault:
+            try:
+                if health.charged:
+                    leases.blame_node(health.charged, fault)
+            except OSError as problem:            # the worker ends all the same
+                log(f"could not correct the failure record of {health.charged['id']}: {problem}")
+            log(f"NODE FAULT, stopping this worker before it takes a task: {fault}")
+            ctx.node_fault = fault
+            return 0
+    health.charged = None
     refresh = 0.
     while max_tasks is None or finished < max_tasks:
         if time.monotonic() >= refresh:
@@ -3849,10 +3943,31 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
                 if lease.check():
                     log(f"LOST  {t['id']}: reassigned during GPU check")
                     continue
-            count = leases.record_failure(t, error)
+            text = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+            free_models(ctx, error)
+            if watch is not None:
+                watch.stop()              # the check has its own time limits
+            fault = gpu_fault(ctx, text, log)
+            if lease.check():             # frozen during the check: the task has a new owner
+                log(f"LOST  {t['id']}: another worker has it (not counted as a failure)")
+                if not fault:
+                    continue
+                log(f"NODE FAULT, stopping this worker: {fault}")
+                ctx.node_fault = fault
+                break
+            try:
+                count = leases.record_failure(t, error, node_fault=fault)
+            except OSError as problem:
+                if not fault:
+                    raise
+                log(f"could not record the failure of {t['id']}: {problem}")   # the worker ends all the same
+                count = leases.failure_count(t)
             log(f"FAIL  {t['id']} ({count}/{leases.max_failures}): {type(error).__name__}: {error}")
-            ctx._runtime.clear()
-            ctx._gc()
+            if fault:
+                log(f"NODE FAULT, stopping this worker: {fault}. Not counted against {t['id']}; it goes on from what "
+                    "it saved on another GPU")
+                ctx.node_fault = fault
+                break
             health.failure(t)             # other kinds of tasks first; this family is retried only when idle
             continue
         except BaseException as error:

@@ -514,6 +514,7 @@ def test_queue_exit_preserves_worker_status(tmp_path, launcher, action, worker, 
     stubs = """
 setup() { :; }
 gpu_check() { :; }
+take_gpus() { :; }
 data_guard() { :; }
 rl_guard() { :; }
 code_guard() { :; }

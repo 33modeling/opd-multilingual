@@ -133,11 +133,11 @@ def test_a_start_on_some_gpus_leaves_older_workers_on_the_others_alone(tmp_path)
     cut = lambda name: text[text.index(name):][:text[text.index(name):].index("\n}\n") + 3]  # noqa: E731
     script = f"""set -euo pipefail; REPO={Path(__file__).parents[1]}; RT={tmp_path}; WORK={tmp_path}; HOST=h; mkdir -p $WORK/logs
 log() {{ echo "$*"; }}; log_start() {{ :; }}; follow() {{ :; }}; wait_pid() {{ :; }}; stop_workers() {{ :; }}
-python_path() {{ echo true; }}; gpus() {{ echo 2; }}; running_pid() {{ cat "$1"; }}
-{cut("code_of_checkout()")}{cut("run_workers()")}
+python_path() {{ echo true; }}; gpus() {{ echo 2; }}; running_pid() {{ kill -0 "$(cat "$1")" 2>/dev/null && cat "$1"; }}
+{cut("code_of_checkout()")}{cut("good_gpus()")}{cut("worker_on()")}{text[text.index("GPU_BROKEN=5"):text.index("unfinished() {")]}
 for g in 0-1 2; do setsid bash -c 'exec -a "x --config OLD queue" sleep 60' > /dev/null 2>&1 & echo $! > $RT/worker-gpu$g.pid; done
 a=$(cat $RT/worker-gpu0-1.pid); b=$(cat $RT/worker-gpu2.pid); sleep 0.5
-PAIRS=0 run_workers NEW t
+GPUS=2 PAIRS=0 run_workers NEW t
 kill -0 $a && echo first-alive; kill -0 $b 2>/dev/null || echo second-gone; test -s $RT/worker-gpu2.code && echo code; kill $a
 """
     r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)

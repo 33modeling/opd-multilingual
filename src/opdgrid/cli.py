@@ -236,6 +236,8 @@ def main(argv=None):
                 for sig in signals:
                     signal.signal(sig, signal.SIG_IGN)
                 raise KeyboardInterrupt(f"signal {signum}")
+            from .grid import note_signals
+            note_signals()
             for sig in signals:
                 signal.signal(sig, interrupt)
             name = leases.worker
@@ -246,6 +248,10 @@ def main(argv=None):
             except KeyboardInterrupt as stopped:   # leases were released in run_queue's finally blocks
                 say(f"stopped ({stopped}); task leases released")
                 raise SystemExit(130)
+            if ctx.node_fault:
+                from .gpu_check import NODE_FAULT_EXIT
+                from .grid import leave
+                leave(NODE_FAULT_EXIT)
         elif args.action == "retry-failed":
             print(f"cleared {leases.clear_failures()} failure record(s)")
         elif args.action == "restart-failed":

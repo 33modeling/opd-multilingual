@@ -74,7 +74,10 @@ bash scripts/h100/run.sh status   # done / running / ready / waiting / failed pe
     huggingface.co.
   - The data needs no network: `data/processed/processed.json` is in git and checked against its manifest hash.
   - The CPU tests run before anything else.
-- **GPU check**: a bf16 matmul on every GPU. `GPUS=0,1` limits the GPUs used.
+- **GPU check**: before any task, every GPU does a calculation under a time limit (`gpu_check.py`). A GPU that is broken
+  or held by another program gets no worker; with no good GPU `run.sh` ends with exit code 5. A worker whose task
+  fails tests its GPU too: a GPU fault is not counted against the task, and that worker ends. `GPUS=0,1` limits the
+  GPUs used.
 - **Smoke (once)**: `configs/h100-smoke.json` runs real models and data with 4 units (gsm8k, algebra, mbpp,
   kc-leetcode), 16 items, 4 updates, a 16-item evaluation and loose gates. It goes through every task kind and both
   model pairs, and prints the peak GPU memory and the time per block. Its outputs are not results. `SKIP_SMOKE=1`

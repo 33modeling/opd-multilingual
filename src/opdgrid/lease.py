@@ -7,7 +7,7 @@ removes it and may take the task (the task then resumes from its latest.pt where
 
 Failures: runs/.failures/<key>.json counts the exceptions of a task. After `max_failures` the task is skipped by
 every worker (STOPPED) until it may be tried again: every start of run.sh does that by itself, within the limits of
-Leases.restart_failures. `opdgrid queue retry-failed` deletes every record.
+Leases.restart_failures. A failure caused by a broken GPU is recorded but not counted (record_failure). `opdgrid queue retry-failed` deletes every record.
 """
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ import threading
 import time
 import traceback
 import uuid
+
+from .gpu_check import counted
 
 
 def key_of(t):
@@ -205,7 +207,9 @@ class Leases:
         except (OSError, ValueError):
             return False
 
-    def record_failure(self, t, error):
+    def record_failure(self, t, error, node_fault=None):
+        """node_fault: why the GPU check blames this node (gpu_check.node_fault). Such a failure is kept in the record
+        but does not count against the task until it has met faults on 3 different hosts (gpu_check.counted)."""
         path = self.failure_path(t)
         text = "".join(traceback.format_exception(type(error), error, error.__traceback__))
         try:
@@ -214,13 +218,35 @@ class Leases:
             old = {}
         if old.get("code") and getattr(self, "code", None) and self._older(old["code"]):
             old = {}   # failures and restarts of older code do not count against this code
-        count, resets = int(old.get("count", 0)) + 1, int(old.get("resets", 0))
+        own, resets = int(old.get("task_failures", old.get("count", 0))), int(old.get("resets", 0))
+        return self._write_failure(path, {"task": t["id"], "pair": t["pair"], "worker": self.worker,
+                                          "code": getattr(self, "code", None), "resets": resets,
+                                          "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "error": text[-4000:],
+                                          "task_failures": own + (not node_fault),
+                                          "node_faults": old.get("node_faults", [])}, node_fault)
+
+    def _write_failure(self, path, rec, node_fault):
+        """count = failures of the task itself + the node faults that count; returns it."""
+        rec["node_fault"] = node_fault   # of the last failure
+        if node_fault:
+            rec["node_faults"] = [*rec["node_faults"], {"worker": self.worker, "time": rec["time"],
+                                                        "node_fault": str(node_fault)[:600]}]
+        rec["count"] = rec["task_failures"] + len(counted(rec["node_faults"]))
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps({"task": t["id"], "pair": t["pair"], "count": count, "worker": self.worker,
-                                   "code": getattr(self, "code", None), "resets": resets,
-                                   "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "error": text[-4000:]}, indent=1))
+        tmp.write_text(json.dumps(rec, indent=1))
         os.replace(tmp, path)
-        return count
+        return rec["count"]
+
+    def blame_node(self, t, node_fault):
+        """The failure this worker has just counted against the task turned out to be a fault of its GPU."""
+        path = self.failure_path(t)
+        try:
+            rec = json.loads(path.read_text())
+        except (OSError, ValueError):   # already cleared by a start of run.sh
+            return 0
+        own = int(rec.get("task_failures", rec.get("count", 0)))
+        rec.update(task_failures=max(0, own - 1), node_faults=rec.get("node_faults", []))
+        return self._write_failure(path, rec, node_fault)
 
     def _stopped(self):
         for path in sorted(self.failures.glob("*.json")):
@@ -243,7 +269,7 @@ class Leases:
             if int(rec.get("resets", 0)) >= max_resets:
                 out["kept"] += 1
                 continue
-            rec.update(count=0, resets=int(rec.get("resets", 0)) + 1, reset_time=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+            rec.update(count=0, task_failures=0, node_faults=[], resets=int(rec.get("resets", 0)) + 1, reset_time=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
             tmp = path.with_suffix(f".{os.getpid()}.tmp")
             tmp.write_text(json.dumps(rec, indent=1))
             os.replace(tmp, path)

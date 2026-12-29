@@ -20,6 +20,9 @@ import json
 from pathlib import Path
 import shutil
 import time
+import traceback
+
+from opdgrid import gpu_check
 
 from . import gates as G
 from .data import Dataset
@@ -599,12 +602,40 @@ def next_task(ctx, tasks, leases=None, skip=()):
     return None
 
 
+def free_models(ctx, error):
+    """Drop the models of a failed task: the runtime, and the tensors its traceback still holds."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        traceback.clear_frames(error.__traceback__)
+        error = error.__cause__ or error.__context__
+    ctx._runtime.clear()
+    try:
+        ctx._gc()
+    except Exception:  # noqa: BLE001 - emptying the cache of a broken GPU raises; the check below decides
+        pass
+
+
+def gpu_fault(ctx, error="", log=print):
+    """Why the failure is the fault of this worker's GPU(s) and not of the task (gpu_check.node_fault), else None. A
+    check that fails itself says nothing about the GPU. A run on the CPU has no GPU to blame."""
+    if (getattr(ctx, "cfg", None) or {}).get("runtime", {}).get("device", "cpu") == "cpu":
+        return None
+    try:
+        return gpu_check.node_fault(error, group=True, log=log)   # group: only for a worker with several GPUs
+    except Exception as problem:  # noqa: BLE001
+        log(f"the GPU check itself failed ({type(problem).__name__}: {problem}); this GPU stays in use")
+        return None
+
+
 def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wait=False, poll=60.,
               max_streak=3):
     """Run ready tasks until none is left. With `leases` (several workers on one runs/ directory) a task is taken
     only under its lease, a failing task is recorded and retried up to the failure limit, and with `wait` the
     worker sleeps while other workers hold tasks that may unlock more work. A worker stops after `max_streak`
-    failures in a row (a broken environment would otherwise mark every task failed)."""
+    failures in a row (a broken environment would otherwise mark every task failed), and after one when its GPU
+    no longer computes (ctx.node_fault; not counted against the task)."""
+    ctx.node_fault = None
     finished, streak, skip = 0, 0, set()
     while max_tasks is None or finished < max_tasks:
         if stop_file and Path(stop_file).exists():
@@ -644,10 +675,16 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
         except Exception as error:  # noqa: BLE001 - recorded, then the worker moves on
             if leases is None:
                 raise
-            count = leases.record_failure(t, error)
+            text = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+            free_models(ctx, error)
+            fault = gpu_fault(ctx, text, log)
+            count = leases.record_failure(t, error, node_fault=fault)
             log(f"FAIL  {t['pair']}/{t['id']} ({count}/{leases.max_failures}): {type(error).__name__}: {error}")
-            ctx._runtime.clear()
-            ctx._gc()
+            if fault:
+                log(f"NODE FAULT, stopping this worker: {fault}. Not counted against {t['id']}; it goes on from what "
+                    "it saved on another GPU")
+                ctx.node_fault = fault
+                break
             streak += 1
             if streak >= max_streak:
                 log(f"stopping this worker: {streak} failures in a row (details: runs/.failures/)")

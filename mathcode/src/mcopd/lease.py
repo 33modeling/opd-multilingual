@@ -19,6 +19,8 @@ import threading
 import time
 import traceback
 
+from .gpu_check import counted
+
 
 def key_of(t):
     return f"{t['pair']}__{t['id'].replace('/', '~')}"
@@ -123,12 +125,23 @@ class Leases:
     def failed(self, t):
         return self.failure_count(t) >= self.max_failures
 
-    def record_failure(self, t, error):
+    def record_failure(self, t, error, node_fault=None):
+        """node_fault: why the GPU check blames this node (gpu_check.node_fault). Such a failure is kept in the record
+        but does not count against the task until it has met faults on 3 different hosts (gpu_check.counted)."""
         path = self.failure_path(t)
-        count = self.failure_count(t) + 1
+        try:
+            old = json.loads(path.read_text())
+        except (OSError, ValueError):
+            old = {}
+        own = int(old.get("task_failures", old.get("count", 0))) + (not node_fault)
+        faults = old.get("node_faults", [])
+        if node_fault:
+            faults = [*faults, {"worker": self.worker, "node_fault": str(node_fault)[:600]}]
+        count = own + len(counted(faults))
         text = "".join(traceback.format_exception(type(error), error, error.__traceback__))
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps({"task": t["id"], "pair": t["pair"], "count": count, "worker": self.worker,
+                                   "task_failures": own, "node_faults": faults, "node_fault": node_fault,
                                    "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "error": text[-4000:]}, indent=1))
         os.replace(tmp, path)
         return count

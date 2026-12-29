@@ -45,7 +45,8 @@
 # the plain commands above run, show and analyse it; the finished v3 runs are its controls. Models are checked before any GPU work.
 # Workers: GPU pairs for the 2-GPU tasks (large student + 30B-A3B teacher) and single-GPU workers on the rest.
 # PAIRS (default 1 per node) = how many GPU pairs; a pair worker takes 2-GPU tasks first and single tasks when none
-# is ready. Storage: code here, everything else under $OPD_WORK (default /group-volume/<cluster user>/opd-grid).
+# is ready. Every GPU is tested first; a broken one gets no worker (src/opdgrid/gpu_check.py), and a node without a
+# good GPU takes no task (exit code 5). Storage: code here, everything else under $OPD_WORK (default /group-volume/<cluster user>/opd-grid).
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$REPO"
@@ -286,7 +287,24 @@ gpus() {
     "$(python_path)" "$REPO/scripts/h100/gpu_check.py" --list
     return $?
   fi
-  nvidia-smi --query-gpu=index --format=csv,noheader | tr '\n' ' '
+  # does not hang or fail when nvidia-smi does (one lost GPU can cause that)
+  "$(python_path)" -m opdgrid.gpu_check --list || true
+}
+
+good_gpus() {   # <ids>: those that really compute and are free now (src/opdgrid/gpu_check.py); names the broken ones
+  local out rc=0
+  out=$("$(python_path)" -m opdgrid.gpu_check --idle --ids "$*") || rc=$?
+  case "$rc:$out" in
+    4:) ;;                              # none
+    [03]:?*) echo "${out//,/ }" ;;
+    *) log "the GPU check itself failed (exit $rc); using GPU $*" >&2; echo "$*" ;;   # says nothing about the GPUs
+  esac
+}
+
+pair_ok() {   # <a,b>: a 2-GPU task moves tensors between the two, so they must work together too
+  local rc=0
+  "$(python_path)" -m opdgrid.gpu_check --group copy --ids "$1" >/dev/null || rc=$?
+  [ "$rc" != 3 ] && [ "$rc" != 4 ]      # any other code: the check itself failed
 }
 
 # Background download on each node: the handoff teacher (30B-A3B, needed by the first tasks) first, then smallest
@@ -384,13 +402,28 @@ stop_workers() {
   exit 130
 }
 
-# The first 2*PAIRS GPUs form pair workers, the rest single workers. Raw log lines on screen with a [gpu..] prefix and
-# in $WORK/logs/<name>-<host>-gpu<ids>.log.
-run_workers() {
-  local config=$1 name=$2 py all pairs=${PAIRS:-1} k=0 ids pid pidf logf free g
-  py=$(python_path)
-  read -r -a all <<< "$(gpus)"
+worker_on() {   # <ids>: pid of a running worker that uses one of these GPUs
+  local pidf g
+  for pidf in "$RT"/worker-gpu*.pid; do
+    g=${pidf##*/worker-gpu}; g=${g%.pid}
+    for g in ${g//-/ }; do
+      case ",$1," in *",$g,"*) running_pid "$pidf" "queue worker" && return 0 ;; esac
+    done
+  done
+  return 1
+}
+
+# Decides which GPUs get a worker, before any task is taken: SETS = one entry per new worker ("0,1" = a pair).
+# Broken GPUs are left out first, then the first 2*PAIRS good GPUs form pair workers and the rest single workers (with an
+# odd number left the last one is a single worker). No good GPU and no running worker: exit code 5.
+GPU_BROKEN=5   # the same number when a worker ends because of its GPU
+SETS=()
+TAKEN=         # the config the present SETS were made for
+take_gpus() {
+  local config=$1 all pairs=${PAIRS:-1} k=0 ids pid pidf logf free g failed=0
+  read -r -a all <<< "$(gpus | tr '\n' ' ')"
   PIDS=()
+  SETS=()
   trap stop_workers INT TERM
   # workers of an earlier start (its terminal was closed) keep their GPUs: they are followed, not started twice
   for pidf in "$RT"/worker-gpu*.pid; do
@@ -398,7 +431,7 @@ run_workers() {
     ids=${pidf##*/worker-gpu}; ids=${ids%.pid}
     free=()
     for g in "${all[@]}"; do case "-$ids-" in *"-$g-"*) ;; *) free+=("$g") ;; esac; done
-    [ ${#free[@]} -lt ${#all[@]} ] || continue   # not on the GPUs of this start (GPUS=...): left alone
+    [ -z "${GPUS:-}" ] || [ ${#free[@]} -lt ${#all[@]} ] || continue   # not on the GPUs of this start (GPUS=...): left alone
     if stop_older "$pid" "$config" "GPU $ids: worker" "${pidf%.pid}.code"; then continue; fi
     all=("${free[@]}")
     case "$ids" in *-*) pairs=$((pairs - 1)) ;; esac
@@ -408,11 +441,40 @@ run_workers() {
     log "GPU $ids: worker $pid of an earlier start is still running; following it"
     if [ -n "$logf" ]; then log_start "$logf"; follow "$logf" "$pid" "gpu$ids"; fi
   done
+  if [ ${#all[@]} -gt 0 ]; then
+    log "checking GPU ${all[*]}"
+    read -r -a all <<< "$(good_gpus "${all[@]}")"
+  fi
+  if [ ${#all[@]} -eq 0 ] && [ ${#PIDS[@]} -eq 0 ]; then
+    log "NODE BROKEN: no GPU of $HOST passed the check; no task was started. Use another node."
+    trap - INT TERM
+    return $GPU_BROKEN
+  fi
   while [ $k -lt ${#all[@]} ]; do
     if [ $pairs -gt 0 ] && [ $((k + 1)) -lt ${#all[@]} ]; then
-      ids="${all[$k]},${all[$((k + 1))]}"; k=$((k + 2)); pairs=$((pairs - 1))
-    else
-      ids="${all[$k]}"; k=$((k + 1))
+      ids="${all[$k]},${all[$((k + 1))]}"
+      if pair_ok "$ids"; then SETS+=("$ids"); k=$((k + 2)); pairs=$((pairs - 1)); continue; fi
+      log "GPU $ids do not work together; no 2-GPU worker on them"
+      failed=$((failed + 1))
+      if [ $failed -ge 3 ]; then log "no 2-GPU worker on this node"; pairs=0; fi
+    fi
+    SETS+=("${all[$k]}"); k=$((k + 1))
+  done
+  TAKEN=$config
+}
+
+# Starts one worker per entry of SETS. Raw log lines on screen with a [gpu..] prefix and in
+# $WORK/logs/<name>-<host>-gpu<ids>.log.
+run_workers() {
+  local config=$1 name=$2 py ids pid logf
+  py=$(python_path)
+  if [ "$TAKEN" != "$config" ]; then take_gpus "$config" || return $?; fi
+  TAKEN=
+  for ids in "${SETS[@]}"; do
+    if pid=$(worker_on "$ids"); then   # another run.sh of this node started it while this one tested the GPUs
+      log "GPU $ids: worker $pid of another start is running there; following it"
+      PIDS+=("$pid"); FOLLOWED+=("$pid")
+      continue
     fi
     logf=$WORK/logs/$name-$HOST-gpu${ids/,/-}.log
     log_start "$logf"
@@ -438,6 +500,7 @@ run_workers() {
   local rc=0
   for pid in "${PIDS[@]}"; do wait_pid "$pid" || rc=$?; done
   trap - INT TERM
+  [ $rc != $GPU_BROKEN ] || log "a GPU of $HOST broke during the run (NODE FAULT above); its task goes on elsewhere"
   return $rc
 }
 
@@ -631,6 +694,8 @@ case "$ACTION" in
     if [ "$ACTION" = smoke ] || [ "${SMOKE:-0}" = 1 ]; then smoke; fi
     [ "$ACTION" = smoke ] && exit 0
     log "real queue including v18 (config $CONFIG)"
+    # before anything else touches the queue: a node without a good GPU must not use up a restart of STOPPED tasks
+    take_gpus "$CONFIG" || exit $?
     queue_cmd "$CONFIG" restart-failed || log "could not restart the STOPPED tasks"
     rescore_start
     worker_rc=0

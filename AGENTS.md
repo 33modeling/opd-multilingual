@@ -295,8 +295,10 @@ in section 6.
 | What happens | What the queue does | Log line |
 |---|---|---|
 | a task fails once | another live worker on other GPUs takes it, if one is large enough; this worker takes it again only after it has finished a task or when no other can. The second failure makes it STOPPED | `FAIL` |
+| a GPU is broken when `run.sh` starts, or another program holds its memory | every GPU is tested with a calculation under a time limit before any task is taken; that GPU gets no worker, and the pair worker is made of good GPUs that also work together. No good GPU: no task is taken, exit code 5 | `BROKEN GPU ...`, `NODE BROKEN: ...` |
+| a GPU breaks during a task | after an error or a hang the worker tests its GPU. If the GPU is at fault, the failure is recorded with `node_fault` and not counted against the task (faults on 3 different hosts count), and the worker ends with exit code 5; the task goes on elsewhere from what it saved | `NODE FAULT, stopping this worker: ...` |
 | a node dies | its tasks are taken over after 15 minutes without a lease heartbeat | - |
-| a task hangs (2 hours without a sign of life; `queue.stall_minutes`) | the worker writes the stacks to its log, records one failure and restarts itself; the task continues from what it saved | `FAIL`, stacks |
+| a task hangs (2 hours without a sign of life; `queue.stall_minutes`) | the worker writes the stacks to its log, records one failure and restarts itself, then tests its GPU before it takes work; the task continues from what it saved | `FAIL`, stacks |
 | a GPU looks bad: 3 failures in a row in 3 different kinds of task, or stalls in a row in 2 kinds (3 when all are one kind) | its worker stops | `stopping this worker: ...` |
 | under 30 GB free disk | it waits and tries again every 60 s; not a failure | `WAIT` |
 | a node was frozen for over 15 minutes and another node took its task | it notices before it writes, leaves the other node's result alone and takes the next task; not a failure | `LOST` |
@@ -313,6 +315,7 @@ in section 6.
 | attention: `hung? no progress record for over 30 min` | task is probably stuck | read the last lines of that node's worker log and report; do not kill the worker (section 5.1) |
 | nodes: `silent >30 min (names)` | that node's workers are gone; other workers take over its tasks (section 5.1) | if it is this node, apply the start rule of section 5; otherwise report the node names |
 | nodes: `idle (names)` while tasks are left | live workers found nothing they can take | `status --full` shows the reason per worker; report it |
+| `run.sh` or a worker log: `BROKEN GPU ...`, `NODE BROKEN: ...`, `NODE FAULT ...` | hardware of that node (section 5.1); no task is lost | report the node and the exact line; do not start `run.sh` there again before it is repaired |
 | `STOP REQUESTED` | a stop was asked for; workers end after their current task | nothing; do not start `run.sh` (it would delete the request) |
 | box: `no node is working · start: ...` | no worker anywhere, tasks left | apply the start rule of section 5 on this node; report other nodes to the human |
 | `2-GPU tasks left but no 2-GPU worker`, or `--full`: `need 2 GPUs but no live worker has 2` | remaining tasks need a GPU pair | report; nodes must be started with `PAIRS=1` (the default) |
@@ -486,7 +489,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | Part | Files | Tests |
 |---|---|---|
 | commands | `scripts/run.sh`, `scripts/grid/run.sh`, `src/opdgrid/cli.py` | `tests_grid/test_grid.py` |
-| queue, broken GPU, hangs, leases | `src/opdgrid/grid.py` (`_run_queue`, `next_task`, `failed_here`, `Health`), `lease.py` | `tests_grid/test_grid.py` (`-k "stall or broken or worker"`) |
+| queue, broken GPU, hangs, leases | `src/opdgrid/grid.py` (`_run_queue`, `next_task`, `failed_here`, `Health`), `lease.py`, `gpu_check.py` (the same file in every cluster project and in `mathcode/src/mcopd/`; change all together) | `tests_grid/test_gpu_faults.py`, `tests_grid/test_grid.py` (`-k "stall or broken or worker"`) |
 | status screen | `src/opdgrid/status.py`, `status_box.py` | `tests_grid/test_grid.py` (`-k status`), `tests/test_statusbox.py` |
 | save and continue | `src/opdgrid/resume.py`, `train.py` | `tests_grid/test_resume.py` |
 | model downloads | `src/opdgrid/models.py` | `tests_grid/test_grid.py` (`-k download`) |

@@ -69,6 +69,36 @@ def test_failing_task_does_not_stop_worker(tiny, tmp_path, monkeypatch):
     assert not any((ctx.runs / ".leases").iterdir())
 
 
+def test_broken_gpu_ends_the_worker_and_is_not_counted(tiny, tmp_path, monkeypatch):
+    from mcopd import experiment
+    from mcopd.lease import Leases
+    make_dataset(tmp_path / "data" / "p.json")
+    cfg = experiment.load_config(overrides=smoke_overrides(tiny, tmp_path / "data" / "p.json"))
+    ctx = experiment.Context(cfg, root=tmp_path)
+    ctx.cfg["runtime"]["device"] = "auto"
+    ran, seen, lines = [], [], []
+
+    def broken(ctx, t):
+        ran.append(t)
+        raise RuntimeError("CUDA error: no kernel image")
+
+    def node_fault(error, **limits):
+        seen.append(error)
+        return "GPU 0: no answer in 180 s"
+
+    monkeypatch.setattr(experiment, "execute", broken)
+    monkeypatch.setattr(experiment.gpu_check, "node_fault", node_fault)
+    leases = Leases(ctx.runs, worker="n:gpu0:pid1", max_failures=2)
+    experiment.run_queue(ctx, leases=leases, log=lines.append)
+    assert len(ran) == 1 and "no kernel image" in seen[0] and ctx.node_fault
+    record, = leases.failed_list()
+    assert record["count"] == 0 and record["node_fault"] == "GPU 0: no answer in 180 s"
+    assert not any((ctx.runs / ".leases").iterdir()) and any("NODE FAULT" in x for x in lines)
+    monkeypatch.setattr(experiment.gpu_check, "node_fault", lambda error, **limits: None)
+    experiment.run_queue(ctx, leases=leases, log=lines.append)       # the GPU is fine: counted, stops after 3 in a row
+    assert len(ran) == 4 and not ctx.node_fault and leases.failed(ran[0])
+
+
 def _worker(cfg, root, name, queue):
     from mcopd import experiment
     from mcopd.lease import Leases

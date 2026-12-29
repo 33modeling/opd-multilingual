@@ -189,26 +189,26 @@ setup() {
 
 gpus() {
   if [ -n "${GPUS:-}" ]; then echo "$GPUS" | tr ',' ' '; return; fi
-  nvidia-smi --query-gpu=index --format=csv,noheader | tr '\n' ' '
+  # does not hang or fail when nvidia-smi does (one lost GPU can cause that)
+  "$(python_path)" -m mcopd.gpu_check --list || true
 }
 
+# Tests every GPU with a calculation under a time limit before a task is taken. Broken GPUs, and GPUs another program
+# holds, get no worker; the others go on. No good GPU: exit code 5.
+GPU_BROKEN=5
+GOOD_GPUS=
 gpu_check() {
-  local py=$1 g
-  for g in $(gpus); do
-    CUDA_VISIBLE_DEVICES=$g "$py" - <<'PY' || { echo "GPU $g failed the check; set GPUS= to skip it" >&2; exit 1; }
-import os, time, torch
-assert torch.cuda.is_available(), "no CUDA"
-x = torch.randn(4096, 4096, device="cuda", dtype=torch.bfloat16)
-t = time.time()
-for _ in range(20):
-    y = x @ x
-torch.cuda.synchronize()
-assert torch.isfinite(y.float()).all()
-free, total = torch.cuda.mem_get_info()
-print(f"gpu {os.environ['CUDA_VISIBLE_DEVICES']}: {torch.cuda.get_device_name()} ok, {free/2**30:.0f}/{total/2**30:.0f} GB free, "
-      f"{20*2*4096**3/(time.time()-t)/1e12:.0f} TFLOP/s bf16")
-PY
-  done
+  local py=$1 ids out= rc=0
+  ids=$(gpus | tr '\n' ' ')
+  if [ -z "${ids// /}" ]; then rc=4; else
+    log "checking GPU $ids"
+    out=$("$py" -m mcopd.gpu_check --idle --ids "$ids") || rc=$?
+  fi
+  case "$rc:$out" in
+    4:) log "NODE BROKEN: no GPU of $HOST passed the check; no task was started. Use another node." >&2; exit $GPU_BROKEN ;;
+    [03]:?*) GOOD_GPUS=${out//,/ } ;;
+    *) log "the GPU check itself failed (exit $rc); using GPU $ids" >&2; GOOD_GPUS=$ids ;;   # says nothing about them
+  esac
 }
 
 PIDS=()
@@ -268,7 +268,7 @@ run_workers() {
   py=$(python_path)
   PIDS=()
   trap stop_workers INT TERM
-  for g in $(gpus); do
+  for g in $GOOD_GPUS; do
     for k in $(seq 1 "$per"); do
       local logf=$WORK/logs/$name-$HOST-gpu$g.$k.log
       ( CUDA_VISIBLE_DEVICES=$g exec nice -n 5 "$py" -m mcopd --config "$config" queue worker --wait \

@@ -24,6 +24,8 @@ import textwrap
 import time
 from .lease import Leases
 
+from . import gpu_check
+
 COLOR = False   # set by the CLI only when stdout is a terminal (never in logs, pipes or tests)
 STYLE = {"done": "34", "ok": "32", "run": "1;32", "bad": "1;31", "warn": "33", "dim": "2", "head": "1", "info": "36"}
 STATES = ("done", "running", "ready", "retrying", "waiting", "person")
@@ -290,9 +292,16 @@ def short_host(name):
 def gpu_rows():
     """[(index, util %, MiB used)] from nvidia-smi, or None."""
     try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=index,utilization.gpu,memory.used",
-                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=20).stdout
-    except (OSError, subprocess.SubprocessError):
+        p = subprocess.Popen(["nvidia-smi", "--query-gpu=index,utilization.gpu,memory.used",
+                              "--format=csv,noheader,nounits"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+    except OSError:
+        return None
+    try:
+        out = p.communicate(timeout=20)[0]
+    except subprocess.TimeoutExpired:   # subprocess.run would wait for good when a lost GPU makes it unkillable
+        gpu_check._kill(p)
+        p.stdout.close()
         return None
     rows = []
     for line in out.splitlines():
@@ -435,7 +444,8 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
                 r["host"] = short_host(h.get("worker"))
             elif f is not None:
                 lines = [x.strip() for x in str(f.get("error", "")).splitlines() if x.strip()]
-                again = f"restarted {f['resets']} of 2 times under this code" if f.get("resets") and not f.get("count") \
+                again = f"its GPU broke, not counted ({f.get('count')} of {max_failures} failures)" if f.get("node_fault") \
+                    else f"restarted {f['resets']} of 2 times under this code" if f.get("resets") and not f.get("count") \
                     else f"failed {f.get('count')} of {Leases.failure_limit(f, max_failures)} so far"
                 r["state"], r["why"] = "retrying", (f"{again} · last error: "
                                                      f"{lines[-1][:200] if lines else '?'}")
