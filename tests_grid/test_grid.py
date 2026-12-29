@@ -4247,11 +4247,16 @@ def test_v14_gpu_budget_reads_the_source_run_and_the_unit_stops_at_it(tmp_path):
             pass
 
     real = (train.start_adapter, train.save_adapter)
-    train.start_adapter, train.save_adapter = (lambda *a, **k: None), (lambda *a, **k: "0" * 64)
+    def save_adapter(path, *args):
+        path.write_bytes(b"fixture")
+        return train.sha256_file(path)
+
+    train.start_adapter, train.save_adapter = (lambda *a, **k: None), save_adapter
     try:
         plan = {"kind": "rl", "lr": 1e-4, "steps": [{}] * 20, "rollout": {"samples": 4}, "rollout_budget": None,
                 "gpu_budget": {**got, "gpus": 1}}
         c = Fake(plan, tmp_path / "a", 7.0).run()        # 7, 14, 21, 28, 35 >= 30: five updates
+        assert c["adapter_bytes"] == len(b"fixture")
         assert c["updates"] == 5 and c["gpu_budget"] == {"source": src, "target_gpu_seconds": 30.0,
                                                          "spent_gpu_seconds": 35.0, "reached": True, "capped": False}
         c = Fake(dict(plan, steps=[{}] * 3), tmp_path / "b", 7.0).run()   # every step used before the target
