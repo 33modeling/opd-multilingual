@@ -12,12 +12,13 @@ import os
 from pathlib import Path
 import time
 
+from . import h100_ops
 from .util import sha256_json
 
 
 def save_seconds():
     """Least time between two saves (one hour; a stop signal saves at once)."""
-    return float(os.environ.get("OPDGRID_SAVE_SECONDS", "3600"))
+    return h100_ops.interval(float(os.environ.get("OPDGRID_SAVE_SECONDS", "3600")))
 
 
 def read_lines(path):

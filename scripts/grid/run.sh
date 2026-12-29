@@ -73,6 +73,7 @@ case "$WORK" in
   *) [ "${OPD_ALLOW_ANY_WORK:-0}" = 1 ] || { echo "refusing OPD_WORK=$WORK: outputs must live under $GV" >&2; exit 2; } ;;
 esac
 OLD_WORK=$GV/$OPD_USER/opd-multilingual-acl2027
+export OPDGRID_OPS_WORK="$WORK"
 HOST=$(hostname -s)
 RT=$WORK/runtime/$(id -un)/$HOST
 mkdir -p "$WORK/runs-grid" "$WORK/smoke-runs-grid" "$WORK/logs" "$WORK/assets" "$WORK/hf" "$WORK/pylib" "$RT/home" "$RT/tmp" "$RT/cache"

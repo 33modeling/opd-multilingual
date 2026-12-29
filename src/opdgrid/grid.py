@@ -67,6 +67,7 @@ import time
 import traceback
 
 from .data import Dataset
+from . import h100_ops
 from .lease import LeaseLost
 from . import receipt
 from .util import domain_of, length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
@@ -133,6 +134,8 @@ class Context:
 
     def report(self, **info):
         self.sign = time.time()
+        if getattr(self, "monitor", None) and "done" in info:
+            self.monitor.progress(info["done"], info.get("total"), stage=info.get("stage", "sampling"))
         if self.progress is not None:
             try:
                 write_json(self.progress, {**info, "time": time.time()})
@@ -3424,8 +3427,12 @@ def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
                 have[n] = models.ready(n) is not None
         return not all(have[n] for n in names)
 
-    best = {}
-    for t in tasks:
+    best, candidates = {}, []
+    balance = getattr(ctx, "balance", False)
+    window_end = None
+    for index, t in enumerate(tasks):
+        if window_end is not None and (index >= window_end or candidates[0]["block"] != t["block"]):
+            break
         if t["gpus"] > gpus or ctx.done(t) or (t["pair"], t["id"]) in skip:
             continue
         if leases is not None and (leases.failed(t) or leases.held(t)):
@@ -3433,8 +3440,22 @@ def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
         if all(ctx.complete(d) is not None for d in t["deps"]):
             rank = (family(t) in avoid, missing(t), t["gpus"] != gpus)
             if rank == (False, False, False):
-                return t
+                if not balance:
+                    return t
+                # Bound network metadata reads and never jump ahead of an earlier block.
+                if not candidates:
+                    window_end = index + 32
+                candidates.append(t)
+                if len(candidates) >= 8:
+                    break
             best.setdefault(rank, t)
+    if candidates:
+        def remaining(task):
+            progress = h100_ops.read(ctx.dir(task) / "progress.json")
+            done = h100_ops._num(progress.get("done"), 0)
+            total = h100_ops._num(progress.get("total"))
+            return task["hours"] * (1 - min(1, done / total) if total else 1)
+        return max(candidates, key=remaining)
     return best[min(best)] if best else None
 
 
@@ -3716,7 +3737,10 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         if dropped:
             log(f"{dropped} STOPPED task(s) of older code can be tried again")
         tasks = build_queue(ctx)
-        others = failed_here(tasks, leases) if leases is not None and health.streak else set()
+        workers = leases.workers() if leases is not None and os.getenv("OPDGRID_OPS_WORK") else []
+        ctx.balance = any(w.get("worker") != leases.worker and w.get("state") != "stopped"
+                          and time.time() - float(w.get("time", 0)) <= 90 for w in workers)
+        others = failed_here(tasks, leases) if leases is not None and (health.streak or ctx.balance) else set()
         t = next_task(ctx, tasks, leases, skip | others, gpus=gpus, avoid=health.avoid)
         if leases is not None and t is None:
             leases.beat_worker("idle", gpus=gpus, reason=idle_reason(ctx, tasks, leases, gpus, others))
@@ -3761,6 +3785,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         if leases is not None:
             leases.beat_worker("running", gpus=gpus, task=t["id"])
         ctx.lease = lease
+        ctx.monitor = None
         watch = None
         if lease is not None:
             limit = float(ctx.cfg.get("queue", {}).get("stall_minutes", 120)) * 60
@@ -3768,21 +3793,35 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
                 watch = StallWatch(ctx, t, lease, leases, log=log, limit=limit, health=health)
         try:
             ctx._scanning = False
+            work = os.getenv("OPDGRID_OPS_WORK")
+            if work and ctx.runs.name == "runs-grid":
+                ctx.monitor = h100_ops.Run(work, "opd-multilingual", t["id"], t["gpus"],
+                                           config=(ctx.cfg, t), estimated_seconds=t["hours"] * 3600)
             execute(ctx, t)
+            if ctx.monitor:
+                ctx.monitor.finish()
         except LowDisk as error:
+            if ctx.monitor:
+                ctx.monitor.finish("stopped", error)
             log(f"WAIT  {error}; retrying in {poll:.0f} s (not counted as a failure)")
             time.sleep(poll)
             continue
         except ModelWait as error:
+            if ctx.monitor:
+                ctx.monitor.finish("skipped", error)
             # another node is downloading this model, or the download failed for now: run other work meanwhile
             log(f"WAIT  {t['id']}: {error} (not counted as a failure; other tasks first)")
             skip.add((t["pair"], t["id"]))
             health.avoid.add(family(t))
             continue
         except LeaseLost as error:
+            if ctx.monitor:
+                ctx.monitor.finish("lost", error)
             log(f"LOST  {error} (not counted as a failure)")
             continue
         except Exception as error:  # noqa: BLE001 - recorded, then the worker moves on
+            if ctx.monitor:
+                ctx.monitor.finish("failed", error)
             if isinstance(error, OSError) and error.errno in STORAGE_ERRORS:
                 if leases is None:
                     raise
@@ -3797,7 +3836,12 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             ctx._gc()
             health.failure(t)             # other kinds of tasks first; this family is retried only when idle
             continue
+        except BaseException as error:
+            if ctx.monitor:
+                ctx.monitor.finish("stopped", error)
+            raise
         finally:
+            ctx.monitor = None
             if watch is not None:
                 watch.stop()
             if lease is not None:
@@ -3845,6 +3889,10 @@ def status(ctx, leases=None, *, now=None, log_dir=None):
     """The status task model (opdgrid.status.task_model): one record per task, workers, speeds, time left."""
     from .status import task_model
     model = task_model(ctx, leases, now=now, log_dir=log_dir)
+    work = os.getenv("OPDGRID_OPS_WORK")
+    if work and ctx.runs.name == "runs-grid":
+        from .ops_audit import publish
+        publish(work, ctx, model["records"])
     model["ctx"] = ctx
     return model
 
@@ -4253,8 +4301,10 @@ def run_train(ctx, t, out):
                           gpus=t["gpus"], lora=p.get("lora"), frozen=p.get("frozen"),
                           thinking=p.get("thinking", False), **extra)
     lease = getattr(ctx, "lease", None)   # a run whose lease was taken over stops before writing COMPLETE.json
-    return Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier, lease=lease,
-                guard=(lambda: lease.check() or (out / "COMPLETE.json").exists()) if lease is not None else None).run()
+    unit = Unit(runtime, ctx.dataset, plan, out, executor=ctx.executor, identifier=ctx.identifier, lease=lease,
+                guard=(lambda: lease.check() or (out / "COMPLETE.json").exists()) if lease is not None else None)
+    unit.monitor = getattr(ctx, "monitor", None)
+    return unit.run()
 
 
 def curve_points(complete):
@@ -4339,6 +4389,8 @@ def run_curve(ctx, t, out):
             result[str(k)]["language"] = rows_language(out / f"{name}.rows.jsonl.gz")
         if p.get("thinking"):   # design v11: share of responses whose thinking ended within the cap
             result[str(k)]["think_closed"] = c.get("think_closed")
+        if getattr(ctx, "monitor", None):
+            ctx.monitor.progress(len(result), len(points), stage="heldout", saved=True)
     return {"curve": True, "points": result, "items": len(problems), "samples": p["samples"],
             "updates": complete["updates"], "series": "heldout_eval"}
 

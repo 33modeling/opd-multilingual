@@ -214,6 +214,8 @@ def test_missing_history_is_not_a_completed_run(train_run, tmp_path):
     with pytest.raises(KeyboardInterrupt):
         train_run(tmp_path, stop="signal", duration=1901.)
     (tmp_path / "updates.jsonl").write_text("")
+    # Neither the live ledger nor the previous generation has a usable history.
+    (tmp_path / "previous.json").write_text("{}")
     with pytest.raises(ValueError, match="history"):
         train_run(tmp_path)
     assert not (tmp_path / "COMPLETE.json").exists()
@@ -583,7 +585,7 @@ def test_checkpoint_power_cuts_on_opposite_sides_of_replace(train_run, tmp_path)
 @pytest.mark.parametrize("damage", ["weights", "metadata", "missing"])
 def test_unmatched_checkpoint_preserves_evidence(train_run, tmp_path, damage):
     with pytest.raises(KeyboardInterrupt):
-        train_run(tmp_path, stop="signal", duration=3601., when=2)
+        train_run(tmp_path, stop="signal", duration=3601., when=1)  # no earlier generation yet
     if damage == "weights":
         (tmp_path / "latest.pt").write_bytes(b"short")
     elif damage == "missing":

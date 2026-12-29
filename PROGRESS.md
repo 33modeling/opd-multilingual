@@ -9,7 +9,7 @@
 - 완료 수의 근거: 2026-12-28 21:51 KST 클러스터 report(LEFT 48 of 25,199 · DONE 25,151 · FAILED 4, 남은 48개는 모두 v18), 코드 `1826d46`. 그 뒤에 끝난 작업은 여기에 없다.
 - 그 보고서 뒤에 추가된 작업: 13,181개 (v24, v25, v22, v23, v26, v27, v28)
 - 세는 단위: 작업 1개 = 큐의 작업 하나(학습, 평가, 준비를 따로 셈). `status --full`과 보고서의 숫자와 같다. `status` 짧은 화면은 학습과 그 평가를 묶은 실험으로 센다.
-- 마지막 갱신: 2026-12-30 00:45 KST
+- 마지막 갱신: 2026-12-30 00:55 KST
 
 ## 현황을 답할 때
 
@@ -98,6 +98,7 @@
 
 | 시각 | 계획 | 완료 | 남음 | 실패 | 계획 변화 | 바꾼 내용 |
 |---|---:|---:|---:|---:|---|---|
+| 2026-12-30 00:55 KST | 38,380 | 25,151 | 13,229 | 4 | 없음 | H100 재개 저장본 두 세대와 가중치·이력 검증, 종료 기록·잔여량 배정, 훈련과 고정 평가 감사, 통합 현황 추가. CPU 검증이며 클러스터 실측값은 그대로 유지. |
 | 2026-12-30 00:45 KST | 38,380 | 25,151 | 13,229 | 4 | 없음 | 저장소 지침 갱신 기준을 추가했다. 실험 코드와 측정값은 그대로 유지했다. |
 | 2026-12-30 00:01 KST | 38,380 | 25,151 | 13,229 | 4 | 없음 | 노드 종료 복구 보강. 완료 기록과 파일을 대조하고 저장소 오류와 인수 경합에서 기록을 보호한다. CPU에서 교차 종료와 3회 종료 뒤 최종 가중치와 이력 일치를 확인했다. 실제 H100 결과는 새로 측정하지 않았다. |
 | 2026-12-29 22:52 KST | 38,380 | 25,151 | 13,229 | 4 | 없음 | opd-v18 교사 답변 중간 저장 및 재개 확인. 이전 실행 시간이 누락되면 합계는 미측정. 새 H100 결과 없음. |
@@ -112,4 +113,3 @@
 | 2026-12-29 08:38 KST | 32,412 | 25,151 | 7,261 | 4 | 없음 | run.sh: the second scoring of older code is replaced too; a start on some GPUs leaves workers on the others alone |
 | 2026-12-29 08:36 KST | 32,412 | 25,151 | 7,261 | 4 | v25 +376 | Added v25 (376 tasks, 88 training runs, after v24): supplement on Chinese and Spanish, a scheduled language reward and 2,048 responses. A start of run.sh replaces workers that still run older code |
 | 2026-12-29 08:12 KST | 32,036 | 25,151 | 6,885 | 4 | v23 +4,405 | v23 추가: 두 학습 순서를 모델 6종(OLMo 3 7B, Gemma 4 E4B, Llama 3.2 3B, Qwen2.5 1.5B, Granite 4.1 3B, Qwen3 8B) × 9개 언어로 확대 |
-| 2026-12-29 08:01 KST | 27,631 | 25,151 | 2,480 | 4 | v24 +264 | Added v24 (264 tasks, 48 training runs, before v22): RLVR reward for a right answer in the question language, OLMo 3 and Qwen3 on Bengali. A start of run.sh now tries STOPPED tasks again by itself |

@@ -264,6 +264,9 @@ def main(argv=None):
                 text = format_status(model, all_nodes=args.all_nodes, full=args.full or args.all_nodes)
                 screen.write_progress(model)
                 second = progress_line(ctx.runs)   # after the title line; the box stays last
+                if os.getenv("OPDGRID_OPS_WORK") and ctx.runs.name == "runs-grid":
+                    from .h100_ops import summary
+                    second = "\n".join(filter(None, (second, summary(os.environ["OPDGRID_OPS_WORK"]))))
                 return text.replace("\n", f"\n{second}\n", 1) if second else text
             if args.watch is None:
                 sys.stdout.write(show())

@@ -346,8 +346,8 @@ The rules of 8.2 to 8.5 stay in force: they are how the next case of this kind i
 
 | Task | What is saved, and when | Where (in `runs-grid/grid/<task id>/`) | Lost at a stop |
 |---|---|---|---|
-| training | the state after every update: `latest.next.json` first, then `latest.pt`, then `latest.json` | `latest.pt` + `latest.json` | the update that was running; a kill between the files loses nothing |
-| evaluation (every kind) | finished responses, about once an hour and at once on SIGTERM/SIGINT | `<name>.partial.jsonl` | nothing on a stop signal; up to one hour on a hard kill |
+| training | full adapter, optimizer, step and history at the plan interval or earlier at a safe update boundary | `latest.pt` + `latest.json` or matching `latest.next.json`, then verified `previous.pt` + `previous.json` | updates since the last valid save |
+| evaluation (every kind) | finished batches at the save interval, on exit and on handled signals | `<name>.partial.jsonl` | unsaved batches and the batch in flight on a hard kill |
 | teacher-target sampling (preparation) | the same | `<name>.partial.jsonl` | the same |
 
 The partial file is removed by the task when its result is written, so a finished task has none. A start that
@@ -355,7 +355,14 @@ continues prints `sampling continues: N of M responses were saved before the res
 (`$OPD_WORK/logs/queue-<host>-gpu<ids>.log`). In `status --full` a running task shows `update N of M` or
 `answered N of M`; after a continued start `answered` begins at the saved number, not at 0. A stored response is
 used only when prompt, seed, sampler settings, network and adapter are the same, so a continued task gives the same
-rows as an uninterrupted one. `OPDGRID_SAVE_SECONDS` is the save interval (3600); do not set it.
+rows as an uninterrupted one. Leave `OPDGRID_SAVE_SECONDS` at its default ceiling of 3600 seconds. A scheduler
+deadline can shorten the interval. Check `recovery.json` for the step restored from the previous generation.
+
+For interrupted runs, read the H100 fleet section in the normal status or report. A missing heartbeat leaves the
+exit cause unknown. Only count a completed queue after its artifacts pass the audit. Keep training rewards and
+fixed evaluation scores separate. Check changes to this path with `tests_grid/test_ops_recovery.py` and
+`tests_grid/test_node_recovery.py`. The resumed weights and history must match an uninterrupted CPU run, and
+invalid generations or a lost lease must prevent publication.
 
 ### 8.2 Before the first check
 

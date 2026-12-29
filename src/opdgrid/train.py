@@ -55,13 +55,15 @@ rollout tag draw from the same seeds (the first update of an OPD and an RL arm s
 from __future__ import annotations
 
 import os
+import shutil
+import uuid
 from pathlib import Path
 import time
 
 import torch
 
 from . import lora
-from . import receipt, resume
+from . import h100_ops, receipt, resume
 from .lease import LeaseLost
 from .v17 import REWARDS as V17_REWARDS, components
 from .tasks import answer_part, score_responses, segments, think_closed
@@ -157,7 +159,6 @@ class Unit:
             if record is not None:
                 return record
         self.out.mkdir(parents=True, exist_ok=True)
-        write_json(self.out / "plan.json", self.plan)
         runtime = self.runtime
         runtime.thinking = self.thinking
         start_adapter(runtime, self.plan)
@@ -166,59 +167,30 @@ class Unit:
             self.v27_reference = reference_adapter(runtime, self.plan)
         start_hash = runtime.policy_hash()
         optimizer = runtime.optimizer(self.plan["lr"])
-        rows, step = [], 0
-        latest = self.out / "latest.pt"
-        published = self.out / "latest.json"
-        if not latest.exists():
-            # The very first save may stop before latest.pt is installed. A published record, however,
-            # means we already had a checkpoint and must not overwrite its history by starting from zero.
-            if published.exists():
-                raise ValueError(f"{latest}: published checkpoint weights missing; preserving update history")
-        else:
-            digest = sha256_file(latest)
-            for source in (published, self.out / "latest.next.json"):
-                try:
-                    meta = read_json(source)
-                except (FileNotFoundError, ValueError):
-                    continue
-                if (isinstance(meta, dict) and meta.get("sha256") == digest
-                        and {"step", "plan_hash", "policy_hash"} <= meta.keys()):
-                    break
-            else:
-                raise ValueError(f"{latest}: no matching checkpoint metadata; preserving weights and history")
-            if meta["plan_hash"] != self.plan_hash:
-                raise ValueError(f"{latest}: plan hash differs; refusing to resume")
-            state = torch.load(latest, map_location="cpu", weights_only=False)
-            lora.load_adapter_state(runtime.student, state["adapter"])
-            optimizer.load_state_dict(state["optimizer"])
-            step = state["step"]
-            if runtime.policy_hash() != meta["policy_hash"]:
-                raise ValueError("policy hash mismatch on resume")
-            history = self.out / "updates.jsonl"
-            rows = [r for r in read_jsonl(history) if r["step"] < step] if history.is_file() else []
-            indices = [r["step"] for r in rows]
-            if (step != meta["step"] or not 0 < step <= len(self.plan["steps"])
-                    or not rows or indices[-1] != step - 1 or indices != sorted(set(indices))
-                    or (self.plan.get("rollout_budget_per_unit") is None and indices != list(range(step)))
-                    or ("history" in meta and meta["history"] != sha256_json(rows))):
-                raise ValueError(f"{latest}: checkpoint and update history disagree")
-            if source != published:
-                # A kill after the weight rename left the only matching metadata in latest.next.json.
-                # Publish it before the next save can reuse that file, even if another kill interrupts that save.
-                self._check_guard()
-                write_json(published, meta)
+        rows, step = self._restore(optimizer)
+        write_json(self.out / "plan.json", self.plan)
+        if step:
             print(f"training continues: {len(rows)} saved updates, next step {step}", flush=True)
         steps = self.plan["steps"]
         every = int(self.plan.get("checkpoint_every", 16))
         saved_at, saved_step = time.monotonic(), step
+        monitor = getattr(self, "monitor", None)
+        if monitor:
+            monitor.progress(step, len(steps), saved=step > 0)
+        save_cost = None
 
         def commit_step():
-            nonlocal saved_at, saved_step
+            nonlocal saved_at, saved_step, save_cost
+            began = time.monotonic()
             self._check_guard()
+            self._keep_previous(rows, saved_step)
             write_jsonl(self.out / "updates.jsonl", rows)
             self._history_hash = sha256_json(rows)
             self._checkpoint(optimizer, step)
             saved_at, saved_step = time.monotonic(), step
+            save_cost = saved_at - began
+            if monitor:
+                monitor.progress(step, len(steps), saved=True)
         budget = self.plan.get("rollout_budget")
         per_unit = self.plan.get("rollout_budget_per_unit")   # design v22 teachers: every language gets the same
         snapshots = {int(x) for x in self.plan.get("snapshot_responses") or ()}
@@ -254,6 +226,8 @@ class Unit:
             rows.append(row)
             step += 1
             self._progress(step, len(steps), rows, budget)
+            if monitor:
+                monitor.progress(step, len(steps))
             used = sum(r.get("responses", 0) for r in rows)
             for k in snapshots:   # design v4 learning curve: the adapter at the update whose responses first reach k
                 if used - rows[-1].get("responses", 0) < k <= used:   # (same rollout spend for OPD and RL)
@@ -264,7 +238,7 @@ class Unit:
                 save_adapter(self.out / f"adapter@u{made}.pt", runtime,
                              {"plan_hash": self.plan_hash, "step": made, "responses": used})
             if (made % every == 0 or step == len(steps)
-                    or time.monotonic() - saved_at >= resume.save_seconds()):
+                    or time.monotonic() - saved_at >= h100_ops.interval(resume.save_seconds(), save_seconds=save_cost)):
                 commit_step()
         self._check_guard()
         write_jsonl(self.out / "updates.jsonl", rows)
@@ -274,7 +248,7 @@ class Unit:
                    "plan_hash": self.plan_hash,
                    "start_policy_hash": start_hash, "final_policy_hash": runtime.policy_hash(),
                    "adapter": str(self.out / "adapter.pt"), "adapter_sha256": sha,
-                   "adapter_bytes": (self.out / "adapter.pt").stat().st_size,
+                   "adapter_bytes": (self.out / "adapter.pt").stat().st_size, "history_sha256": sha256_json(rows),
                    "records": summarize_updates(rows), "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         if snapshots:
             summary["snapshots"] = {}
@@ -313,9 +287,105 @@ class Unit:
                                        "reached": spent >= token_budget["target_tokens"]}
         self._check_guard()
         with receipt.publish(self.out, summary, write_json, getattr(self, "lease", None)):
-            for name in ("latest.pt", "latest.json", "latest.next.json"):
+            for name in ("latest.pt", "latest.json", "latest.next.json", "previous.pt", "previous.json"):
                 (self.out / name).unlink(missing_ok=True)
         return summary
+
+    def _keep_previous(self, rows, step):
+        """Keep the last confirmed optimizer, adapter and matching history together."""
+        if not step:
+            return
+        meta = read_json(self.out / "latest.json")
+        history = [r for r in rows if r["step"] < step]
+        history_hash = sha256_json(history)
+        src = self.out / "latest.pt"
+        if (meta["step"] != step or meta["plan_hash"] != self.plan_hash
+                or meta["sha256"] != sha256_file(src)
+                or meta.get("history", history_hash) != history_hash):
+            raise ValueError("refusing to rotate a changed checkpoint")
+        tmp = self.out / f".previous-{uuid.uuid4().hex}.tmp"
+        try:
+            try:
+                os.link(src, tmp)
+            except OSError:
+                shutil.copyfile(src, tmp)
+            self._check_guard()
+            tmp.replace(self.out / "previous.pt")
+            write_json(self.out / "previous.json", {**meta, "history": history_hash, "rows": history})
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def _restore(self, optimizer):
+        latest, previous = self.out / "latest.pt", self.out / "previous.pt"
+        published = self.out / "latest.json"
+        if not any(p.exists() for p in (latest, published, previous, self.out / "previous.json")):
+            return [], 0  # a first save may have reached only latest.next.json
+        digest = sha256_file(latest) if latest.is_file() else None
+        for name in ("latest.json", "latest.next.json", "previous.json"):
+            source = self.out / name
+            backup = name == "previous.json"
+            try:
+                meta = read_json(source)
+            except (FileNotFoundError, ValueError):
+                continue
+            if not isinstance(meta, dict):
+                continue
+            if meta.get("plan_hash", self.plan_hash) != self.plan_hash:
+                raise ValueError(f"{source}: plan hash differs; refusing to resume")
+            step = meta.get("step")
+            if (type(step) is not int or not 0 < step <= len(self.plan["steps"])
+                    or not meta.get("policy_hash") or not meta.get("plan_hash")):
+                continue
+            weights = previous if backup else latest
+            if backup and not previous.is_file():
+                continue
+            expected = sha256_file(previous) if backup else digest
+            if not expected or expected != meta.get("sha256"):
+                continue
+            try:
+                rows = meta.pop("rows") if backup else [
+                    r for r in read_jsonl(self.out / "updates.jsonl") if r["step"] < step]
+                indices = [r["step"] for r in rows]
+                if (not rows or indices[-1] != step - 1 or indices != sorted(set(indices))
+                        or (self.plan.get("rollout_budget_per_unit") is None and indices != list(range(step)))
+                        or ((backup or "history" in meta) and meta.get("history") != sha256_json(rows))):
+                    continue
+            except (FileNotFoundError, ValueError, KeyError, TypeError):
+                continue
+            state = torch.load(weights, map_location="cpu", weights_only=False)
+            if state["step"] != step:
+                continue
+            lora.load_adapter_state(self.runtime.student, state["adapter"])
+            if self.runtime.policy_hash() != meta["policy_hash"]:
+                continue
+            optimizer.load_state_dict(state["optimizer"])
+            if backup:
+                self._promote_backup(meta, rows, digest)
+            elif source != published:
+                # Publish the exact manifest verified against the weights and history before reusing it.
+                self._check_guard()
+                write_json(published, meta)
+            return rows, step
+        raise ValueError(f"{latest}: checkpoint has no valid generation; preserving weights and history")
+
+    def _promote_backup(self, meta, rows, digest):
+        latest, previous = self.out / "latest.pt", self.out / "previous.pt"
+        published = self.out / "latest.json"
+        # Leave the backup in place through a second interruption during recovery.
+        tmp = self.out / f".recover-{uuid.uuid4().hex}.tmp"
+        try:
+            shutil.copyfile(previous, tmp)
+            if sha256_file(tmp) != meta["sha256"]:
+                raise ValueError("checkpoint copy failed verification")
+            self._check_guard()
+            write_json(self.out / "latest.next.json", meta)
+            write_jsonl(self.out / "updates.jsonl", rows)
+            tmp.replace(latest)
+            write_json(published, meta)
+            write_json(self.out / "recovery.json", {"step": meta["step"], "bad_sha256": digest,
+                                                     "restored_sha256": meta["sha256"], "time": time.time()})
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def _check_guard(self):
         guard = getattr(self, "guard", None)   # subclasses that skip __init__ have none
