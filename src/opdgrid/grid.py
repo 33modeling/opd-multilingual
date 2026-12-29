@@ -3868,10 +3868,9 @@ def execute(ctx, t):
             ctx.__dict__.get("_done", set()).discard((PAIR, dep))
             raise LeaseLost(f"{t['id']}: prerequisite {dep} no longer complete")
     existing = receipt.prepare(out, t["id"], lease.check if lease is not None else lambda: False, lease)
-    if existing is not None:
-        if lease is not None:
-            raise LeaseLost(f"{t['id']}: already completed")
-        return existing
+    # A queue worker must yield to a completed claim. Direct callers can deliberately repeat an evaluation.
+    if existing is not None and lease is not None:
+        raise LeaseLost(f"{t['id']}: already completed")
     write_json(out / "task.json", t)
     ctx.progress = None if t["kind"] == "train" else out / "progress.json"
     ctx.report(stage="loading")
