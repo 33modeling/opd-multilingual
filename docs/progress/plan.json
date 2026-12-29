@@ -1104,5 +1104,26 @@
   "group": "v26",
   "total": 192,
   "exp_total": 0
+ },
+ {
+  "id": "v27-control",
+  "label": "v27 SFT dev and prompt",
+  "group": "v27",
+  "total": 128,
+  "exp_total": 0
+ },
+ {
+  "id": "v27-strength",
+  "label": "v27 OPD strength",
+  "group": "v27",
+  "total": 2432,
+  "exp_total": 832
+ },
+ {
+  "id": "v27-curve",
+  "label": "v27 development curves",
+  "group": "v27",
+  "total": 832,
+  "exp_total": 0
  }
 ]

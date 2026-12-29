@@ -465,6 +465,9 @@ def build_queue(ctx):
     if cfg.get("v26"):
         from .v26 import experiment as v26_tasks
         out.extend(v26_tasks(ctx, out))
+    if cfg.get("v27"):
+        from .v27 import experiment as v27_tasks
+        out.extend(v27_tasks(ctx, out))
     return out
 
 
@@ -4143,6 +4146,12 @@ def build_plan(ctx, t):
         from .v22 import mixed_steps
         plan["steps"] = mixed_steps(cfg, p, {u: ctx.stage2_order(seed, u) for u in p["units"]}, updates, method)
         return plan
+    if "v27_arm" in p:
+        from .v27 import fixed_steps
+        plan["v27_arm"] = p["v27_arm"]
+        plan["checkpoint_every"] = 1
+        plan["steps"] = fixed_steps(ctx, p, updates)
+        return plan
     if "v26_arm" in p:
         from .v26 import fixed_steps
         if method != "rl" or plan.get("reward", "strict") != "strict" or plan["rollout"]["samples"] != 4:
@@ -4207,7 +4216,11 @@ def run_curve(ctx, t, out):
     plan = _read(ctx.runs / PAIR / p["adapter"] / "plan.json")
     start = ctx.complete(plan["start"]["task"])
     points = [(0, start["adapter"], start["adapter_sha256"], start["final_policy_hash"])] + curve_points(complete)
-    problems = ctx.dataset.eval_problems(p["unit"], limit=p["limit"])
+    if p.get("split") == "v27-dev":
+        from .v27 import development
+        problems = development(ctx, p["unit"])
+    else:
+        problems = ctx.dataset.eval_problems(p["unit"], limit=p["limit"])
     result = {}
     for k, adapter, sha, policy in points:
         name = f"curve-u{k}"
@@ -4240,7 +4253,11 @@ def run_eval(ctx, t, out):
     complete = ctx.complete(p["adapter"])
     if complete is None:
         raise RuntimeError(f"{p['adapter']} is not complete")
-    if p.get("snapshot"):   # v4 learning curve: the adapter saved when the run had used `snapshot` responses
+    if p.get("v27_update"):  # fixed-strength prefixes use the same optimizer trajectory
+        snap = complete["update_snapshots"][str(p["v27_update"])]
+        load_adapter(snap["adapter"], runtime, sha256=snap["adapter_sha256"])
+        complete = dict(complete, final_policy_hash=snap["policy_hash"])
+    elif p.get("snapshot"):   # v4 learning curve: the adapter saved when the run had used `snapshot` responses
         snap = complete["snapshots"][p["snapshot"]]
         load_adapter(snap["adapter"], runtime, sha256=snap["adapter_sha256"])
         complete = dict(complete, final_policy_hash=snap["policy_hash"])
@@ -4251,7 +4268,10 @@ def run_eval(ctx, t, out):
         complete = dict(complete, final_policy_hash=snap["policy_hash"])
     else:
         load_adapter(complete["adapter"], runtime, sha256=complete["adapter_sha256"])
-    if p.get("split") == "dev" and p.get("dev_exclude_seeds"):   # design v15 tuning: F/U of its selection seeds
+    if p.get("split") == "v27-dev":
+        from .v27 import development
+        problems = development(ctx, p["unit"])
+    elif p.get("split") == "dev" and p.get("dev_exclude_seeds"):   # design v15 tuning: F/U of its selection seeds
         problems = ctx.dataset.dev_problems(p["unit"], exclude_seeds=p["dev_exclude_seeds"],
                                             units=list(ctx.cfg["grid"]["units"]))
     elif p.get("split") == "dev":   # design v7 learning-rate choice: the fixed S0 split, not E_u
@@ -4277,8 +4297,8 @@ def run_eval(ctx, t, out):
     result = {"acc": c["acc"], "strict_acc": c["strict_acc"], "combined": c, "per_set": summary["per_set"],
               "samples": samples, "items": c["items"], "rows": str(out / "eval.rows.jsonl.gz"),
               "rows_sha256": sha256_file(out / "eval.rows.jsonl.gz")}
-    if p.get("split") == "dev":
-        result.update(split="dev", item_ids=[x["id"] for x in problems])
+    if p.get("split") in ("dev", "v27-dev"):
+        result.update(split=p["split"], item_ids=[x["id"] for x in problems])
     if p.get("language"):   # design v8: target-language ratio r (MGSM units)
         result["language"] = rows_language(out / "eval.rows.jsonl.gz")
     if p.get("thinking"):   # design v11: thinking on; share of responses whose thinking ended within the cap

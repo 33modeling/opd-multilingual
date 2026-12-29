@@ -1,0 +1,10 @@
+{"v27": {
+ "design": "configs/prereg-v27.json",
+ "students": ["Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B"],
+ "teacher": "Qwen/Qwen3-30B-A3B",
+ "seeds": [581, 591, 601, 611, 621, 631, 641, 651],
+ "languages": ["mgsm-bn", "mgsm-sw", "mgsm-ru", "mgsm-de"],
+ "budgets": [2, 4, 8, 16, 25],
+ "margin_pp": 1.0,
+ "record": {"snapshot_every": 1, "max_gap_updates": 1, "curve_items": 64, "curve_samples": 4}
+}}

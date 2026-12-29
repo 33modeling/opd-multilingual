@@ -1,0 +1,19 @@
+{
+ "name": "prereg-v27",
+ "date": "2026-12-29",
+ "design": "configs/v27.json and docs/v27.md",
+ "registered_before_any_run": "No Qwen3 results for v27. CPU fixtures and input checks are technical tests.",
+ "known_before_registration": [
+  "v12 recovery curve at 25 updates and v16/v20 baselines were known. No cell is selected by its observed decline."
+ ],
+ "new_tasks": 3392,
+ "new_training_runs": 832,
+ "sha256": {
+  "configs/v27.json": "8791522fe8bd9f6a4ffc87cfa1a537cf39855d7731d3e3c7359a891a63a328b3",
+  "src/opdgrid/v27.py": "4b8f9838cc9d3771265258e2676cee79a08c8bb1bc8dae0250c9c0a91dce72f4",
+  "src/opdgrid/v27_strength.py": "fa15406419ee8d447203db9c6a562f072ff49019f0e80b4c1dff59545644215a",
+  "docs/v27.md": "e61e16ac673be03056336c6fbbd8f58021e995319e148d36c0fa7df4b3495def"
+ },
+ "queue_sha256": "79612cb9f59377e4ddda3caa393be96a32839b6613c0eb04773de78e2a8f143a",
+ "ids_sha256": "8667978d19a0c5d15e3c509eaae932121795d1d8fb4dcd56ad382d21adf5154b"
+}

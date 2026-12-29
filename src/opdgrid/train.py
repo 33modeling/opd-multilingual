@@ -46,6 +46,9 @@ or forward KL to the teacher on the same tokens; loss = the mean over the soluti
 opd_step); plan["token_budget"] = {"target_tokens", "source"} stops a run before the next update once the tokens that
 carried a loss reach the target; plan["record_cost"] adds the prompt tokens to every update row.
 
+Design v27: each OPD update weights sampled reverse KL to the teacher by v27_alpha and to the initial RL adapter
+by 1 - v27_alpha. The original sampled OPD path handles every update with v27_alpha = 1.
+
 Rollout seeds are stable_seed(seed, tag, item, unit, cycle, j), so two arms with the same seed, items, order and
 rollout tag draw from the same seeds (the first update of an OPD and an RL arm sees identical samples).
 """
@@ -153,6 +156,9 @@ class Unit:
         runtime = self.runtime
         runtime.thinking = self.thinking
         start_adapter(runtime, self.plan)
+        if "v27_arm" in self.plan and self.plan["kind"] == "opd":
+            from .v27_strength import reference_adapter
+            self.v27_reference = reference_adapter(runtime, self.plan)
         start_hash = runtime.policy_hash()
         optimizer = runtime.optimizer(self.plan["lr"])
         rows, step = [], 0
@@ -408,6 +414,11 @@ class Unit:
         with runtime.teacher_ready():  # one device move for the 4 teacher passes
             teacher = [runtime.teacher_logprobs(teacher_prompt, s["response_ids"], unit=unit)
                        if s["response_ids"] else (None, []) for s in samples]
+        reference = None
+        if "v27_arm" in self.plan and spec["v27_alpha"] < 1:
+            from .v27_strength import mixed_objective, reference_logprobs
+            reference = reference_logprobs(runtime, self.v27_reference, prompt, samples)
+            teacher_kls, reference_kls = [], []
         optimizer.zero_grad(set_to_none=True)
         runtime.student.train()
         kl_seg = {k: 0. for k in SEGMENTS}
@@ -419,12 +430,18 @@ class Unit:
         advantages = grpo_advantages(rewards).tolist() if name == "rkl_sample_rew" else [None] * len(samples)
         weight = float(self.plan.get("reward_weight", 1.0))
         token_adv = []
-        for s, (logq, teacher_mass), adv in zip(samples, teacher, advantages):
+        for i, (s, (logq, teacher_mass), adv) in enumerate(zip(samples, teacher, advantages)):
             if not s["response_ids"]:
                 continue
             labels = segments(runtime.tokenizer, s["response_ids"], self.eos, unit=unit, first=first)
-            objective, record = runtime.student_objective(prompt, s["response_ids"], logq, name,
-                                                          advantage=adv, weight=weight)
+            if reference is None:
+                objective, record = runtime.student_objective(prompt, s["response_ids"], logq, name,
+                                                              advantage=adv, weight=weight)
+            else:
+                objective, record, teacher_kl, reference_kl = mixed_objective(
+                    runtime, prompt, s["response_ids"], logq, reference[i], spec["v27_alpha"])
+                teacher_kls.append(teacher_kl)
+                reference_kls.append(reference_kl)
             if adv is not None:
                 token_adv.append(float(record.abs().mean()))
             loss = objective.mean() / len(samples)
@@ -448,6 +465,16 @@ class Unit:
                **({"teacher_adapter": route["task"]} if route else {}),
                **({"prompt_tokens": len(prompt), "teacher_prompt_tokens": len(teacher_prompt)}
                   if self.plan.get("record_cost") else {})}
+        if "v27_arm" in self.plan:
+            tokens, scored = sum(row["response_tokens"]), len(kl_means)
+            row.update(v27_arm=self.plan["v27_arm"], v27_alpha=spec["v27_alpha"],
+                       teacher_tokens=tokens, teacher_input_tokens=tokens + scored * len(teacher_prompt),
+                       reference_tokens=tokens if reference is not None else 0,
+                       reference_input_tokens=tokens + scored * len(prompt) if reference is not None else 0,
+                       teacher_kl=_mean(teacher_kls) if reference is not None else row["kl_mean"],
+                       reference_kl=_mean(reference_kls) if reference is not None else None,
+                       response_ids=[s["response_ids"] for s in samples],
+                       language_ok=[language_ok(s["score"]) for s in samples])
         if name == "rkl_sample_rew":   # design v7 records: |a_t| mean, |A_hat| mean, rewards mixed in the group
             row.update(reward_weight=weight, advantages=advantages,
                        token_advantage_abs_mean=sum(token_adv) / len(token_adv) if token_adv else None,
