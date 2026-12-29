@@ -1090,5 +1090,19 @@
   "group": "v23",
   "total": 528,
   "exp_total": 248
+ },
+ {
+  "id": "v26-credit",
+  "label": "v26 bn/de credit",
+  "group": "v26",
+  "total": 384,
+  "exp_total": 192
+ },
+ {
+  "id": "v26-curve",
+  "label": "v26 curves",
+  "group": "v26",
+  "total": 192,
+  "exp_total": 0
  }
 ]

@@ -14,6 +14,7 @@
   v21 [--records]       registered analysis of design v21 (docs/v21.md)
   v24 [--records]       registered analysis of design v24 (docs/v24.md)
   v25 [--records]       registered analysis of design v25 (docs/v25.md)
+  v26 [--records]       registered analysis of design v26 (docs/v26.md)
   v22 [--records]       registered analysis of design v22 (docs/v22.md)
   v23 [--records]       registered analysis of design v23 (docs/v23.md)
   v17                   registered order stage of design v17 (both training orders at 768 and 2048 tokens)
@@ -161,6 +162,10 @@ def main(argv=None):
     v25.add_argument("--out", default=None)
     v25.add_argument("--records", action="store_true",
                      help="only export runs-grid/analysis/v25-records.jsonl and verify it (exit 1 on a problem)")
+    v26 = sub.add_parser("v26", help="design v26: registered analysis (Bengali and German reward attribution)")
+    v26.add_argument("--out", default=None)
+    v26.add_argument("--records", action="store_true",
+                     help="only export runs-grid/analysis/v26-records.jsonl and verify it (exit 1 on a problem)")
     v22 = sub.add_parser("v22", help="design v22: registered analysis (one student, eight languages: teachers, policy "
                                      "gradient, adapters)")
     v22.add_argument("--out", default=None)
@@ -548,6 +553,24 @@ def main(argv=None):
             print(path)
             check = result["records"]
         print(f"v25 records: {check['runs']} runs, {check['finished']} finished, {check['missing']} not finished "
+              f"(status missing); file {check['file']}")
+        for problem in check["problems"][:50]:
+            print("PROBLEM", problem)
+        if not check["ok"]:
+            raise SystemExit(1)
+        return
+    if args.command == "v26":
+        if not cfg.get("v26"):
+            raise SystemExit("this config has no v26 block (add configs/v26.json)")
+        from .v26 import records, report, write_v26
+        if args.records:
+            path, _, check = records(ctx)
+        else:
+            path, result = write_v26(ctx, args.out)
+            print(report(result))
+            print(path)
+            check = result["records"]
+        print(f"v26 records: {check['runs']} runs, {check['finished']} finished, {check['missing']} not finished "
               f"(status missing); file {check['file']}")
         for problem in check["problems"][:50]:
             print("PROBLEM", problem)

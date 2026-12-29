@@ -1,0 +1,9 @@
+{"v26": {
+ "design": "configs/prereg-v26.json",
+ "students": ["Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B"],
+ "seeds": [661, 671, 681, 691, 701, 711, 721, 731],
+ "languages": ["mgsm-bn", "mgsm-de"],
+ "caps": [512, 2048],
+ "updates": 128,
+ "record": {"snapshot_every": 25, "max_gap_updates": 25, "curve_items": 64, "curve_samples": 4}
+}}

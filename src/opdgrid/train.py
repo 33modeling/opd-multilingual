@@ -469,7 +469,12 @@ class Unit:
             sub = dict(spec, item=item, cycle=spec.get("cycle", 0) + 1000 * j)
             problem, prompt, samples = self.rollouts(sub)
             details = {}
-            if key in V17_REWARDS:
+            if "v26_arm" in self.plan:
+                from .v26 import training_signal
+                rewards = [s["score"]["strict"] for s in samples]
+                shaped, details = training_signal(samples, rewards, self.plan["v26_arm"], self.identifier,
+                                                  spec["unit"].split("-", 1)[1])
+            elif key in V17_REWARDS:
                 rewards = [s["score"]["strict"] for s in samples]
                 progress = 0.
                 if key == "adaptive-lang":
@@ -486,7 +491,7 @@ class Unit:
                 rewards = [language_reward(s["score"]) for s in samples]
             else:
                 rewards = [s["score"][key] for s in samples]
-            tries.append({"item": item, "rewards": rewards, **details,
+            tries.append({"item": item, "rewards": rewards, **(details if key in V17_REWARDS else {}),
                           **({"strict_rewards": [s["score"]["strict"] for s in samples]} if key != "strict" else {}),
                           **({"language_ok": [language_ok(s["score"]) for s in samples]}
                              if key == LANGUAGE_REWARD else {}),

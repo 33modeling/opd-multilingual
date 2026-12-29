@@ -168,6 +168,8 @@ Design v16 (`configs/v16.json`, registered in `configs/prereg-v16.json`): four g
 [v22](docs/v22.md) trains one student on eight languages and compares one teacher with group and language teachers, GRPO with RLOO, and shared with routed adapters; it is in the default queue after v21.
 [v23](docs/v23.md) runs both training orders with six more model pairs (OLMo 3, Gemma 4, Llama 3, Qwen2.5, Granite 4.1, Qwen3 8B) on the same nine languages and seeds; it is in the default queue after v22.
 
+[v26](docs/v26.md) tests why Bengali use declines more than German during answer-only RLVR. It holds problem order fixed and varies the language component of the training signal and the rollout token cap.
+
 The [v17 follow-up](docs/v17.md) adds optional controls for language, answer accuracy and token limits. Its order stage (32 evaluations of finished checkpoints at 2,048 tokens, no training, registered in `configs/prereg-v17-order.json`) is part of the default queue, `status` and `report`. The full stage is not.
 
 **Corrected scorers (2026-12-25).** Five faults of the registered scorers were confirmed: a formula at the end of a MATH response read as its last number, a bold answer line, Indian digit grouping (`1,14,200`), unit exponents and `1{,}000` in MGSM responses, and code that ends before its tests. The registered scorers, the training reward and all registered results are unchanged. `src/opdgrid/tasks/*_v2.py` hold the corrected scorers; the same commands (`run.sh`, `report`) score the saved responses again on the CPU, continue where they stopped, and print registered and corrected accuracies and verdicts side by side (`runs-grid/analysis/rescore-v2.json`, AGENTS.md section 4.1). The multilingual and the math-code study do the same in their own `report`.

@@ -166,6 +166,8 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v25-long", "v25 2048 responses", "tasks (training + its evaluation)"),
           ("v25-retain", "v25 2048 resp., OLMo", "tasks (training + its evaluation)"),
           ("v25-curve", "v25 curves", "held-out curves"),
+          ("v26-credit", "v26 bn/de credit", "tasks (training + its evaluation)"),
+          ("v26-curve", "v26 curves", "held-out curves"),
           ("v22-start", "v22 starts", "evaluations"),
           ("v22-teacher", "v22 language teachers", "tasks (training + its evaluations)"),
           ("v22-opd", "v22 teachers, OPD, RL", "tasks (training + its evaluations)"),

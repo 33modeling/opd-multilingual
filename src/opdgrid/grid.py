@@ -462,6 +462,9 @@ def build_queue(ctx):
     if cfg.get("v23"):
         from .v23 import experiment as v23_tasks
         out.extend(v23_tasks(ctx, out))
+    if cfg.get("v26"):
+        from .v26 import experiment as v26_tasks
+        out.extend(v26_tasks(ctx, out))
     return out
 
 
@@ -4139,6 +4142,13 @@ def build_plan(ctx, t):
     if p.get("units"):                   # design v22: one run over several languages
         from .v22 import mixed_steps
         plan["steps"] = mixed_steps(cfg, p, {u: ctx.stage2_order(seed, u) for u in p["units"]}, updates, method)
+        return plan
+    if "v26_arm" in p:
+        from .v26 import fixed_steps
+        if method != "rl" or plan.get("reward", "strict") != "strict" or plan["rollout"]["samples"] != 4:
+            raise ValueError("v26 requires four responses scored by strict answer correctness")
+        plan["v26_arm"] = p["v26_arm"]
+        plan["steps"] = fixed_steps(ctx, p, updates)
         return plan
     order = ctx.stage2_order(seed, p["unit"])
     # design v12: a second stage goes over the same items as the next pass (cycle_offset 1: other rollout seeds
