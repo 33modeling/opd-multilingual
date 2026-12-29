@@ -4099,6 +4099,10 @@ def build_plan(ctx, t):
         plan["from_base"] = True
     else:
         start = ctx.complete(p["start"])
+        if start is None:
+            if p.get("relay"):
+                raise RuntimeError(f"{t['id']}: a verified stage-1 adapter is not on disk for {p['start']}")
+            raise RuntimeError(f"{t['id']}: prerequisite {p['start']} is not complete")
     if "v28_start_step" in p:
         from .v28 import starting_point
         start = starting_point(start, p["v28_start_step"])
