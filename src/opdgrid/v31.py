@@ -27,8 +27,9 @@ FIELDS = ("r", "acc", "numeric_joint", "truncated")
 def arms(cfg):
     """{arm: OPD languages, taken in turn}. Every arm has the same number of problems in total."""
     v, every = cfg["v31"], languages(cfg["v22"])
-    anchors = list(v["pairs"].values())
-    if (len(set(anchors)) != len(anchors) or set(anchors) & set(v["pairs"]) or set(anchors) | set(v["pairs"]) != set(every)):
+    anchors, targets = v["anchors"], v["targets"]
+    if (len(set(anchors)) != len(anchors) or set(anchors) & set(targets) or set(anchors) | set(targets) != set(every)
+            or any(u not in targets or a not in anchors for u, a in v["same_branch"].items())):
         raise ValueError("v31: every language is one anchor or one target")
     return {**{a[5:]: [a] for a in anchors}, "four": anchors, "all": every}
 
@@ -163,7 +164,7 @@ def records(ctx, path=None):
 def summarize(cfg, panels, values):
     """Means by language and paired differences over the finished seeds. A missing evaluation is never a zero."""
     v, every = cfg["v31"], languages(cfg["v22"])
-    targets, anchors = list(v["pairs"]), list(v["pairs"].values())
+    targets, anchors, branch = v["targets"], v["anchors"], v["same_branch"]
 
     def at(p, arm, units, field):
         xs = [values.get(p["points"][arm][u], {}).get(field) for u in units]
@@ -182,24 +183,27 @@ def summarize(cfg, panels, values):
         for u in every:
             have = [values[p["points"][arm][u]] for p in panels if p["points"][arm][u] in values]
             levels[arm][u] = {"seeds": len(have), **{f: sum(x[f] for x in have) / len(have) if have else None for f in FIELDS}}
-    differences, related = {}, {}
+    differences, transfer, related = {}, {}, {}
     for k in v["budgets"]:
         for a, b in ((f"four-{k}", "rl"), (f"en-{k}", "rl"), (f"all-{k}", "rl"), (f"four-{k}", f"en-{k}"),
                      (f"four-{k}", f"all-{k}")):
             differences[f"{a} minus {b}"] = diff(lambda p, f, a=a, b=b: (at(p, a, targets, f), at(p, b, targets, f)))
 
         def match(p, f, us, k=k):
-            """Related anchor against the mean of the three others, on the same target languages."""
-            own = [at(p, f"{v['pairs'][u][5:]}-{k}", [u], f) for u in us]
-            rest = [at(p, f"{a[5:]}-{k}", [u], f) for u in us for a in anchors if a != v["pairs"][u]]
+            """The anchor from the same branch against the mean of the other anchors, on the same target language."""
+            own = [at(p, f"{branch[u][5:]}-{k}", [u], f) for u in us]
+            rest = [at(p, f"{a[5:]}-{k}", [u], f) for u in us for a in anchors if a != branch[u]]
             if not rest or any(x is None for x in own + rest):
                 return None, None
             return sum(own) / len(own), sum(rest) / len(rest)
-        for u in targets:
-            related[f"{v['pairs'][u][5:]}->{u[5:]} at {k}"] = diff(lambda p, f, u=u: match(p, f, [u]))
-        related[f"all four pairs at {k}"] = diff(lambda p, f: match(p, f, targets))
+        for a in anchors:   # every anchor on every target; no pairing is assumed
+            for u in targets:
+                transfer[f"{a[5:]}->{u[5:]} at {k}"] = diff(
+                    lambda p, f, a=a, u=u, k=k: (at(p, f"{a[5:]}-{k}", [u], f), at(p, "rl", [u], f)))
+        for u in branch:
+            related[f"{branch[u][5:]}->{u[5:]} at {k}"] = diff(lambda p, f, u=u: match(p, f, [u]))
     return {"expected": len(panels), "languages": every, "targets": targets, "levels": levels,
-            "differences": differences, "related_minus_other_anchors": related}
+            "differences": differences, "transfer": transfer, "same_branch_minus_other_anchors": related}
 
 
 def analyze(ctx):
@@ -240,8 +244,9 @@ def report(result):
         out.append("  no finished evaluation yet")
     for title, block in (("mean of the languages without an anchor of their own: " + ", ".join(u[5:] for u in m["targets"]),
                           m["differences"]),
-                         ("related anchor minus the mean of the three other anchors, same number of problems",
-                          m["related_minus_other_anchors"])):
+                         ("each anchor alone minus the RLVR start", m["transfer"]),
+                         ("anchor of the same branch minus the mean of the other anchors, same number of problems",
+                          m["same_branch_minus_other_anchors"])):
         rows = [line(k, d) for k, d in block.items() if d["r"]["pairs"]]
         out += [f" {title}", *(rows or ["  no complete pair yet"])]
     return "\n".join(out)

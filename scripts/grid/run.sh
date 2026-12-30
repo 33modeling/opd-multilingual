@@ -14,7 +14,7 @@
 #                                       (reports/<UTC date>/grid-report-<host>-<UTC time>.txt, reports/grid-report-latest.txt points to it);
 #                                       sent with `tailscale file cp` when OPD_REPORT_TO names a tailnet device
 #   bash scripts/grid/run.sh retry-failed | stop
-#   bash scripts/grid/run.sh records    design v6-v16 and v18-v33 intermediate records: export runs-grid/analysis/v6-records.jsonl,
+#   bash scripts/grid/run.sh records    design v6-v16 and v18-v34 intermediate records: export runs-grid/analysis/v6-records.jsonl,
 #                                       v7- to v16-records.jsonl and verify them (every update, adapters and
 #                                       held-out points every <= 25 updates; v8/v9 MGSM runs: r in every measured point)
 #   bash scripts/grid/run.sh existing   design v8 step 1 (exploratory): target-language ratio r before / after stage 2
@@ -140,6 +140,7 @@ CONFIG=$CONFIG,configs/v30.json  # design v30: OPD problems, English-only OPD, r
 CONFIG=$CONFIG,configs/v31.json  # design v31: OPD in anchor languages after RLVR on eight languages (workers take it after v30)
 CONFIG=$CONFIG,configs/v32.json  # design v32: opd-v30 on fr, ja and th (workers take it after v31)
 CONFIG=$CONFIG,configs/v33.json  # design v33: eight-language RLVR across models, after existing studies
+CONFIG=$CONFIG,configs/v34.json  # design v34: one OPD anchor per language group, four students (workers take it after v30)
 # OPD_EXTRA_CONFIG: one more JSON merged last (CPU end-to-end check of this script with tiny models; not for runs)
 CONFIG=$CONFIG${OPD_EXTRA_CONFIG:+,$OPD_EXTRA_CONFIG}
 export OPD_MLOPD_RUNS=${OPD_MLOPD_RUNS:-$OLD_WORK/runs}   # multilingual study runs, read by "v8 --existing" only
@@ -814,6 +815,7 @@ case "$ACTION" in
            "$(python_path)" -m opdgrid --config "$CONFIG" v31 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v32 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v33 --records || rc=$?
+           "$(python_path)" -m opdgrid --config "$CONFIG" v34 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v22 --records || rc=$?
            "$(python_path)" -m opdgrid --config "$CONFIG" v23 --records || rc=$?; exit $rc ;;
   existing) "$(python_path)" -m opdgrid --config "$CONFIG" v8 --existing ;;
@@ -891,7 +893,7 @@ case "$ACTION" in
         cat runs-grid/queue.log runs-grid/queue-logs/*.jsonl 2>/dev/null | tail -c 200000 || true
       else echo "(no finished task yet)"; fi
       echo; echo "== grid.json"
-      for v in v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 v16 v18 v19 v20 v21 v24 v25 v26 v27 v28 v29 v30 v31 v32 v33 v22 v23; do
+      for v in v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 v16 v18 v19 v20 v21 v24 v25 v26 v27 v28 v29 v30 v31 v32 v33 v34 v22 v23; do
         echo; echo "== $v intermediate records"
         if [ $v = v18 ]; then cat "$EARLY/all/$v-records.txt"; else tail -20 "$EARLY/all/$v-records.txt"; fi 2>/dev/null \
           || echo "($v records failed)"
@@ -901,12 +903,13 @@ case "$ACTION" in
         "$(python_path)" -m mlopd --config configs/h100.json export --runs "$OPD_MLOPD_RUNS" \
           --workers-per-gpu 2 2>&1 || echo "(export failed, rc $?)"
       else echo "(no runs folder at $OPD_MLOPD_RUNS)"; fi
-      for J in runs-grid/analysis/v33.json runs-grid/analysis/v32.json runs-grid/analysis/v31.json runs-grid/analysis/v30.json runs-grid/analysis/v29.json runs-grid/analysis/v28.json runs-grid/analysis/v27.json runs-grid/analysis/v26.json runs-grid/analysis/v25.json runs-grid/analysis/v24.json runs-grid/analysis/v23.json runs-grid/analysis/v22.json runs-grid/analysis/v21.json runs-grid/analysis/v20.json runs-grid/analysis/v19.json runs-grid/analysis/v18.json runs-grid/analysis/domains.json runs-grid/analysis/v17.json runs-grid/analysis/v16.json runs-grid/analysis/v15.json runs-grid/analysis/v14.json runs-grid/analysis/v13.json runs-grid/analysis/v13-lid-sheet.json runs-grid/analysis/v13-lid-sheet-key.json runs-grid/analysis/v12.json runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
+      for J in runs-grid/analysis/v34.json runs-grid/analysis/v33.json runs-grid/analysis/v32.json runs-grid/analysis/v31.json runs-grid/analysis/v30.json runs-grid/analysis/v29.json runs-grid/analysis/v28.json runs-grid/analysis/v27.json runs-grid/analysis/v26.json runs-grid/analysis/v25.json runs-grid/analysis/v24.json runs-grid/analysis/v23.json runs-grid/analysis/v22.json runs-grid/analysis/v21.json runs-grid/analysis/v20.json runs-grid/analysis/v19.json runs-grid/analysis/v18.json runs-grid/analysis/domains.json runs-grid/analysis/v17.json runs-grid/analysis/v16.json runs-grid/analysis/v15.json runs-grid/analysis/v14.json runs-grid/analysis/v13.json runs-grid/analysis/v13-lid-sheet.json runs-grid/analysis/v13-lid-sheet-key.json runs-grid/analysis/v12.json runs-grid/analysis/v11.json runs-grid/analysis/v10.json runs-grid/analysis/v9.json runs-grid/analysis/v8.json runs-grid/analysis/v7.json runs-grid/analysis/v6.json runs-grid/analysis/v5.json runs-grid/analysis/v4.json runs-grid/analysis/grid.json; do
         echo "-- $J"
         if [ ! -f "$J" ]; then echo "(none)"
         elif [ "$J" = runs-grid/analysis/v28.json ]; then "$(python_path)" -c 'import json, sys; from opdgrid.v28 import report; print(report(json.load(open(sys.argv[1]))))' "$J"
         elif [ "$J" = runs-grid/analysis/v29.json ]; then "$(python_path)" -c 'import json, sys; from opdgrid.v29 import report; print(report(json.load(open(sys.argv[1]))))' "$J"
         elif [ "$J" = runs-grid/analysis/v32.json ]; then "$(python_path)" -c 'import json, sys; from opdgrid.v32 import report; print(report(json.load(open(sys.argv[1]))))' "$J"
+        elif [ "$J" = runs-grid/analysis/v34.json ]; then "$(python_path)" -c 'import json, sys; from opdgrid.v34 import report; print(report(json.load(open(sys.argv[1]))))' "$J"
         elif [ "$J" = runs-grid/analysis/v33.json ]; then "$(python_path)" -c 'import json, sys; from opdgrid.v33 import report; print(report(json.load(open(sys.argv[1]))))' "$J"
         elif [ "$J" = runs-grid/analysis/v31.json ]; then "$(python_path)" -c 'import json, sys; from opdgrid.v31 import report; print(report(json.load(open(sys.argv[1]))))' "$J"
         elif [ "$J" = runs-grid/analysis/v30.json ]; then "$(python_path)" -c 'import json, sys; from opdgrid.v30 import report; print(report(json.load(open(sys.argv[1]))))' "$J"

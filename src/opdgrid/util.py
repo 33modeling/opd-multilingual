@@ -21,11 +21,12 @@ MGSM_UNITS = tuple(f"mgsm-{l}" for l in L10)
 MATH_UNITS = ("gsm8k", "algebra", "prealgebra", "number_theory", "counting_and_probability", "geometry")
 CODE_UNITS = ("mbpp", "kc-leetcode", "kc-algorithm", "kc-taco")
 ALL_UNITS = MGSM_UNITS + MATH_UNITS + CODE_UNITS
+GLOBAL = "gmgsm-"   # design v34: Global-MGSM languages (global_mgsm.py), never part of the lists above
 
 
 def domain_of(unit):
     """"mgsm", "math" or "code" for a unit or an evaluation set name."""
-    if unit in MGSM_UNITS:
+    if unit in MGSM_UNITS or unit.startswith(GLOBAL):
         return "mgsm"
     if unit in MATH_UNITS:
         return "math"

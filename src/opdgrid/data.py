@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .util import L10, MATH_UNITS, CODE_UNITS, domain_of, draw, language_of, read_json, sha256_json
+from . import global_mgsm
+from .util import GLOBAL, L10, MATH_UNITS, CODE_UNITS, domain_of, draw, language_of, read_json, sha256_json
 
 
 def _norm(text):
@@ -51,6 +52,8 @@ class Dataset:
 
     # ------------------------------------------------------------ problems
     def problem(self, item_id, unit):
+        if unit.startswith(GLOBAL):
+            return global_mgsm.problem(item_id, unit)
         source = self._need(unit)
         if domain_of(unit) == "mgsm":
             item = source["items"][item_id]
@@ -69,6 +72,8 @@ class Dataset:
     def eval_problems(self, unit, limit=None):
         """The evaluation set of a unit. MGSM: MGSM 250 + MSVAMP 250; a limit takes the first ceil(limit / 2) items of
         each subset."""
+        if unit.startswith(GLOBAL):
+            return global_mgsm.evaluation(unit, limit)
         source = self._need(unit)
         if domain_of(unit) == "mgsm":
             rows = [dict(r, unit=unit, domain="mgsm") for r in source["eval"][language_of(unit)]
@@ -81,6 +86,8 @@ class Dataset:
 
     # ------------------------------------------------------------ splits
     def splits(self, seed, unit):
+        if unit.startswith(GLOBAL):   # the same training problems for every seed; the order depends on the seed
+            return {"S0": [], "F": [], "U": list(global_mgsm.TRAIN)}
         source = self._need(unit)
         if domain_of(unit) == "mgsm":
             s = self.split_cfg["mgsm"]

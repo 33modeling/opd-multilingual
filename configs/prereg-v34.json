@@ -1,0 +1,21 @@
+{
+ "name": "prereg-v34",
+ "date": "2026-12-31",
+ "design": "configs/v34.json and docs/v34.md",
+ "registered_before_any_run": "No v34 run has started. CPU fixtures test the code.",
+ "known_before_registration": [
+  "opd-v22 outcomes in the report of 30 December (Qwen3 1.7B, eight languages) chose the start. The analysis is exploratory."
+ ],
+ "new_tasks": 1940,
+ "new_training_runs": 140,
+ "planning_gpu_hours": 184.1,
+ "sha256": {
+  "configs/v34.json": "304aa4ad8fcca8ad84aea0260a04851707fa600376cf503c9b79ee1cf5195c5f",
+  "configs/v34-data.json": "19e8d05e93801528f7e2e5971426758d89720e9ee48655de1190d85dc627f6c4",
+  "src/opdgrid/v34.py": "17ee94f9fee47efc3b27ad4366309a0561d39bd4f313bffe3c4942afcb530ab6",
+  "src/opdgrid/global_mgsm.py": "ed478cbff8ded90aa9bed61b99b4e95ddf66438192b096e5e9f7ac5364abade5",
+  "docs/v34.md": "371f049d4094c51570aa3d0785a53a62bddc37a60d10de93399fde3e2024bbf2"
+ },
+ "queue_sha256": "cea304e7d4fdae38a52651ae7a2c2f0e9e51149fd25d126a219e08e16ee743ec",
+ "ids_sha256": "645da00f53cc2be408df724d6084a061eddda6fbf9a988b51acb3e7a8afedb3a"
+}

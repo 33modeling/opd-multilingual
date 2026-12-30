@@ -1251,5 +1251,19 @@
   "group": "v33",
   "total": 48,
   "exp_total": 0
+ },
+ {
+  "id": "v34-start",
+  "label": "v34 before OPD, 10 languages",
+  "group": "v34",
+  "total": 400,
+  "exp_total": 400
+ },
+ {
+  "id": "v34-opd",
+  "label": "v34 anchor per language group",
+  "group": "v34",
+  "total": 1540,
+  "exp_total": 140
  }
 ]

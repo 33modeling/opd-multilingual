@@ -1,4 +1,4 @@
-"""opd-v31: registered queue, equal problems in every arm, related-anchor contrast and one tiny run. No downloads."""
+"""opd-v31: registered queue, equal problems in every arm, every anchor on every target and one tiny run. No downloads."""
 from collections import Counter
 import json
 from pathlib import Path
@@ -34,8 +34,8 @@ def test_registered_queue_is_only_added_to(tmp_path):
         assert len(set(items)) == 32 and all([x["item"] for x in s] == items for s in steps.values())
         assert Counter(x["unit"] for x in steps["four"]) == dict.fromkeys(("mgsm-en", "mgsm-es", "mgsm-zh", "mgsm-ja"), 8)
         assert set(Counter(x["unit"] for x in steps["all"]).values()) == {4}
-        assert Counter(x["unit"] for x in steps["all"][:8]) == dict.fromkeys(study.cfg["v31"]["pairs"], 1) | dict.fromkeys(
-            study.cfg["v31"]["pairs"].values(), 1)
+        assert Counter(x["unit"] for x in steps["all"][:8]) == dict.fromkeys(
+            study.cfg["v31"]["targets"] + study.cfg["v31"]["anchors"], 1)
     order = [t["block"].split("-")[0] for t in grid.run_order(tasks)]
     assert order.index("v31") < min(order.index(b) for b in grid.AFTER_V30)
     assert max(k for k, b in enumerate(order) if b == "v31") < min(order.index("v30"), len(order))   # the abstract first
@@ -46,7 +46,7 @@ def test_registered_queue_is_only_added_to(tmp_path):
         v31.experiment(study, [t for t in prev if t["id"] != "v22/rl/1.7b/s581"])
 
 
-def test_related_anchor_is_compared_with_the_three_others_and_missing_is_never_zero():
+def test_every_anchor_is_read_on_every_target_and_missing_is_never_zero():
     cfg = {"v31": read_json("configs/v31.json")["v31"], "v22": read_json("configs/v22.json")["v22"]}
     cfg["v31"]["budgets"] = [8]
     every = v31.languages(cfg["v22"])
@@ -55,9 +55,9 @@ def test_related_anchor_is_compared_with_the_three_others_and_missing_is_never_z
     values = {f"{a}/{u}/1": {"r": 70., "acc": 50., "numeric_joint": 40., "truncated": 1.} for a in names for u in every}
     values["ja-8/mgsm-bn/1"] = {"r": 90., "acc": 50., "numeric_joint": 45., "truncated": 1.}
     m = v31.summarize(cfg, panels, values)
-    assert m["related_minus_other_anchors"]["ja->bn at 8"]["r"]["mean"] == 20
-    assert m["related_minus_other_anchors"]["en->de at 8"]["r"]["mean"] == 0
-    assert m["related_minus_other_anchors"]["all four pairs at 8"]["r"] == {"mean": 5, "pairs": 1, "ci95": None}
+    assert m["transfer"]["ja->bn at 8"]["r"]["mean"] == 20 and len(m["transfer"]) == 16
+    assert set(m["same_branch_minus_other_anchors"]) == {"en->de at 8", "es->fr at 8"}
+    assert m["same_branch_minus_other_anchors"]["en->de at 8"]["r"] == {"mean": 0, "pairs": 1, "ci95": None}
     text = v31.report({"measured": m})
     assert "bn[1] 90.00/50.00/45.00" in text and "seeds 1/2" in text
     assert "no finished evaluation yet" in v31.report({"measured": v31.summarize(cfg, panels, {})})
@@ -74,7 +74,7 @@ def test_tiny_run(grid_env, grid_overrides, tmp_path, capsys):
                    "eval": {"language_limit": 2, "other_limit": 1, "teacher_limit": 2},
                    "record": {"snapshot_every": 2, "max_gap_updates": 2}}
     over["v31"] = {**read_json("configs/v31.json")["v31"], "student": s, "teacher": teacher, "seeds": [1],
-                   "pairs": {"mgsm-ru": "mgsm-en"}, "budgets": [1, 2],
+                   "anchors": ["mgsm-en"], "targets": ["mgsm-ru"], "same_branch": {}, "budgets": [1, 2],
                    "record": {"snapshot_every": 1, "max_gap_updates": 1}}
     ctx = grid.Context(grid.load_config(overrides=over), root=tmp_path)
     for t in grid.build_queue(ctx):

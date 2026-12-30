@@ -10,10 +10,13 @@
  "new_training_runs": 48,
  "planning_gpu_hours": 87.9,
  "sha256": {
-  "configs/v31.json": "e72e11508b02116200b76243cf34ada6df524a79afd151d93e1caea3a4089656",
-  "src/opdgrid/v31.py": "ac433945a62ec0c54ea50d3819fe4eb371d9e730ec91c30599f2d74f45012779",
-  "docs/v31.md": "b7212e4b854ce5df4586c146a04929f86476c9b85250eef495cb9e7dfa2e35e0"
+  "configs/v31.json": "31c38e6cbc4ab628688dff57e442a77b756f4858a593de641e4ede4a21267cd8",
+  "src/opdgrid/v31.py": "8efb8b08ae6c1e48f90f98de78e78889e47124f4d93deabbaceea1a7596d2b00",
+  "docs/v31.md": "19a1b3ddfb9b45b1f50ebdd8efc753f5afd148ba6a604f546526d5e396eeed7b"
  },
  "queue_sha256": "493057256df4276c1daebc8c2e21c215e42abf2f987fa74eb6a79e115daa2f30",
- "ids_sha256": "bdc6e72429c9183f134674928f71b5ffd8943e25af3254f2c87f56d98165c361"
+ "ids_sha256": "bdc6e72429c9183f134674928f71b5ffd8943e25af3254f2c87f56d98165c361",
+ "changes_after_registration": [
+  "31 December 2026: the word-order pairs Chinese-Thai and Japanese-Bengali are removed. Every anchor is read on every target; the comparison between anchors covers German and French only. No v31 outcome was known. Tasks, training and evaluation did not change."
+ ]
 }

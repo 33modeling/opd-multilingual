@@ -48,11 +48,13 @@ Design v16 (`configs/v16.json`, registered in `configs/prereg-v16.json`): four g
 
 [opd-v29](v29.md) measures how an explicit language instruction changes Bengali and German use before and after answer-only RLVR. It adds 32 SFT evaluations and reuses the other three conditions.
 
+[opd-v34](v34.md) gives each of five language groups one anchor (English, Spanish, Russian, Urdu, Telugu) and tests ten related languages on four students.
+
 [opd-v33](v33.md) repeats the shared eight-language RLVR comparison on six more students and re-scores joint success at four cutoffs.
 
 [opd-v32](v32.md) repeats opd-v30 on French, Japanese and Thai, which completes the nine languages.
 
-[opd-v31](v31.md) asks whether OPD in one anchor per language group (English, Spanish, Chinese, Japanese) restores German, French, Thai and Bengali.
+[opd-v31](v31.md) asks whether OPD in English, Spanish, Chinese and Japanese restores German, French, Thai and Bengali.
 
 [opd-v30](v30.md) asks how many OPD problems restore Chinese and Spanish after answer-only RLVR, whether OPD in English alone does it, and whether the result survives 100 more RLVR updates.
 

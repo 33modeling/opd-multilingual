@@ -1,0 +1,99 @@
+{
+ "v34": {
+  "design": "configs/prereg-v34.json",
+  "groups": {
+   "West Germanic": {
+    "anchor": "en",
+    "tested": [
+     "de"
+    ]
+   },
+   "Romance": {
+    "anchor": "es",
+    "tested": [
+     "fr",
+     "ca"
+    ]
+   },
+   "Slavic": {
+    "anchor": "ru",
+    "tested": [
+     "cs",
+     "sr"
+    ]
+   },
+   "Indo-Aryan": {
+    "anchor": "ur",
+    "tested": [
+     "bn",
+     "gu",
+     "ne"
+    ]
+   },
+   "Dravidian": {
+    "anchor": "te",
+    "tested": [
+     "ta",
+     "kn"
+    ]
+   }
+  },
+  "groups_note": "One anchor per group (branches of Glottolog; Dravidian is a family). The anchor receives OPD. The tested languages never do, except in the arm 'all'.",
+  "models": {
+   "qwen3-1.7b": {
+    "student": "Qwen/Qwen3-1.7B",
+    "teacher": "Qwen/Qwen3-30B-A3B",
+    "start": "v22",
+    "seeds": [
+     581,
+     591,
+     601,
+     611,
+     621,
+     631,
+     641,
+     651
+    ]
+   },
+   "qwen3-4b": {
+    "student": "Qwen/Qwen3-4B",
+    "teacher": "Qwen/Qwen3-30B-A3B",
+    "start": "v33",
+    "seeds": [
+     581,
+     591,
+     601,
+     611
+    ]
+   },
+   "olmo3-7b": {
+    "student": "allenai/Olmo-3-7B-Instruct",
+    "teacher": "allenai/Olmo-3.1-32B-Instruct",
+    "start": "v33",
+    "seeds": [
+     581,
+     591,
+     601,
+     611
+    ]
+   },
+   "llama3-3b": {
+    "student": "unsloth/Llama-3.2-3B-Instruct",
+    "teacher": "unsloth/Llama-3.1-8B-Instruct",
+    "start": "v33",
+    "seeds": [
+     581,
+     591,
+     601,
+     611
+    ]
+   }
+  },
+  "problems": 30,
+  "test_problems": 100,
+  "record": {
+   "snapshot_every": 10,
+   "max_gap_updates": 10
+  }
+ }
+}

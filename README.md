@@ -163,7 +163,7 @@ pre-registration: `configs/prereg-grid.json`). One package merges the shared cod
 
     bash scripts/run.sh          # H100 nodes: setup (minutes), workers at once (models download in the background and on demand; GPU pairs for the 2-GPU tasks), analysis; SMOKE=1 runs the smoke first
 
-Every design from v3 to v33, one line each: [docs/README.md](docs/README.md).
+Every design from v3 to v34, one line each: [docs/README.md](docs/README.md).
 
 **Corrected scorers (2026-12-25).** Five faults of the registered scorers were confirmed: a formula at the end of a MATH response read as its last number, a bold answer line, Indian digit grouping (`1,14,200`), unit exponents and `1{,}000` in MGSM responses, and code that ends before its tests. The registered scorers, the training reward and all registered results are unchanged. `src/opdgrid/tasks/*_v2.py` hold the corrected scorers; the same commands (`run.sh`, `report`) score the saved responses again on the CPU, continue where they stopped, and print registered and corrected accuracies and verdicts side by side (`runs-grid/analysis/rescore-v2.json`, AGENTS.md section 4.1). The multilingual and the math-code study do the same in their own `report`.
 

@@ -37,6 +37,12 @@ SCRIPT_RANGES = {
 }
 TARGET_SCRIPTS = {"zh": ("han",), "ja": ("han", "kana"), "ru": ("cyrillic",), "th": ("thai",), "bn": ("bengali",)}
 
+# Design v34. These scripts stay out of SCRIPT_RANGES, so script_of() and every earlier measure read as before.
+MORE_SCRIPTS = {"ur": ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFC)),
+                "gu": ((0x0A80, 0x0AFF),), "ta": ((0x0B80, 0x0BFF),), "te": ((0x0C00, 0x0C7F),),
+                "kn": ((0x0C80, 0x0CFF),)}
+MORE_IDENTIFIED = ("ca", "cs", "sr", "ne")   # the script is shared with another language: sentence identification
+
 LATEX_RE = re.compile(r"\\[A-Za-z]+")
 # Sentence punctuation (. ! ? and the CJK forms) is kept for the sentence split of the Latin-script languages.
 MARKDOWN_AND_MATH = set("#*_`~>|[](){}<>=+-−×÷*/^%$\\,;:\"'“”‘’«»…·•@&")
@@ -138,6 +144,12 @@ def ratio_of(cleaned, language, identifier=None):
         return script_ratio(cleaned, language)
     if language in LATIN:
         return lid_ratio(cleaned, language, identifier or default_identifier())
+    if language in MORE_SCRIPTS:
+        letters = _letters(cleaned)
+        hits = sum(any(low <= ord(ch) <= high for low, high in MORE_SCRIPTS[language]) for ch in letters)
+        return hits / len(letters) if letters else None
+    if language in MORE_IDENTIFIED:   # the danda ends a Nepali sentence
+        return lid_ratio(cleaned.replace("\u0964", "."), language, identifier or default_identifier())
     raise ValueError(f"unknown language {language}")
 
 
