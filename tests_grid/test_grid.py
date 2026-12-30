@@ -89,6 +89,12 @@ def test_queue_end_to_end_equal_budget_and_analysis(grid_env, grid_overrides, tm
     finished = run_queue(ctx, log=lambda m: None)
     assert finished == len(tasks)
     assert all(ctx.done(t) for t in tasks)
+    from opdgrid import gpu_time
+    spent = gpu_time.read(ctx.runs / "queue-logs")
+    assert len(spent) == len(tasks) and all(abs(sum(r["parts"].values()) - r["hours"] * 3600) < 1 for r in spent if r.get("parts"))
+    made = {part for r in spent if r["kind"] == "train" for part in r.get("parts", {})}
+    assert {"load", "train", "generate"} <= made and any(r.get("tokens") for r in spent), made
+    assert any(" train " in line and "generate" in line for line in gpu_time.table(spent))
     assert run_queue(Context(cfg, root=tmp_path), log=lambda m: None) == 0  # resumable: nothing left
     for t in tasks:
         if t["kind"] != "train" or t["block"] == "handoff":

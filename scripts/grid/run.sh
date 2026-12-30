@@ -830,6 +830,7 @@ case "$ACTION" in
     OUT="$REPORT_DIR/$DAY/grid-report-$HOST-$STAMP.txt"
     log "report: registered analyses, the short copy first"
     TITLE="== grid report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || true)"
+    times() { echo; echo "== gpu time"; "$(python_path)" "$REPO/src/opdgrid/gpu_time.py" runs-grid/queue-logs || echo "(times failed)"; }
     FRESH=0
     if "$(python_path)" -c 'import sys; from opdgrid.ops_audit import fresh_queue; sys.exit(0 if fresh_queue(*sys.argv[1:]) else 1)' runs-grid "$OPD_MLOPD_RUNS"; then FRESH=1; fi
     # Results and status first: the short copy is ready before the long parts, and it stays when the rest is stopped.
@@ -854,6 +855,7 @@ case "$ACTION" in
         mkdir -p "$EARLY/all"; { echo "(analysis failed)"; cat "$EARLY/all.log"; } > "$EARLY/all/analysis.txt"
       fi
       { echo "$TITLE"; echo; echo "== analysis"; cat "$EARLY/all/analysis.txt"; echo; echo "== status"; cat "$EARLY/status" 2>/dev/null || cat "$EARLY/status.none"
+        times
       } > "$EARLY/$NAME"
       if "$(python_path)" "$REPO/scripts/short_report.py" "$EARLY/$NAME" >/dev/null; then
         cp "$EARLY/${NAME%.txt}-short.txt" "${OUT%.txt}-short.txt"
@@ -882,6 +884,7 @@ case "$ACTION" in
       # the second scoring goes on after the report (below); here are the files scored so far
       echo; corrected 2>&1 || echo "(corrected scorer failed, rc $?)"
       echo; echo "== status"; cat "$EARLY/status" 2>/dev/null || cat "$EARLY/status.none"
+      times
       echo; echo "== report time"; grep '^report time' "$EARLY/all.log" || true
       echo; echo "== measured hours"
       if ls runs-grid/queue-logs/*.jsonl >/dev/null 2>&1 || [ -f runs-grid/queue.log ]; then

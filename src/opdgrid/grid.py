@@ -3450,6 +3450,7 @@ def dry_run(ctx):
 
 from .models import ModelWait  # noqa: E402
 from .second import told_to_drain  # noqa: E402
+from . import gpu_time  # noqa: E402
 
 
 class LowDisk(RuntimeError):
@@ -4040,7 +4041,9 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             if work and ctx.runs.name == "runs-grid":
                 ctx.monitor = h100_ops.Run(work, "opd-multilingual", t["id"], t["gpus"],
                                            config=(ctx.cfg, t), estimated_seconds=t["hours"] * 3600)
+            gpu_time.CLOCK.begin(t["gpus"])
             execute(ctx, t)
+            spent = gpu_time.CLOCK.end() or {}
             if ctx.monitor:
                 ctx.monitor.finish()
         except LowDisk as error:
@@ -4120,6 +4123,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
                 ctx.monitor.finish("stopped", error)
             raise
         finally:
+            gpu_time.CLOCK.end()         # the time of a task that did not finish is not recorded
             ctx.monitor = None
             if watch is not None:
                 watch.stop()
@@ -4128,14 +4132,15 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         health.success(t)
         skip.clear()
         hours = (time.monotonic() - began) / 3600
-        log(f"done  {t['id']} in {hours:.3f}h")
+        log(f"done  {t['id']} in {hours:.3f}h  {gpu_time.text(spent)}".rstrip())
         logs = ctx.runs / "queue-logs"
         logs.mkdir(exist_ok=True)
         name = (leases.worker if leases is not None else "local").replace("/", "_").replace(":", "_")
         with open(logs / f"{name}.jsonl", "a") as handle:   # one file per worker: appends from several NFS
                                                              # clients to one file can overwrite each other
             handle.write(json.dumps({"task": t["id"], "hours": hours, "gpus": t["gpus"], "est_hours": t["hours"],
-                                     "block": t["block"],
+                                     "block": t["block"], "kind": gpu_time.kind_of({"task": t["id"]}),
+                                     **{k: spent[k] for k in ("parts", "tokens", "gpu_busy") if k in spent},
                                      "worker": leases.worker if leases is not None else None,
                                      "peak_gpu_gb": _peak_gpu_gb(),
                                      "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z")}) + "\n")
@@ -4182,7 +4187,21 @@ def format_status(model, **kwargs):
 
 
 # ================================================================ executors
+def _time_parts():
+    """Seconds per part of a task (gpu_time.py): put around the functions, whose registered files stay as they are."""
+    from . import measure, runtime, train
+    made = lambda out: sum(len(o["response_ids"]) for o in out)     # noqa: E731
+    gpu_time.wrap(runtime.Runtime, "__init__", "load")
+    gpu_time.wrap(runtime.Runtime, "sample", "generate", tokens=made)
+    gpu_time.wrap(runtime.Runtime, "teacher_logprobs", "teacher")
+    gpu_time.wrap(measure, "response_rows", "score")
+    gpu_time.wrap(train.Unit, "step", "train")
+    gpu_time.wrap(train.Unit, "_checkpoint", "save")
+    gpu_time.wrap(train, "save_adapter", "save")
+
+
 def execute(ctx, t):
+    _time_parts()
     out = ctx.dir(t)
     out.mkdir(parents=True, exist_ok=True)
     need = ctx.cfg.get("queue", {}).get("min_free_gb", 30)
