@@ -12,6 +12,7 @@ check_screen() compares the stage lines, the list and the grid and prints a red 
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import heapq
 import json
 import math
@@ -282,6 +283,22 @@ def read(path):
         return None
 
 
+def together(function, paths):
+    """function of every path, many at a time: one read after the other takes minutes on the network disk."""
+    paths = list(paths)
+    if len(paths) < 32:
+        return [function(p) for p in paths]
+    with ThreadPoolExecutor(32) as pool:
+        return list(pool.map(function, paths))
+
+
+def lines_of(path):
+    try:
+        return path.read_text().splitlines()
+    except OSError:
+        return []
+
+
 def tail(path, size=16384):
     try:
         with open(path, "rb") as handle:
@@ -388,18 +405,14 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
         if owner.get("task"):
             held[owner["task"]] = {**owner, "age": age}
     failures = {}
-    for path in sorted((runs / ".failures").glob("*.json")):
-        f = read(path)
+    paths = sorted((runs / ".failures").glob("*.json"))
+    for path, f in zip(paths, together(read, paths)):
         if f and f.get("task"):
             failures[f["task"]] = {**f, "path": str(path)}
 
     measured = []
-    lines = []
-    for log in [runs / "queue.log"] + sorted((runs / "queue-logs").glob("*.jsonl")):   # old single log + per worker
-        try:
-            lines += log.read_text().splitlines()
-        except OSError:
-            continue
+    logs = [runs / "queue.log"] + sorted((runs / "queue-logs").glob("*.jsonl"))   # old single log + per worker
+    lines = [line for part in together(lines_of, logs) for line in part]
     for line in lines:
         try:
             m = json.loads(line)
@@ -493,8 +506,7 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
     overall = (quantile(every, .5), quantile(every, .75), len(every)) if every else None
 
     workers = []
-    for path in sorted((runs / ".workers").glob("*.json")):
-        w = read(path)
+    for w in together(read, sorted((runs / ".workers").glob("*.json"))):
         if not w:
             continue
         age = now - float(w.get("time", 0))
@@ -1170,7 +1182,7 @@ def health_lines(model, width, root):
     for r in quiet[:4]:
         out.append(("bad", f"{r['id']} on {r['host']}: no progress record for {age_text(r['quiet'])} "
                            "(stuck? its worker restarts itself after 2 h without a sign of life and the task is taken again)"))
-    failures = [x for x in (read(p) for p in sorted((runs / ".failures").glob("*.json"))) if x]
+    failures = [x for x in together(read, sorted((runs / ".failures").glob("*.json"))) if x]
     recovered = [f for f in failures if model["index"].get(f.get("task"), {}).get("state") == "done"]
     if failures:
         from collections import Counter

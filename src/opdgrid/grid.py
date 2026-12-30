@@ -54,6 +54,7 @@ its GPU count and prefers tasks that need exactly that many.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import errno
 import json
@@ -197,6 +198,13 @@ class Context:
         """One read-only pass of the analyses: every completion record is read once and the queue is built once."""
         self._scanning = self._report = True
         self._missing = set()
+        return self
+
+    def read_all(self):
+        """report_mode: every completion record at once, 32 reads at a time (they are on a network disk)."""
+        ids = {t["id"] for t in build_queue(self) if t["pair"] == PAIR}
+        with ThreadPoolExecutor(32) as pool:
+            list(pool.map(self.complete, ids))
         return self
 
     def done(self, t):

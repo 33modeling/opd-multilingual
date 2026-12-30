@@ -1,4 +1,5 @@
 """Deep completion checks for the operations snapshot, outside the worker's hot path."""
+from concurrent.futures import ThreadPoolExecutor
 import math
 import os
 from pathlib import Path
@@ -199,20 +200,33 @@ def evidence(ctx, task):
 
 
 def publish(work, ctx, records):
+    """OPDGRID_AUDIT=1 (run.sh report, in the background after its files are written): read the records and curves of
+    every finished task. Until 2026-12-30 each report did this before the short copy, one task after the other: several
+    files for each of 30,000 tasks on the shared disk. Otherwise the findings of the last such pass are shown."""
     left = [r for r in records if r["state"] != "done"]
+    mode = os.environ.get("OPDGRID_AUDIT")
+    report = mode == "1"
+    last = Path(work) / ".h100-ops" / "audit.json"
+    if not report and (left or mode == "0"):
+        return _publish(work, records, left, (h100_ops.read(last) or {}).get("issues") or [])
     issues = []
-    report = os.environ.get("OPDGRID_STATUS_RESULTS") == "1"
     entries = []
+    found = {}
+    if report:
+        with ThreadPoolExecutor(16) as pool:
+            done = [r for r in records if r["state"] == "done"]
+            found = dict(zip((r["id"] for r in done), pool.map(lambda r: _evidence(ctx, r["task"]), done)))
     for r in records:
         if not left or report:
             entry = {"id": r["id"], "done": False}
             if r["state"] == "done":
-                try:
-                    entry = evidence(ctx, r["task"])
-                except (ValueError, TypeError, KeyError, OSError, AttributeError, OverflowError) as error:
-                    issues.append(f"{r['id']}: missing evidence: {error}")
+                got = found[r["id"]] if r["id"] in found else _evidence(ctx, r["task"])
+                if isinstance(got, Exception):
+                    issues.append(f"{r['id']}: missing evidence: {got}")
+                else:
+                    entry = got
             entries.append(entry)
-        # During a live run, a short status must stay cheap. Reports audit completed
+        # During a live run, status must stay cheap. The pass after a report audits completed
         # reward curves. Only a fully finished queue can earn a completion verdict.
         if r["state"] != "done" or (left and not (report and r["task"]["params"].get("curve"))):
             continue
@@ -222,6 +236,19 @@ def publish(work, ctx, records):
             issues.append(f"{r['id']}: {e}")
     if entries:
         issues.extend(h100_recovery.audit(work, "opd-multilingual", entries))
+    if report:
+        h100_ops._write(last, {"issues": issues})
+    _publish(work, records, left, issues)
+
+
+def _evidence(ctx, task):
+    try:
+        return evidence(ctx, task)
+    except (ValueError, TypeError, KeyError, OSError, AttributeError, OverflowError) as error:
+        return error
+
+
+def _publish(work, records, left, issues):
     remaining = sum((r["left_s"] if r["left_s"] is not None else r["dur_low"]) * r["gpus"] for r in left)
     h100_ops.publish(work, "opd-multilingual", len(records), len(records) - len(left),
                      failed=sum(r["state"] == "person" for r in left),

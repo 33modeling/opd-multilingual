@@ -316,6 +316,8 @@ def main(argv=None):
 
             def show():
                 from .rescore import progress_line
+                if args.watch is None:          # one screen: read every record once, side by side
+                    ctx.report_mode().read_all()
                 model = status(ctx, leases, log_dir=os.environ.get("OPDGRID_LOG_DIR"))
                 text = format_status(model, all_nodes=args.all_nodes, full=args.full or args.all_nodes)
                 screen.write_progress(model)

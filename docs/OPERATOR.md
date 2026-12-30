@@ -157,7 +157,7 @@ Do not start or change these unless the human asks. The rest of this file is abo
 - `report` runs the analyses, `status --full` and the record checks and writes a new file
   `$OPD_WORK/reports/<UTC date>/grid-report-<host>-<UTC time>.txt`; `$OPD_WORK/reports/grid-report-latest.txt` points to it. It rewrites the
   files in `runs-grid/analysis/`. If the shared report folder is unavailable, use the printed path under the host runtime folder.
-  The short copy is written first (`SHORT REPORT READY`); the second scoring of saved responses (up to 20 minutes, section 4.1) runs in the background after the report.
+  The short copy is written first (`SHORT REPORT READY`), at most about 5 minutes after the start, and the command ends with it. A study that is not computed by then shows its text of the last report (`NOT NEW`) or `NOT READY`. The full report goes on in the background and then replaces the short copy (log: `$OPD_WORK/logs/report-<host>.log`, with the seconds of every study); the second scoring of saved responses (up to 20 minutes, section 4.1) runs in the background after the report.
 - Every start of `run.sh` tries STOPPED tasks again: always after a code change, at most twice under the same code
   (`Leases.restart_failures`). `retry-failed` deletes **all** failure records; the user does not use it.
 - `stop` creates `runs-grid/STOP`: every worker on every node stops after its current task.

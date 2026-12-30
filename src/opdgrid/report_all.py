@@ -6,10 +6,12 @@ The queue is built once and each COMPLETE.json is read once (32 reads at a time:
 analyses are then forked from that process. <folder>/<study>.txt holds the output of a study and <folder>/analysis.txt
 all of them in the fixed order; <folder>/analysis.done is written when that file is complete. With --records the
 `--records` checks, the diagnosis and the table by task and domain follow (<folder>/<study>-records.txt, ...).
+--within S (run.sh report): after S seconds <folder>/analysis.txt is written with the studies that are ready; for the
+others it has their text of the last report (runs-grid/analysis/last-text/), marked with its time. The newest studies
+start first. The complete analysis.txt replaces it when all are done. Every study prints how long it took.
 The exit code is the first non-zero code of an analysis.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import multiprocessing
 import os
 from pathlib import Path
@@ -18,7 +20,7 @@ import time
 import traceback
 
 from . import cli
-from .grid import PAIR, Context, build_queue, load_config
+from .grid import Context, load_config
 
 STUDIES = ("analyze", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18",
            "v19", "v20", "v21", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "v32", "v33", "v22", "v23")
@@ -47,20 +49,25 @@ def _child(path, argv):
     os._exit(code)
 
 
-def run(jobs, limit):
-    """jobs: {name: (path, argv, name it waits for or None)}. Returns {name: exit code}."""
+def run(jobs, limit, tick=lambda codes: None):
+    """jobs: {name: (path, argv, name it waits for or None)}. Returns {name: exit code}. tick(codes so far) runs in
+    every round."""
     fork, left, live, codes = multiprocessing.get_context("fork"), dict(jobs), {}, {}
+    began = {}
     while left or live:
+        tick(codes)
         for name in list(left):
             path, argv, after = left[name]
             if len(live) < limit and (after not in jobs or after in codes):
                 live[name] = fork.Process(target=_child, args=(str(path), argv))
                 live[name].start()
+                began[name] = time.monotonic()
                 del left[name]
         for name, process in list(live.items()):
             if not process.is_alive():
                 process.join()
                 codes[name] = process.exitcode
+                print(f"report time: {name} {time.monotonic() - began[name]:.0f}s", flush=True)
                 del live[name]
         time.sleep(0.02)
     return codes
@@ -72,24 +79,54 @@ def main(argv=None):
     parser.add_argument("--dir", required=True)
     parser.add_argument("--root", default=".")
     parser.add_argument("--records", action="store_true")
+    parser.add_argument("--within", type=float, default=None, metavar="S")
     parser.add_argument("--jobs", type=int, default=min(12, max(2, len(os.sched_getaffinity(0)) // 2)))
     args = parser.parse_args(argv)
     folder, cfg = Path(args.dir), load_config(args.config)
     folder.mkdir(parents=True, exist_ok=True)
-    ctx = cli.SHARED = Context(cfg, root=args.root).report_mode()
-    ids = {t["id"] for t in build_queue(ctx) if t["pair"] == PAIR}
-    with ThreadPoolExecutor(32) as pool:
-        list(pool.map(ctx.complete, ids))
+    start = time.monotonic()
+    ctx = cli.SHARED = Context(cfg, root=args.root).report_mode().read_all()
+    print(f"report time: completion records {time.monotonic() - start:.0f}s", flush=True)
     base = ["--config", args.config, "--root", args.root]
     names = [s for s in STUDIES if s == "analyze" or cfg.get(s)]
-    codes = run({s: (folder / f"{s}.txt", [*base, s], AFTER.get(s)) for s in names}, args.jobs)
-    text = []
-    for s in names:
-        text.append((folder / f"{s}.txt").read_text(errors="replace"))
-        if codes[s]:
-            text.append(f"({s} analysis failed, rc {codes[s]})\n")
-    (folder / "analysis.txt").write_text("\n".join(text))
-    (folder / "analysis.done").write_text("")
+    last = ctx.runs / "analysis" / "last-text"
+
+    def write(codes):
+        text = []
+        for s in names:
+            if s in codes:
+                text.append((folder / f"{s}.txt").read_text(errors="replace"))
+                if codes[s]:
+                    text.append(f"({s} analysis failed, rc {codes[s]})\n")
+                continue
+            try:
+                old = (last / f"{s}.txt").read_text(errors="replace")
+                when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime((last / f"{s}.txt").stat().st_mtime))
+                title, _, rest = old.lstrip("\n").partition("\n")
+                text.append(f"{title}\n(NOT NEW: {s} as computed at {when}; it was not ready in time)\n{rest}")
+            except OSError:
+                text.append(f"== design {s}\n(NOT READY: {s} is still being computed; it will be in the full report)\n")
+        part = folder / "analysis.part"
+        part.write_text("\n".join(text))
+        os.replace(part, folder / "analysis.txt")
+        (folder / "analysis.done").write_text(" ".join(s for s in names if s not in codes))
+
+    def early(codes):
+        if args.within is not None and time.monotonic() - start > args.within and not (folder / "analysis.done").exists():
+            write(codes)
+    newest = sorted(names, key=lambda s: -int(s[1:]) if s[1:].isdigit() else 0)
+    codes = run({s: (folder / f"{s}.txt", [*base, s], AFTER.get(s)) for s in newest}, args.jobs, early)
+    write(codes)
+    try:
+        last.mkdir(parents=True, exist_ok=True)
+        for s in names:
+            if not codes[s]:
+                part = last / f".{s}.{os.getpid()}"
+                part.write_text((folder / f"{s}.txt").read_text(errors="replace"))
+                os.replace(part, last / f"{s}.txt")
+    except OSError as error:
+        print(f"texts not kept for the next report: {error}", flush=True)
+    (folder / "analysis.all").write_text("")
     if args.records:
         rest = {f"{s}-records": (folder / f"{s}-records.txt", [*base, s, "--records"], None)
                 for s in names if s not in NO_RECORDS}

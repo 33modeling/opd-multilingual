@@ -26,7 +26,7 @@ git pull --ff-only; cat AGENTS.md
 
 ## 2. report 뽑아서 저장하기
 
-1. `bash scripts/run.sh report` (몇 분 걸린다. 명령 제한 시간은 허용되는 만큼 길게 둔다. 파일은 명령이 새로 저장한다. 중간에 끊겨도 아래 2의 경로가 이미 나왔으면 그 파일을 쓴다.)
+1. `bash scripts/run.sh report` (길어도 5분 남짓이면 끝난다. 명령 제한 시간은 600초로 둔다. 전체 보고서는 뒤에서 이어서 쓰므로 기다리지 않는다.)
 2. 출력에서 `-short.txt`로 끝나는 경로를 찾는다. 이것이 사용자가 달라는 report txt다. 저장 위치: `$OPD_WORK/reports/<날짜>/grid-report-<노드>-<시각>-short.txt`
 3. 답에는 화면에 나온 실제 경로를 쓴다. `grep '┃' <그 경로>`로 진행률 줄을 읽는다.
 4. 아래 두 줄만 답한다. 파일 내용을 옮겨 적거나 요약하지 않는다.

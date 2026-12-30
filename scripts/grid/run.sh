@@ -837,22 +837,31 @@ case "$ACTION" in
     ALL_PID=
     trap '[ -z "$ALL_PID" ] || kill "$ALL_PID" 2>/dev/null || true; rm -rf "$EARLY"' EXIT
     if [ $FRESH = 0 ]; then
-      "$(python_path)" -m opdgrid.report_all --config "$CONFIG" --dir "$EARLY/all" --records > "$EARLY/all.log" 2>&1 &
+      # The command ends with the short copy, WITHIN seconds after its start at the latest; the rest goes on in the
+      # background (a tool that runs this command may stop it after 15 minutes).
+      WITHIN=${OPD_REPORT_WITHIN:-240} BEGAN=$SECONDS
+      setsid "$(python_path)" -m opdgrid.report_all --config "$CONFIG" --dir "$EARLY/all" --records --within "$WITHIN" > "$EARLY/all.log" 2>&1 < /dev/null &
       ALL_PID=$!
-      OPDGRID_STATUS_RESULTS=1 OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status --full > "$EARLY/status" 2>&1 \
-        || echo "(status failed, rc $?)" >> "$EARLY/status"
+      ( OPDGRID_AUDIT=0 OPDGRID_STATUS_RESULTS=1 OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status --full > "$EARLY/status.part" 2>&1 \
+          || echo "(status failed, rc $?)" >> "$EARLY/status.part"
+        mv "$EARLY/status.part" "$EARLY/status" 2>/dev/null ) &
+      STATUS_PID=$!
+      while [ ! -f "$EARLY/status" ] && kill -0 "$STATUS_PID" 2>/dev/null && [ $((SECONDS - BEGAN)) -lt $((WITHIN + 60)) ]; do sleep 0.2; done
+      [ -f "$EARLY/status" ] || echo "(status was not ready in $((SECONDS - BEGAN)) s; it will be in the full report)" > "$EARLY/status.none"
+      log "report time: status $((SECONDS - BEGAN))s"
       while [ ! -f "$EARLY/all/analysis.done" ] && kill -0 "$ALL_PID" 2>/dev/null; do sleep 0.2; done
       if [ ! -f "$EARLY/all/analysis.done" ]; then
         mkdir -p "$EARLY/all"; { echo "(analysis failed)"; cat "$EARLY/all.log"; } > "$EARLY/all/analysis.txt"
       fi
-      { echo "$TITLE"; echo; echo "== analysis"; cat "$EARLY/all/analysis.txt"; echo; echo "== status"; cat "$EARLY/status"
+      { echo "$TITLE"; echo; echo "== analysis"; cat "$EARLY/all/analysis.txt"; echo; echo "== status"; cat "$EARLY/status" 2>/dev/null || cat "$EARLY/status.none"
       } > "$EARLY/$NAME"
       if "$(python_path)" "$REPO/scripts/short_report.py" "$EARLY/$NAME" >/dev/null; then
         cp "$EARLY/${NAME%.txt}-short.txt" "${OUT%.txt}-short.txt"
         log "SHORT REPORT READY: ${OUT%.txt}-short.txt"
-        log "the full report goes on; it can be stopped, the short file stays"
+        log "report time: short copy after $((SECONDS - BEGAN))s"
       fi
     fi
+    full_report() {
     { echo "$TITLE"
       if [ $FRESH = 1 ]; then
         echo; echo "== analysis"
@@ -864,13 +873,16 @@ case "$ACTION" in
         OPDGRID_STATUS_RESULTS=1 OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status --full 2>&1 || exit $?
         echo; echo "== measured hours"; echo "(no finished task yet)"
       else
+      wait "$ALL_PID" 2>/dev/null || while alive "$ALL_PID"; do sleep 1; done
+      ALL_PID=
+      while [ ! -f "$EARLY/status" ] && alive "$STATUS_PID"; do sleep 1; done
       echo; echo "== analysis"; cat "$EARLY/all/analysis.txt"
-      wait "$ALL_PID" || true; ALL_PID=
       echo; echo "== diagnosis"; cat "$EARLY/all/diagnose.txt" 2>/dev/null || echo "(diagnosis failed)"
       echo; cat "$EARLY/all/domains.txt" 2>/dev/null || echo "(by task and domain failed)"
       # the second scoring goes on after the report (below); here are the files scored so far
       echo; corrected 2>&1 || echo "(corrected scorer failed, rc $?)"
-      echo; echo "== status"; cat "$EARLY/status"
+      echo; echo "== status"; cat "$EARLY/status" 2>/dev/null || cat "$EARLY/status.none"
+      echo; echo "== report time"; grep '^report time' "$EARLY/all.log" || true
       echo; echo "== measured hours"
       if ls runs-grid/queue-logs/*.jsonl >/dev/null 2>&1 || [ -f runs-grid/queue.log ]; then
         cat runs-grid/queue.log runs-grid/queue-logs/*.jsonl 2>/dev/null | tail -c 200000 || true
@@ -916,6 +928,20 @@ case "$ACTION" in
         setsid nice -n 10 "$(python_path)" -m opdgrid.rescore --config "$CONFIG" run --minutes "${OPD_RESCORE_MINUTES:-20}" \
           --workers "$(( cores > 32 ? 16 : (cores + 1) / 2 ))" || rc=$?
         echo "second scoring after the report: exit $rc" ) >> "$WORK/logs/rescore-$HOST.log" 2>&1 < /dev/null &
+    fi
+    # every finished record read again and compared (ops_audit.publish): at most twice a day, for the next status
+    if [ $FRESH = 0 ] && [ -z "$(find "$WORK/.h100-ops/audit.json" -mmin -720 2>/dev/null)" ]; then
+      OPDGRID_AUDIT=1 nice -n 10 flock -n "$RT/audit.lock" "$(python_path)" -m opdgrid --config "$CONFIG" queue status > /dev/null || true
+    fi
+    }
+    if [ $FRESH = 1 ] || [ "${OPD_REPORT_WAIT:-0}" = 1 ]; then full_report
+    else
+      trap - EXIT
+      set -m       # a process group of its own: the end of the terminal or tool that ran this command does not reach it
+      ( trap '' HUP INT; trap '[ -z "$ALL_PID" ] || kill "$ALL_PID" 2>/dev/null || true; rm -rf "$EARLY"' EXIT
+        full_report ) >> "$WORK/logs/report-$HOST.log" 2>&1 < /dev/null &
+      set +m
+      log "the full report is being written in the background: $OUT (log: $WORK/logs/report-$HOST.log)"
     fi ;;
   smoke|workers|all)
     rm -f runs-grid/STOP smoke-runs-grid/STOP
