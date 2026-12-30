@@ -1,0 +1,40 @@
+{
+ "v35": {
+  "design": "configs/prereg-v35.json",
+  "student": "Qwen/Qwen3-1.7B",
+  "teacher": "Qwen/Qwen3-30B-A3B",
+  "seeds": [
+   581,
+   591,
+   601,
+   611,
+   621,
+   631,
+   641,
+   651
+  ],
+  "language": "mgsm-en",
+  "arms": {
+   "new": {
+    "updates": 4,
+    "evaluate": [
+     1,
+     2,
+     4
+    ]
+   },
+   "same": {
+    "updates": 8,
+    "evaluate": [
+     4,
+     8
+    ]
+   }
+  },
+  "arms_note": "new = a different problem at every update, the first problems of the opd-v31 arm en; same = the first of these problems at every update, with new student solutions each time",
+  "record": {
+   "snapshot_every": 1,
+   "max_gap_updates": 1
+  }
+ }
+}

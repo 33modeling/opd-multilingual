@@ -120,7 +120,7 @@ Swahili, Russian and German, Qwen3 1.7B and 4B. See [v27](v27.md).
 [v28](v28.md) tests recovery after RLVR resumes and transfer between languages.
 [v30](v30.md) (`v30-*`, zh and es: OPD on 2 to 25 problems in the question language or in English, then RLVR again) is
 taken by workers right after v25 (`run_order` in `src/opdgrid/grid.py`). [v31](v31.md) (`v31-opd`, OPD in one, four or
-eight languages after the eight-language RLVR of v22) comes first, then v30, [v34](v34.md) (`v34-*`, one anchor per
+eight languages after the eight-language RLVR of v22) comes first with [v35](v35.md) (`v35-opd`, 1, 2 and 4 problems), then v30, [v34](v34.md) (`v34-*`, one anchor per
 language group, with the v33 RLVR runs it starts from) and [v32](v32.md) (`v32-*`, v30 on fr, ja and th).
 [v29](v29.md) adds 32 SFT prompt evaluations after v28. Use the paired counts in
 `runs-grid/analysis/v29.json` to check whether all three older controls per evaluation are available.
@@ -545,6 +545,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | design v26 | `src/opdgrid/v26.py`, `configs/v26.json`, `configs/prereg-v26.json` | `tests_grid/test_v26.py` |
 | design v27 | `src/opdgrid/v27.py`, `configs/v27.json`, `configs/prereg-v27.json` | `tests_grid/test_v27.py` |
 | design v29 | [SFT and RLVR language instructions](v29.md), `src/opdgrid/v29.py`, `configs/v29.json`, `configs/prereg-v29.json` | `python -m pytest -q tests_grid/test_v29.py` checks all 32 additions, control reuse and paired results |
+| design v35 | [OPD on 1, 2 and 4 problems, one problem repeated](v35.md), `src/opdgrid/v35.py`, `configs/v35.json`, `configs/prereg-v35.json` | `python -m pytest -q tests_grid/test_v35.py` |
 | design v34 | [One anchor per language group, four students](v34.md), `src/opdgrid/v34.py`, `src/opdgrid/global_mgsm.py`, `configs/v34.json`, `configs/v34-data.json`, `configs/prereg-v34.json` | `python -m pytest -q tests_grid/test_v34.py` |
 | design v33 | [Shared RLVR across models](v33.md), `src/opdgrid/v33.py`, `configs/v33.json`, `configs/prereg-v33.json` | `python -m pytest -q tests_grid/test_v33.py` |
 | design v32 | [opd-v30 on French, Japanese and Thai](v32.md), `src/opdgrid/v32.py`, `configs/v32.json`, `configs/prereg-v32.json` | `python -m pytest -q tests_grid/test_v32.py` |

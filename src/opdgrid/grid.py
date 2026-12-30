@@ -530,6 +530,9 @@ def _build_queue(ctx):
     if cfg.get("v34"):
         from .v34 import experiment as v34_tasks
         out.extend(v34_tasks(ctx, out))
+    if cfg.get("v35"):
+        from .v35 import experiment as v35_tasks
+        out.extend(v35_tasks(ctx, out))
     return out
 
 
@@ -3471,11 +3474,11 @@ AFTER_V30 = ("v22", "v23", "v26", "v27", "v28", "v29")
 
 def order_rank(t):
     design = t["block"].split("-")[0]
-    return 5 if design in AFTER_V30 else {"v31": 1, "v30": 2, "v34": 3, "v32": 4, "v33": 6}.get(design, 0)
+    return 5 if design in AFTER_V30 else {"v31": 1, "v35": 1, "v30": 2, "v34": 3, "v32": 4, "v33": 6}.get(design, 0)
 
 
 def run_order(tasks):
-    """Workers take opd-v31 (abstract), v30, v34 and v32 (main text, 2027-01-05) before the designs after v25. The v33
+    """Workers take opd-v31 and v35 (abstract), v30, v34 and v32 (main text, 2027-01-05) before the designs after v25. The v33
     RLVR runs that v34 starts from go with v34. Ids and build_queue do not change."""
     needed = {t["params"]["start"] for t in tasks if t["block"] == "v34-opd" and t["kind"] == "train"}
     return sorted(tasks, key=lambda t: min(order_rank(t), 3) if t["id"] in needed else order_rank(t))
@@ -4557,6 +4560,10 @@ def build_plan(ctx, t):
         plan["rollout"]["samples"] = int(chosen["samples"])
         plan["config_select"] = {"task": p["config_select"], **chosen}
         updates = int(p["budget_responses"]) // int(chosen["samples"])
+    if p.get("v35"):
+        from .v35 import fixed_steps
+        plan["steps"] = fixed_steps(ctx, p)
+        return plan
     if p.get("v34"):
         from .v34 import fixed_steps
         plan["steps"] = fixed_steps(ctx, p)

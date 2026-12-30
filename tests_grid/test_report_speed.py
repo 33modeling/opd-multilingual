@@ -36,6 +36,7 @@ def test_a_slow_study_does_not_hold_the_others_back(tmp_path, monkeypatch):
     runs = tmp_path / "runs-grid"
     ctx = SimpleNamespace(runs=runs)
     ctx.report_mode = ctx.read_all = lambda: ctx
+    monkeypatch.setattr(report_all.cli, "SHARED", None)   # main() sets it; put it back for the next tests
     monkeypatch.setattr(report_all, "Context", lambda cfg, root: ctx)
     monkeypatch.setattr(report_all, "load_config", lambda c: {"v30": 1, "v31": 1, "v32": 1})
     slow = {"v30": 1.5, "v32": 1.5}

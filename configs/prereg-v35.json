@@ -1,0 +1,19 @@
+{
+ "name": "prereg-v35",
+ "date": "2026-12-31",
+ "design": "configs/v35.json and docs/v35.md",
+ "registered_before_any_run": "No v35 run has started. CPU fixtures test the code.",
+ "known_before_registration": [
+  "The report of 30 December 2026, 15:33 UTC: opd-v22 at eight seeds and one seed of the opd-v31 arm en at 8 and 32 problems (no Bengali score). They chose this design. The analysis is exploratory."
+ ],
+ "new_tasks": 336,
+ "new_training_runs": 16,
+ "planning_gpu_hours": 33.9,
+ "sha256": {
+  "configs/v35.json": "1384c65f824454dc15a857abd5ba462616d4802956c32ad5e5d44661ba19845f",
+  "src/opdgrid/v35.py": "34027d7ca00928114dd8c0b884f4d31e188c017dccad05bfd76c8e9d4bc40728",
+  "docs/v35.md": "03b5d61269015e3636dd7be6f703410d9667dd31b0f0f088b41b26638951dd6d"
+ },
+ "queue_sha256": "ee8ce7b0f298d5d6e04bb88eeb277f90460f12efb8aa02845ea9004ff44a01c7",
+ "ids_sha256": "41c2722f0f9e93944529738ee003aa700c1eb45d120964cb577a2a60934fe520"
+}

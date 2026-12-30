@@ -48,6 +48,8 @@ Design v16 (`configs/v16.json`, registered in `configs/prereg-v16.json`): four g
 
 [opd-v29](v29.md) measures how an explicit language instruction changes Bengali and German use before and after answer-only RLVR. It adds 32 SFT evaluations and reuses the other three conditions.
 
+[opd-v35](v35.md) asks whether OPD on 1, 2 or 4 English problems restores eight languages, and whether one repeated problem does as well.
+
 [opd-v34](v34.md) gives each of five language groups one anchor (English, Spanish, Russian, Urdu, Telugu) and tests ten related languages on four students.
 
 [opd-v33](v33.md) repeats the shared eight-language RLVR comparison on six more students and re-scores joint success at four cutoffs.
