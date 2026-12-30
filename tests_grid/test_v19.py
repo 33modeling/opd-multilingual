@@ -59,7 +59,9 @@ def test_registration_hashes_and_default_script():
     for name, digest in reg["sha256"].items():
         assert sha256_file(name) == digest, name
     script = Path("scripts/grid/run.sh").read_text()
-    for text in ("CONFIG=$CONFIG,configs/v19.json", '--config "$CONFIG" v19 ||', "v19 --records", "analysis/v19.json"):
+    from opdgrid.report_all import STUDIES
+    assert "v19" in STUDIES and "opdgrid.report_all" in script
+    for text in ("CONFIG=$CONFIG,configs/v19.json", "v19 --records", "analysis/v19.json"):
         assert text in script, text
     assert "v19" in GRID_DESIGNS and {"v19-languages", "v19-olmo"} <= set(BLOCK_LABEL)
 

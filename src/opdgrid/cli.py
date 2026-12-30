@@ -47,6 +47,9 @@ def visible_gpus():
         return 1
 
 
+SHARED = None   # the context of opdgrid.report_all, read once and used by every analysis
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="opdgrid")
     parser.add_argument("--config", default=None, help="config JSON(s) merged over configs/grid.json, comma-separated")
@@ -202,7 +205,9 @@ def main(argv=None):
                           "teacher_conditions": "T-def = student prompt; T-en = MGSM only"}, indent=1,
                          ensure_ascii=False))
         return
-    ctx = Context(cfg, root=args.root)
+    ctx = SHARED if SHARED is not None else Context(cfg, root=args.root)
+    if args.command != "queue":
+        ctx.report_mode() if SHARED is None else None
     stop = args.stop_file if getattr(args, "stop_file", None) else str(ctx.runs / "STOP")
     if args.command == "queue":
         from .grid import dry_run, format_status, run_queue, status

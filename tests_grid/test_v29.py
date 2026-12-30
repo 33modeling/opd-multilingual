@@ -37,7 +37,9 @@ def test_registered_queue_preserves_every_existing_control(tmp_path):
     with pytest.raises(ValueError, match="control"):
         v29.experiment(study, [t for t in prev if t["id"] != "v27/prompt/4b/mgsm-bn/s581"])
     script = Path("scripts/grid/run.sh").read_text()
-    for snippet in ("CONFIG=$CONFIG,configs/v29.json", '--config "$CONFIG" v29 ||', "v29 --records", "analysis/v29.json"):
+    from opdgrid.report_all import STUDIES
+    assert "v29" in STUDIES and "opdgrid.report_all" in script
+    for snippet in ("CONFIG=$CONFIG,configs/v29.json", "v29 --records", "analysis/v29.json"):
         assert snippet in script
 
 

@@ -189,7 +189,15 @@ class Context:
 
     # Cache positive reads during a worker's scans of thousands of tasks on NFS. A new status command
     # checks from disk, and execution checks its inputs again even if the queue cached an earlier result.
+    def report_mode(self):
+        """One read-only pass of the analyses: every completion record is read once and the queue is built once."""
+        self._scanning = self._report = True
+        self._missing = set()
+        return self
+
     def done(self, t):
+        if self.__dict__.get("_report") and t["pair"] == PAIR:
+            return self.complete(t["id"]) is not None
         key = (t["pair"], t["id"])
         cache = self.__dict__.setdefault("_done", set())
         if self.__dict__.get("_scanning") and key in cache:
@@ -205,8 +213,12 @@ class Context:
         cache = self.__dict__.setdefault("_complete", {})
         if self.__dict__.get("_scanning") and id in cache:
             return cache[id]
+        if self.__dict__.get("_report") and id in self._missing:
+            return None
         record = receipt.read_complete(self.runs / PAIR / id, id)
         if record is None:
+            if self.__dict__.get("_report"):
+                self._missing.add(id)
             cache.pop(id, None)
             return None
         cache[id] = record
@@ -349,6 +361,14 @@ def eval_items(ctx, unit, limit=None):
 
 # ================================================================ queue
 def build_queue(ctx):
+    if not ctx.__dict__.get("_report"):
+        return _build_queue(ctx)
+    if ctx.__dict__.get("_report_queue") is None:
+        ctx._report_queue = _build_queue(ctx)
+    return [{**t, "deps": list(t["deps"]), "params": dict(t["params"])} for t in ctx._report_queue]
+
+
+def _build_queue(ctx):
     cfg = ctx.cfg
     g, E, T = cfg["grid"], cfg["eval"], cfg["teacher_targets"]
     e = cfg["estimates_hours"]

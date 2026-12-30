@@ -2033,6 +2033,18 @@ def test_v10_queue_end_to_end_plans_records_analysis_status(grid_env, tmp_path, 
     out = capsys.readouterr().out
     assert "v10 records:" in out and "PROBLEM" not in out and "design v10" in out
     assert read_json(ctx.runs / "analysis" / "v10.json")["records"]["ok"]
+    # the report path (one read of the queue and the records, forked analyses) prints the same text as the commands
+    import subprocess
+    import sys
+    folder = tmp_path / "all"
+    subprocess.run([sys.executable, "-m", "opdgrid.report_all", "--config", str(conf), "--root", str(tmp_path), "--dir",
+                    str(folder), "--records", "--jobs", "4"], check=False, timeout=50, capture_output=True)
+    assert (folder / "analysis.done").exists() and (folder / "v10-records.txt").stat().st_size
+    for study in ("analyze", "v4", "v6", "v9", "v10"):
+        if study in ("analyze", *over):
+            capsys.readouterr()
+            main(["--config", str(conf), "--root", str(tmp_path), study])
+            assert capsys.readouterr().out == (folder / f"{study}.txt").read_text(), study
     screen = format_status(status(ctx), gpus=[], host="here", width=200, full=True)
     assert "v10 RL equal GPU-h" in screen and "screen counts disagree" not in screen, screen
 

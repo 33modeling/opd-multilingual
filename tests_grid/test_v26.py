@@ -38,7 +38,9 @@ def test_registered_queue_preserves_earlier_plans(tmp_path):
         before.add(t["id"])
     assert "v26" in GRID_DESIGNS
     script = Path("scripts/grid/run.sh").read_text()
-    for text in ("CONFIG=$CONFIG,configs/v26.json", '--config "$CONFIG" v26 ||', "v26 --records", "analysis/v26.json"):
+    from opdgrid.report_all import STUDIES
+    assert "v26" in STUDIES and "opdgrid.report_all" in script
+    for text in ("CONFIG=$CONFIG,configs/v26.json", "v26 --records", "analysis/v26.json"):
         assert text in script
     with pytest.raises(ValueError, match="handoff"):
         v26.experiment(ctx, [t for t in prev if t["id"] != "handoff/1.7b/s661"])

@@ -59,7 +59,9 @@ def test_registration_hashes_names_and_default_script(tmp_path):
     for name, digest in reg["sha256"].items():
         assert sha256_file(name) == digest, name
     script = Path("scripts/grid/run.sh").read_text()
-    for text in ("CONFIG=$CONFIG,configs/v23.json", '--config "$CONFIG" v23 ||', "v23 --records", "analysis/v23.json"):
+    from opdgrid.report_all import STUDIES
+    assert "v23" in STUDIES and "opdgrid.report_all" in script
+    for text in ("CONFIG=$CONFIG,configs/v23.json", "v23 --records", "analysis/v23.json"):
         assert text in script, text
     cfg = _ctx(tmp_path).cfg
     assert "v23" in GRID_DESIGNS and {f"v23-{p}" for p in NEW} | {"v23-setup", "v23-long"} <= set(BLOCK_LABEL)

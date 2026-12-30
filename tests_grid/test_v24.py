@@ -56,7 +56,9 @@ def test_registration_hashes_and_default_script():
     for n, digest in json.load(open("configs/prereg-v24.json"))["sha256"].items():
         assert sha256_file(n) == digest, n
     script = Path("scripts/grid/run.sh").read_text()
-    for text in ("CONFIG=$CONFIG,configs/v24.json", '--config "$CONFIG" v24 ||', "v24 --records", "analysis/v24.json"):
+    from opdgrid.report_all import STUDIES
+    assert "v24" in STUDIES and "opdgrid.report_all" in script
+    for text in ("CONFIG=$CONFIG,configs/v24.json", "v24 --records", "analysis/v24.json"):
         assert text in script, text
     assert "v24" in GRID_DESIGNS and {f"v24-{b}" for b in ("olmo", "qwen", "curve", "long")} <= set(BLOCK_LABEL)
 

@@ -527,38 +527,15 @@ smoke() {
 
 # Every analysis runs even if an earlier one exits non-zero (e.g. a v6 records PROBLEM); the first non-zero code is
 # returned at the end.
-analyze() {
-  local rc=0 py
-  py=$(python_path)
-  "$py" -m opdgrid --config "$CONFIG" analyze || rc=$?
-  echo; "$py" -m opdgrid --config "$CONFIG" v4 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v5 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v6 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v7 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v8 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v9 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v10 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v11 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v12 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v13 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v14 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v15 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v16 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v17 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v18 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v19 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v20 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v21 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v24 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v25 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v26 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v27 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v28 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v29 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v22 || { [ "$rc" != 0 ] || rc=$?; }
-  echo; "$py" -m opdgrid --config "$CONFIG" v23 || { [ "$rc" != 0 ] || rc=$?; }
-  return "$rc"
-}
+# One process reads the queue and the completion records once and forks the analyses (src/opdgrid/report_all.py).
+analyze() (
+  tmp=$(mktemp -d) || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  rc=0
+  "$(python_path)" -m opdgrid.report_all --config "$CONFIG" --dir "$tmp" || rc=$?
+  cat "$tmp/analysis.txt" || exit 1
+  exit "$rc"
+)
 
 # registered and corrected results side by side (runs-grid/analysis/rescore-v2.json)
 corrected() { "$(python_path)" -m opdgrid.rescore --config "$CONFIG" compare; }
@@ -618,9 +595,33 @@ case "$ACTION" in
       mkdir -p "$REPORT_DIR/$DAY"
     fi
     OUT="$REPORT_DIR/$DAY/grid-report-$HOST-$STAMP.txt"
-    log "report: registered analyses, then up to ${OPD_RESCORE_MINUTES:-20} min of second scoring where it is not finished"
-    { echo "== grid report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
-      if "$(python_path)" -c 'import sys; from opdgrid.ops_audit import fresh_queue; sys.exit(0 if fresh_queue(*sys.argv[1:]) else 1)' runs-grid "$OPD_MLOPD_RUNS"; then
+    log "report: registered analyses, the short copy first"
+    TITLE="== grid report $(date -u +%FT%TZ) $HOST code $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || true)"
+    FRESH=0
+    if "$(python_path)" -c 'import sys; from opdgrid.ops_audit import fresh_queue; sys.exit(0 if fresh_queue(*sys.argv[1:]) else 1)' runs-grid "$OPD_MLOPD_RUNS"; then FRESH=1; fi
+    # Results and status first: the short copy is ready before the long parts, and it stays when the rest is stopped.
+    EARLY=$(mktemp -d); NAME=$(basename "$OUT")
+    ALL_PID=
+    trap '[ -z "$ALL_PID" ] || kill "$ALL_PID" 2>/dev/null || true; rm -rf "$EARLY"' EXIT
+    if [ $FRESH = 0 ]; then
+      "$(python_path)" -m opdgrid.report_all --config "$CONFIG" --dir "$EARLY/all" --records > "$EARLY/all.log" 2>&1 &
+      ALL_PID=$!
+      OPDGRID_STATUS_RESULTS=1 OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status --full > "$EARLY/status" 2>&1 \
+        || echo "(status failed, rc $?)" >> "$EARLY/status"
+      while [ ! -f "$EARLY/all/analysis.done" ] && kill -0 "$ALL_PID" 2>/dev/null; do sleep 0.2; done
+      if [ ! -f "$EARLY/all/analysis.done" ]; then
+        mkdir -p "$EARLY/all"; { echo "(analysis failed)"; cat "$EARLY/all.log"; } > "$EARLY/all/analysis.txt"
+      fi
+      { echo "$TITLE"; echo; echo "== analysis"; cat "$EARLY/all/analysis.txt"; echo; echo "== status"; cat "$EARLY/status"
+      } > "$EARLY/$NAME"
+      if "$(python_path)" "$REPO/scripts/short_report.py" "$EARLY/$NAME" >/dev/null; then
+        cp "$EARLY/${NAME%.txt}-short.txt" "${OUT%.txt}-short.txt"
+        log "SHORT REPORT READY: ${OUT%.txt}-short.txt"
+        log "the full report goes on; it can be stopped, the short file stays"
+      fi
+    fi
+    { echo "$TITLE"
+      if [ $FRESH = 1 ]; then
         echo; echo "== analysis"
         echo "No task artifacts yet. Registered analyses, second scoring and intermediate measurements are pending."
         echo "WARNING no results in $WORK/runs-grid (WORK from $WORK_FROM). Folders that hold results:"
@@ -630,44 +631,23 @@ case "$ACTION" in
         OPDGRID_STATUS_RESULTS=1 OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status --full 2>&1 || exit $?
         echo; echo "== measured hours"; echo "(no finished task yet)"
       else
-      echo; echo "== analysis"; analyze 2>&1 || echo "(analysis failed, rc $?)"
-      echo; echo "== diagnosis"; "$(python_path)" -m opdgrid --config "$CONFIG" diagnose 2>&1 || echo "(diagnosis failed, rc $?)"
-      echo; "$(python_path)" -m opdgrid --config "$CONFIG" domains 2>&1 || echo "(by task and domain failed, rc $?)"
-      # up to 20 minutes of the second scoring (it continues at the next start or report), then the comparison
-      cores=$(nproc --all)   # plain nproc answers OMP_NUM_THREADS
-      nice -n 10 "$(python_path)" -m opdgrid.rescore --config "$CONFIG" run --minutes "${OPD_RESCORE_MINUTES:-20}" \
-        --workers "$(( cores > 32 ? 16 : (cores + 1) / 2 ))" >> "$WORK/logs/rescore-$HOST.log" 2>&1 \
-        || echo "(second scoring failed, rc $?; see $WORK/logs/rescore-$HOST.log)"
+      echo; echo "== analysis"; cat "$EARLY/all/analysis.txt"
+      wait "$ALL_PID" || true; ALL_PID=
+      echo; echo "== diagnosis"; cat "$EARLY/all/diagnose.txt" 2>/dev/null || echo "(diagnosis failed)"
+      echo; cat "$EARLY/all/domains.txt" 2>/dev/null || echo "(by task and domain failed)"
+      # the second scoring goes on after the report (below); here are the files scored so far
       echo; corrected 2>&1 || echo "(corrected scorer failed, rc $?)"
-      echo; echo "== status"; OPDGRID_STATUS_RESULTS=1 OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status --full 2>&1 || echo "(status failed, rc $?)"
+      echo; echo "== status"; cat "$EARLY/status"
       echo; echo "== measured hours"
       if ls runs-grid/queue-logs/*.jsonl >/dev/null 2>&1 || [ -f runs-grid/queue.log ]; then
         cat runs-grid/queue.log runs-grid/queue-logs/*.jsonl 2>/dev/null | tail -c 200000 || true
       else echo "(no finished task yet)"; fi
       echo; echo "== grid.json"
-      echo; echo "== v6 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v6 --records 2>&1 | tail -20 || true
-      echo; echo "== v7 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v7 --records 2>&1 | tail -20 || true
-      echo; echo "== v8 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v8 --records 2>&1 | tail -20 || true
-      echo; echo "== v9 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v9 --records 2>&1 | tail -20 || true
-      echo; echo "== v10 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v10 --records 2>&1 | tail -20 || true
-      echo; echo "== v11 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v11 --records 2>&1 | tail -20 || true
-      echo; echo "== v12 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v12 --records 2>&1 | tail -20 || true
-      echo; echo "== v13 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v13 --records 2>&1 | tail -20 || true
-      echo; echo "== v14 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v14 --records 2>&1 | tail -20 || true
-      echo; echo "== v15 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v15 --records 2>&1 | tail -20 || true
-      echo; echo "== v16 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v16 --records 2>&1 | tail -20 || true
-      echo; echo "== v18 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v18 --records 2>&1 || echo "v18 record verification failed"
-      echo; echo "== v19 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v19 --records 2>&1 | tail -20 || true
-      echo; echo "== v20 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v20 --records 2>&1 | tail -20 || true
-      echo; echo "== v21 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v21 --records 2>&1 | tail -20 || true
-      echo; echo "== v24 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v24 --records 2>&1 | tail -20 || true
-      echo; echo "== v25 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v25 --records 2>&1 | tail -20 || true
-      echo; echo "== v26 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v26 --records 2>&1 | tail -20 || true
-      echo; echo "== v27 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v27 --records 2>&1 | tail -20 || true
-      echo; echo "== v28 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v28 --records 2>&1 | tail -20 || true
-      echo; echo "== v29 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v29 --records 2>&1 | tail -20 || true
-      echo; echo "== v22 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v22 --records 2>&1 | tail -20 || true
-      echo; echo "== v23 intermediate records"; "$(python_path)" -m opdgrid --config "$CONFIG" v23 --records 2>&1 | tail -20 || true
+      for v in v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 v16 v18 v19 v20 v21 v24 v25 v26 v27 v28 v29 v22 v23; do
+        echo; echo "== $v intermediate records"
+        if [ $v = v18 ]; then cat "$EARLY/all/$v-records.txt"; else tail -20 "$EARLY/all/$v-records.txt"; fi 2>/dev/null \
+          || echo "($v records failed)"
+      done
       echo; echo "== pending paper values (multilingual study, mlopd export of $OPD_MLOPD_RUNS)"
       if [ -d "$OPD_MLOPD_RUNS" ]; then
         "$(python_path)" -m mlopd --config configs/h100.json export --runs "$OPD_MLOPD_RUNS" \
@@ -691,6 +671,12 @@ case "$ACTION" in
     if [ -n "${OPD_REPORT_TO:-}" ]; then
       tailscale file cp "$OUT" "$OPD_REPORT_TO:" 2>/dev/null || sudo -n tailscale file cp "$OUT" "$OPD_REPORT_TO:" \
         || log "could not send with tailscale; the file is at $OUT"
+    fi
+    # saved answers that the second scoring has not read yet: one run in the background, for the next report
+    if [ $FRESH = 0 ] && [ "${OPD_RESCORE_MINUTES:-20}" != 0 ]; then
+      cores=$(nproc --all)   # plain nproc answers OMP_NUM_THREADS
+      nohup nice -n 10 "$(python_path)" -m opdgrid.rescore --config "$CONFIG" run --minutes "${OPD_RESCORE_MINUTES:-20}" \
+        --workers "$(( cores > 32 ? 16 : (cores + 1) / 2 ))" >> "$WORK/logs/rescore-$HOST.log" 2>&1 < /dev/null &
     fi ;;
   smoke|workers|all)
     rm -f runs-grid/STOP smoke-runs-grid/STOP
