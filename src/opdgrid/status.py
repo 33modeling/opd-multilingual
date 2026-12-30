@@ -600,16 +600,20 @@ def eta(model):
     slots = [w["gpus"] for w in model["workers"] if w["state"] in ("running", "idle", "busy", "starting")]
     if not slots:
         return None
+    pairs = sum(max(w["gpus"], int(w.get("max_gpus") or 0)) >= 2 for w in model["workers"]
+                if w["state"] in ("running", "idle", "busy", "starting"))
     out = {"slots": len(slots), "gpus": sum(slots)}
     for scenario in ("low", "high"):
         ends = {}
-        out[scenario] = schedule(model, slots, scenario, ends)
+        out[scenario] = schedule(model, slots, scenario, ends, pairs)
         out[scenario + "_ends"] = ends
     out["high"] = max(out["high"], out["low"])
     return out
 
 
-def schedule(model, slots, scenario, ends=None):
+def schedule(model, slots, scenario, ends=None, pairs=None):
+    """pairs: how many workers can join two GPUs; such a worker runs two one-GPU tasks when no 2-GPU task is ready."""
+    pairs = sum(g >= 2 for g in slots) if pairs is None else pairs
     records, index, dependents = model["records"], model["index"], model["dependents"]
     todo = [r for r in records if r["state"] != "done"]
     if not todo:
@@ -645,7 +649,7 @@ def schedule(model, slots, scenario, ends=None):
             if g in free:
                 free.remove(g)
             elif free:
-                g = free.pop(0)
+                free += [1] * (free.pop(0) - 1)
             heapq.heappush(events, (dur[r["id"]], r["id"], g))
     for i, n in pending.items():
         if n == 0 and index[i]["state"] != "running":
@@ -657,6 +661,13 @@ def schedule(model, slots, scenario, ends=None):
         started = True
         while started:
             started = False
+            if ready[2] and 2 not in free and free.count(1) >= 2 and sum(e[2] == 2 for e in events) < pairs:
+                free.remove(1)
+                free.remove(1)
+                free.insert(0, 2)
+            elif not ready[2] and ready[1] and 2 in free:
+                free.remove(2)
+                free += [1, 1]
             for k, g in enumerate(list(free)):
                 heap = ready[2] if g >= 2 and ready[2] else ready[1] if ready[1] else None
                 if heap is None:
@@ -679,7 +690,7 @@ def schedule(model, slots, scenario, ends=None):
                 pending[j] -= 1
                 if pending[j] == 0 and index[j]["state"] != "running":
                     heapq.heappush(ready[min(2, index[j]["gpus"])], (-chain[j], j))
-    if ready[2] and not any(g >= 2 for g in slots):
+    if ready[2] and not pairs:
         return math.inf
     return max(finish, work / max(1, sum(slots)), longest)
 
@@ -1072,7 +1083,7 @@ def node_lines(model, width, wanted, all_nodes=False):
                (paint(f" → {more} more worker{'s' if more != 1 else ''} (GPU or GPU pair) would finish sooner", "info")
                 if more else ""))
     ready2 = sum(r["state"] in ("ready", "retrying") and r["gpus"] == 2 for r in model["records"])
-    if ready2 and not any(w["gpus"] >= 2 for w in live):
+    if ready2 and not any(w["gpus"] >= 2 or (w.get("max_gpus") or 1) >= 2 for w in live):
         out.append(paint(f"   {ready2} task(s) need 2 GPUs but no live worker has 2: start nodes with PAIRS=1 (default)",
                          "bad"))
     hidden = [f"{count(k)} {k}" for k in ("gone", "finished") if count(k)]

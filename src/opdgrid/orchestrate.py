@@ -36,7 +36,7 @@ def check_failure(ctx, leases, lease, task, error, log, *, event_id=None):
     traceback.clear_frames(error.__traceback__)
     ctx._runtime.clear()
     ctx._gc()
-    reason = gpu_check.node_fault(str(error), group="copy", log=log)
+    reason = gpu_check.node_fault(str(error), getattr(ctx, "own_gpus", None), group="copy", log=log)
     if not reason:
         return
     log(f"GPU fault while running {task['id']}: {reason}")

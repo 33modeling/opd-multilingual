@@ -149,7 +149,7 @@ Do not start or change these unless the human asks. The rest of this file is abo
 - `status` only reads the queue; it writes nothing but the counts in `runs-grid/progress/` (section 0). Do not use `--watch`: it repaints until Ctrl-C and never returns.
 - `bash scripts/run.sh` (no argument) runs in the foreground until this node's queue work ends: setup (once,
   shared), a CPU check of the recording code, a model check, then one worker per GPU or GPU pair on **every GPU of
-  this node** (`GPUS=0,1` limits the GPUs, `PAIRS` = number of 2-GPU workers, default 1), then the analyses. It also
+  this node** (`GPUS=0,1` limits the GPUs, `PAIRS` = number of 2-GPU workers, default 1; during one-GPU tasks its other GPU runs a second worker), then the analyses. It also
   deletes a pending STOP request. Ctrl-C (or TERM to the script) stops this node's workers and releases their tasks.
   A closed terminal does not stop them: the workers write to their log files and go on. The next `bash scripts/run.sh`
   on that node follows the running workers and starts only the missing ones; to free the GPUs, start it and press Ctrl-C.
@@ -551,6 +551,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | designs v15 to v17 | the same, `v17_report.py` | `tests_grid/test_v15.py`, `test_v15_fixes.py`, `test_v16.py`, `test_v17.py` |
 | corrected scorers, second scoring | `src/opdgrid/rescore.py`, `src/opdgrid/tasks/*_v2.py` (all three studies); the registered `mc_scoring.py`, `mgsm_scoring.py`, `codeexec.py` and their copies are never changed | `tests_grid/test_rescore.py` |
 | failure evidence and delayed GPU probes | `src/opdgrid/lease.py`, `grid.py`, `incidents.py`, `orchestrate.py` | `tests_grid/test_incident_evidence.py`, `tests_grid/test_gpu_faults.py` |
+| both GPUs of a 2-GPU worker in use | `src/opdgrid/second.py`, `grid.py` (`_run_queue`, `next_task`), `lease.py` (`mark_worker`) | `tests_grid/test_second.py`, `tests_grid/test_gpu_faults.py`, `tests_grid/test_past_holes.py` |
 | frozen worker, closed terminal | `lease.py` (`Lease.check`), `scripts/grid/run.sh` (`follow`, `running_pid`) | `tests_grid/test_rescore.py` |
 | progress record | `scripts/progress.py`, `scripts/progress_plan.py`, `src/opdgrid/status.py` (`write_progress`) | `tests_grid/test_progress.py` |
 | short report | `scripts/short_report.py` | `tests/test_short_report.py` |

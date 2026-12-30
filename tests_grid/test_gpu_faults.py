@@ -170,7 +170,7 @@ def test_broken_gpus_are_left_out_before_pairs_are_made(node):
     assert code == 0 and not left, text
     assert sorted(node.lines("workers")) == ["1,3", "4"], text
     assert "BROKEN GPU 0" in text and "BROKEN GPU 2" in text
-    assert {x.split()[0] for x in node.lines("ran")} <= {"1,3", "4"}
+    assert {x.split()[0] for x in node.lines("ran")} <= {"1,3", "3", "4"}     # 3: the other GPU of the pair, one-GPU tasks
     assert leases.failed_list() == [] and gone(node)
 
 
@@ -224,6 +224,12 @@ def test_a_gpu_that_breaks_during_a_task_is_not_the_fault_of_the_task(node, kind
 
 
 def test_a_broken_link_ends_the_pair_worker(node):
+    """Only a task on both GPUs uses the link, and only its failure tests the link."""
+    site = node.path / "site/sitecustomize.py"
+    site.write_text(site.read_text().replace("    grid.execute = execute\n", """    grid.execute = execute
+    real_build = grid.build_queue
+    grid.build_queue = lambda ctx: [{**t, "gpus": 2} for t in real_build(ctx)]
+"""))
     code, text = node.run(["ok", "ok", "ok"], FAULTS=json.dumps({"0,1": ["error", "0:ok,1:nocopy"]}))
     record, = node.queue()[0].failed_list()
     assert code == 5 and "do not work together" in record["node_fault"] and record["count"] == 0, text

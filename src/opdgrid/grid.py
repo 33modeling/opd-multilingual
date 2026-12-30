@@ -3441,6 +3441,7 @@ def dry_run(ctx):
 
 
 from .models import ModelWait  # noqa: E402
+from .second import told_to_drain  # noqa: E402
 
 
 class LowDisk(RuntimeError):
@@ -3456,13 +3457,15 @@ def family(t):
 AFTER_V30 = ("v22", "v23", "v26", "v27", "v28", "v29")
 
 
+def order_rank(t):
+    design = t["block"].split("-")[0]
+    return 3 if design in AFTER_V30 else {"v31": 1, "v30": 2, "v32": 2, "v33": 4}.get(design, 0)
+
+
 def run_order(tasks):
     """Workers take opd-v31 (abstract), then v30 and v32 (main text, 2027-01-05), before the designs after v25. Ids and
     build_queue do not change."""
-    def rank(t):
-        design = t["block"].split("-")[0]
-        return 3 if design in AFTER_V30 else {"v31": 1, "v30": 2, "v32": 2, "v33": 4}.get(design, 0)
-    return sorted(tasks, key=rank)
+    return sorted(tasks, key=order_rank)
 
 
 def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
@@ -3504,6 +3507,9 @@ def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
             continue
         if ready(t) and not (leases is not None and (leases.failed(t) or leases.held(t))):   # two reads per task: last
             rank = (family(t) in avoid, missing(t), t["gpus"] != gpus)
+            smaller = best.get((False, False, True))   # a 2-GPU task does not go before an earlier design
+            if smaller is not None and order_rank(t) > order_rank(smaller):
+                break
             if rank == (False, False, False):
                 if not balance:
                     return t
@@ -3555,7 +3561,7 @@ def live_max_gpus(leases, own, now=None, alive=90.):
     best = own
     for w in leases.workers() if leases is not None else []:
         if w.get("state") != "stopped" and now - float(w.get("time", 0)) <= alive:
-            best = max(best, int(w.get("gpus") or 1))
+            best = max(best, int(w.get("max_gpus") or w.get("gpus") or 1))
     return best
 
 
@@ -3595,7 +3601,7 @@ def failed_here(tasks, leases, now=None, alive=90.):
     mine = {(f.get("pair"), f.get("task")) for f in leases.failed_list() if same(f.get("worker"))}
     if not mine:
         return set()
-    others = max((int(w.get("gpus") or 1) for w in leases.workers() if w.get("state") != "stopped"
+    others = max((int(w.get("max_gpus") or w.get("gpus") or 1) for w in leases.workers() if w.get("state") != "stopped"
                   and now - float(w.get("time", 0)) <= alive and not same(w.get("worker"))), default=0)
     return {(t["pair"], t["id"]) for t in tasks if (t["pair"], t["id"]) in mine and t["gpus"] <= others}
 
@@ -3646,7 +3652,7 @@ def gpu_fault(ctx, error="", log=print):
     if (getattr(ctx, "cfg", None) or {}).get("runtime", {}).get("device", "cpu") == "cpu":
         return None
     try:
-        return gpu_check.node_fault(error, group="copy", log=log)   # group: only for a worker with several GPUs
+        return gpu_check.node_fault(error, getattr(ctx, "own_gpus", None), group="copy", log=log)   # group: several GPUs
     except Exception as problem:  # noqa: BLE001
         log(f"the GPU check itself failed ({type(problem).__name__}: {problem}); this GPU stays in use")
         return None
@@ -3771,8 +3777,8 @@ class StallWatch:
     download is not watched here (models.download restarts a download that stops growing)."""
 
     def __init__(self, ctx, t, lease, leases, *, log=print, limit=7200., tick=None, act=None,
-                 health=None):
-        self.health = health
+                 health=None, second=None):
+        self.health, self.second = health, second
         self.ctx, self.t, self.lease, self.leases, self.log = ctx, t, lease, leases, log
         self.limit, self.tick, self.act = float(limit), float(tick or min(60., limit / 4)), act
         self.began = time.time()
@@ -3833,6 +3839,8 @@ class StallWatch:
         if self.act is None and stop_asked():   # Ctrl-C or TERM: a new process would not know of it and take work
             self.log(f"stopped while {self.t['id']} hung; not counted against it")
             self.lease.release()
+            if self.second is not None:
+                self.second.stop()
             self.leases.beat_worker("stopped")
             leave(130)
         counts = False
@@ -3857,6 +3865,8 @@ class StallWatch:
         if self.act is not None:
             self.act()
             return True
+        if self.second is not None:
+            self.second.stop()
         if fault:
             self.log(f"NODE FAULT, stopping this worker: {fault}. Not counted against {self.t['id']}")
             leave(gpu_check.NODE_FAULT_EXIT)
@@ -3874,8 +3884,9 @@ STORAGE_ERRORS = (errno.ENOSPC, errno.EDQUOT, errno.EIO, errno.ESTALE)
 
 
 def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wait=False, poll=60., gpus=1,
-              max_streak=3):
-    """Run ready tasks until none is left (with leases: shared with other workers on the same runs/ directory)."""
+              max_streak=3, second=None):
+    """Run ready tasks until none is left (with leases: shared with other workers on the same runs/ directory).
+    second: opdgrid.second.SecondWorker of a 2-GPU worker, which keeps its other GPU busy during one-GPU tasks."""
     if leases is None:
         return _run_queue(ctx, max_tasks=max_tasks, log=log, stop_file=stop_file, leases=None, wait=wait, poll=poll,
                           gpus=gpus, max_streak=max_streak)
@@ -3886,8 +3897,13 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
     try:
         while True:
             try:
-                return _run_queue(ctx, max_tasks=max_tasks, log=log, stop_file=stop_file, leases=leases, wait=wait,
-                                  poll=poll, gpus=gpus, max_streak=max_streak)
+                finished = _run_queue(ctx, max_tasks=max_tasks, log=log, stop_file=stop_file, leases=leases, wait=wait,
+                                      poll=poll, gpus=gpus, max_streak=max_streak, second=second)
+                if second is not None and second.alive():   # no more work here, or this GPU broke: the other one goes on
+                    log(f"only the worker on GPU {second.gpu} goes on")
+                    leases.beat_worker("stopped", gpus=1)
+                    second.wait()
+                return finished
             except OSError as error:
                 if not wait or error.errno not in STORAGE_ERRORS or max_tasks is not None:
                     raise
@@ -3895,11 +3911,13 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
                 time.sleep(poll)
     finally:  # also on Ctrl-C / SIGTERM, so status does not show a stopped worker as live
         ctx._scanning = False
+        if second is not None:
+            second.stop()
         leases.beat_worker("stopped", gpus=gpus)
 
 
-def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_streak):
-    finished, skip = 0, set()
+def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_streak, second=None):
+    finished, skip, both = 0, set(), False
     health = Health.load()
     ctx.log = log
     ctx.node_fault = None              # set when this worker ends because of its GPU (cli: exit code 5)
@@ -3925,6 +3943,9 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         if stop_file and Path(stop_file).exists():
             log(f"stop file {stop_file} found; stopping")
             break
+        if told_to_drain():
+            log("the 2-GPU worker needs this GPU; ending")
+            break
         broken = health.broken(max_streak) if leases is not None else None
         if broken:   # this GPU / process is broken, not one cell
             log(f"stopping this worker: {broken} (broken GPU or environment? details: runs/.failures/)")
@@ -3937,7 +3958,23 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         ctx.balance = any(w.get("worker") != leases.worker and w.get("state") != "stopped"
                           and time.time() - float(w.get("time", 0)) <= 90 for w in workers)
         others = failed_here(tasks, leases) if leases is not None and (health.streak or ctx.balance) else set()
+        if second is not None:
+            second.alive()                 # takes note of its end
+            if second.broken:
+                gpus = 1
         t = next_task(ctx, tasks, leases, skip | others, gpus=gpus, avoid=health.avoid)
+        if second is not None and t is not None:
+            if t["gpus"] < 2:
+                if both:                    # a 2-GPU task left its models on the other GPU
+                    ctx._runtime.clear()
+                    ctx._gc()
+                second.start()
+            elif not second.ask_to_end(f"{t['id']} needs both GPUs"):   # not leased yet: another worker may take it
+                leases.beat_worker("idle", gpus=gpus, reason=f"{t['id']} needs both GPUs; GPU {second.gpu} finishes its task")
+                time.sleep(min(poll, 5.))
+                continue
+            both = t["gpus"] >= 2
+            ctx.own_gpus = [second.first] if second.first is not None and not both else None
         if leases is not None and t is None:
             leases.beat_worker("idle", gpus=gpus, reason=idle_reason(ctx, tasks, leases, gpus, others))
         lease = None
@@ -3988,7 +4025,7 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             if t["kind"] != "v18":        # these save outside the task folder
                 leases.note_start(t, saved_amount(ctx.dir(t)))
             if limit > 0:
-                watch = StallWatch(ctx, t, lease, leases, log=log, limit=limit, health=health)
+                watch = StallWatch(ctx, t, lease, leases, log=log, limit=limit, health=health, second=second)
         try:
             ctx._scanning = False
             work = os.getenv("OPDGRID_OPS_WORK")

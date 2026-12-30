@@ -45,7 +45,7 @@
 # the plain commands above run, show and analyse it; the finished v3 runs are its controls. Models are checked before any GPU work.
 # Workers: GPU pairs for the 2-GPU tasks (large student + 30B-A3B teacher) and single-GPU workers on the rest.
 # PAIRS (default 1 per node) = how many GPU pairs; a pair worker takes 2-GPU tasks first and single tasks when none
-# is ready. Every GPU is tested first; a broken one gets no worker (src/opdgrid/gpu_check.py), and a node without a
+# is ready; its other GPU then runs single tasks too, in a second worker process (src/opdgrid/second.py). Every GPU is tested first; a broken one gets no worker (src/opdgrid/gpu_check.py), and a node without a
 # good GPU takes no task (exit code 5). Storage: code here, everything else under $OPD_WORK (default /group-volume/<cluster user>/opd-grid).
 [ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -euo pipefail

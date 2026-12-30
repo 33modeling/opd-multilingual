@@ -266,21 +266,28 @@ def main(argv=None):
             except (OSError, ValueError, AttributeError):   # stderr is not a file: an aid must not end the worker
                 pass
             signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+            second = None
 
             def interrupt(signum, frame):
                 # Further signals must not interrupt the last save or lease release.
                 for sig in signals:
                     signal.signal(sig, signal.SIG_IGN)
+                if second is not None:
+                    second.terminate()      # both save at the same time
                 raise KeyboardInterrupt(f"signal {signum}")
             from .grid import note_signals
+            from .second import SecondWorker, follow_parent
+            helper = follow_parent()        # this process is the second worker of a 2-GPU worker
             note_signals(leases.stop_asked)
             for sig in signals:
                 signal.signal(sig, interrupt)
             name = leases.worker
             say = lambda m: print(f"{time.strftime('%H:%M:%S')} [{name} {gpus}gpu] {m}", flush=True)  # noqa: E731
+            if gpus == 2 and args.wait and args.max_tasks is None and not helper:
+                second = SecondWorker(leases, log=say)
             try:
                 run_queue(ctx, max_tasks=args.max_tasks, stop_file=stop, leases=leases, wait=args.wait, gpus=gpus,
-                          log=say)
+                          log=say, second=second)
             except KeyboardInterrupt as stopped:   # leases were released in run_queue's finally blocks
                 say(f"stopped ({stopped}); task leases released")
                 raise SystemExit(130)

@@ -216,6 +216,17 @@ class Leases:
         self.asked = True
         for lease in list(self.mine):
             lease.mark()
+        if getattr(self, "second", None):
+            self.mark_worker(self.second)
+
+    def mark_worker(self, pid):
+        """The same for the leases of the second worker of this one (opdgrid.second), which stops with it."""
+        for path in self.root.iterdir():
+            if not path.name.startswith(".") and (self._owner(path) or {}).get("pid") == pid:
+                try:
+                    (path / "stopping").touch()
+                except OSError:
+                    pass
 
     def _count_death(self, path, signum=None):
         """One failure for the task of a lease whose owner died on this node without being asked to stop. Once per
@@ -319,6 +330,7 @@ class Leases:
             tmp.write_text(json.dumps({"worker": self.worker, "host": self.worker.split(":")[0], **myself(),
                                        "visible": os.environ.get("CUDA_VISIBLE_DEVICES"),
                                        "code": getattr(self, "code", None), **self._wstate,
+                                       **({"gpus": 1, "max_gpus": 2} if getattr(self, "split", False) else {}),
                                        "time": time.time()}))
             os.replace(tmp, path)
         except OSError:
