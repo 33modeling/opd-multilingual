@@ -142,8 +142,12 @@ def records(ctx, path=None):
             for name, t in queue.items() if t["kind"] == "train" and (p := t["params"]).get("v30")]
     spec = ctx.cfg["v30"]["record"]
     path, rows = export_records(ctx, path, runs=runs, record=spec, name="v30")
-    check = check_records(ctx, path, runs=runs, record=spec, name="v30")
-    problems = check["problems"]
+    # OPD keeps every update and resumed RLVR every snapshot_every updates: each kind is checked against its own rule
+    parts = [check_records(ctx, path, runs=[r for r in runs if r[0]["snapshot_every"] == k],
+                           record={**spec, "snapshot_every": k}, name="v30")
+             for k in sorted({r[0]["snapshot_every"] for r in runs})]
+    check = {**parts[0], **{k: sum(c[k] for c in parts) for k in ("runs", "finished", "curves", "missing")}}
+    problems = check["problems"] = [x for c in parts for x in c["problems"]]
     for p, run, t in runs:
         done = ctx.complete(run)
         if not done:

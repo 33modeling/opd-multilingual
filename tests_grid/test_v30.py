@@ -68,7 +68,7 @@ def test_tiny_run_of_every_step(grid_env, grid_overrides, tmp_path, capsys):
     over["splits"]["mgsm"]["U"] = 6
     over["v30"] = {**read_json("configs/v30.json")["v30"], "students": [s], "seeds": [1], "languages": ["mgsm-ru"],
                    "teacher": over["grid"]["handoff_teacher"], "budgets": [1, 2], "replay_updates": 2,
-                   "record": {"snapshot_every": 1, "max_gap_updates": 1, "curve_items": 2, "curve_samples": 2}}
+                   "record": {"snapshot_every": 2, "max_gap_updates": 2, "curve_items": 2, "curve_samples": 2}}
     ctx = grid.Context(grid.load_config(overrides=over), root=tmp_path)
     for t in grid.build_queue(ctx):
         if (t["block"] in ("targets", "handoff", "start") or t["id"].startswith("v30/")
