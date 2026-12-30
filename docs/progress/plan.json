@@ -1167,5 +1167,33 @@
   "group": "v29",
   "total": 32,
   "exp_total": 32
+ },
+ {
+  "id": "v30-prompt",
+  "label": "v30 language instruction",
+  "group": "v30",
+  "total": 32,
+  "exp_total": 32
+ },
+ {
+  "id": "v30-opd",
+  "label": "v30 OPD on zh, es",
+  "group": "v30",
+  "total": 384,
+  "exp_total": 64
+ },
+ {
+  "id": "v30-curve",
+  "label": "v30 fixed evaluations",
+  "group": "v30",
+  "total": 128,
+  "exp_total": 0
+ },
+ {
+  "id": "v30-resume",
+  "label": "v30 RLVR after OPD",
+  "group": "v30",
+  "total": 128,
+  "exp_total": 64
  }
 ]

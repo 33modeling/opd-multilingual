@@ -31,7 +31,7 @@ User rule (2026-12-28): every push records the state of the experiments, so that
 ## 1. What is being run
 
 **Current queue: the size grid, `scripts/grid/run.sh`, package `src/opdgrid`.** It is the queue under active
-development (designs v3 to v16, the order stage of v17, the 48 v18 tasks, v19 to v29 share this queue) and the one whose `status` you watch.
+development (designs v3 to v16, the order stage of v17, the 48 v18 tasks, v19 to v30 share this queue) and the one whose `status` you watch.
 
 Abbreviations, once:
 - **SFT**: supervised fine-tuning on teacher-written target answers. The "handoff SFT" gives every student one common
@@ -120,11 +120,13 @@ advantage rules (`plain`, `within`, `scaled`) at training limits of 512 and 2,04
 v27 (`v27-*`, 3,392 tasks after v26) measures how much OPD after RLVR restores the question language on small budgets: Bengali,
 Swahili, Russian and German, Qwen3 1.7B and 4B. See [v27](docs/v27.md).
 [v28](docs/v28.md) tests recovery after RLVR resumes and transfer between languages.
+[v30](docs/v30.md) (`v30-*`, zh and es: OPD on 2 to 25 problems in the question language or in English, then RLVR again) is
+taken by workers right after v25 (`run_order` in `src/opdgrid/grid.py`).
 [v29](docs/v29.md) adds 32 SFT prompt evaluations after v28. Use the paired counts in
 `runs-grid/analysis/v29.json` to check whether all three older controls per evaluation are available.
 
 What counts as the result: the registered analyses written by `report` / `analyze` into `runs-grid/analysis/`
-(`grid.json`, `v4.json` ... `v29.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
+(`grid.json`, `v4.json` ... `v30.json`). Primary metric: lenient pass@1 on E (4 samples per item), in percentage
 points; secondary: strict pass@1 and pass@16. A status screen is not a result. Smoke outputs are not results.
 
 Other experiment families in this checkout (earlier studies, kept unchanged to reproduce earlier results):
@@ -532,6 +534,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | design v26 | `src/opdgrid/v26.py`, `configs/v26.json`, `configs/prereg-v26.json` | `tests_grid/test_v26.py` |
 | design v27 | `src/opdgrid/v27.py`, `configs/v27.json`, `configs/prereg-v27.json` | `tests_grid/test_v27.py` |
 | design v29 | [SFT and RLVR language instructions](docs/v29.md), `src/opdgrid/v29.py`, `configs/v29.json`, `configs/prereg-v29.json` | `python -m pytest -q tests_grid/test_v29.py` checks all 32 additions, control reuse and paired results |
+| design v30 | [Chinese and Spanish: OPD problems and English-only OPD](docs/v30.md), `src/opdgrid/v30.py`, `configs/v30.json`, `configs/prereg-v30.json` | `python -m pytest -q tests_grid/test_v30.py` |
 | designs v15 to v17 | the same, `v17_report.py` | `tests_grid/test_v15.py`, `test_v15_fixes.py`, `test_v16.py`, `test_v17.py` |
 | corrected scorers, second scoring | `src/opdgrid/rescore.py`, `src/opdgrid/tasks/*_v2.py` (all three studies); the registered `mc_scoring.py`, `mgsm_scoring.py`, `codeexec.py` and their copies are never changed | `tests_grid/test_rescore.py` |
 | failure evidence and delayed GPU probes | `src/opdgrid/lease.py`, `grid.py`, `incidents.py`, `orchestrate.py` | `tests_grid/test_incident_evidence.py`, `tests_grid/test_gpu_faults.py` |

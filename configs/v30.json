@@ -1,0 +1,10 @@
+{"v30": {
+ "design": "configs/prereg-v30.json",
+ "students": ["Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B"],
+ "teacher": "Qwen/Qwen3-30B-A3B",
+ "seeds": [581, 591, 601, 611, 621, 631, 641, 651],
+ "languages": ["mgsm-zh", "mgsm-es"],
+ "budgets": [2, 4, 8, 16, 25],
+ "replay_updates": 100,
+ "record": {"snapshot_every": 25, "max_gap_updates": 25, "curve_items": 64, "curve_samples": 4}
+}}

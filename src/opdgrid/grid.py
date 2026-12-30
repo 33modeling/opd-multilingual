@@ -503,6 +503,9 @@ def _build_queue(ctx):
     if cfg.get("v29"):
         from .v29 import experiment as v29_tasks
         out.extend(v29_tasks(ctx, out))
+    if cfg.get("v30"):
+        from .v30 import experiment as v30_tasks
+        out.extend(v30_tasks(ctx, out))
     return out
 
 
@@ -3437,10 +3440,19 @@ def family(t):
     return (t["kind"], p.get("plan"), p.get("student"), p.get("teacher"), t["gpus"])
 
 
+AFTER_V30 = ("v22", "v23", "v26", "v27", "v28", "v29")
+
+
+def run_order(tasks):
+    """Workers take opd-v30 (main text, 2027-01-05) before the designs after v25. Ids and build_queue do not change."""
+    return sorted(tasks, key=lambda t: t["block"].split("-")[0] in AFTER_V30)
+
+
 def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
     """First ready task that fits `gpus`; tasks that need exactly `gpus` come first, and tasks of a family that
     failed on this worker (`avoid`) only when nothing else is ready."""
     from . import models
+    tasks = run_order(tasks)
     have = {}
 
     def missing(t):   # a model of this task is not downloaded yet (OPDGRID_FETCH=1): ready work first
@@ -4424,6 +4436,10 @@ def build_plan(ctx, t):
     if p.get("units"):                   # design v22: one run over several languages
         from .v22 import mixed_steps
         plan["steps"] = mixed_steps(cfg, p, {u: ctx.stage2_order(seed, u) for u in p["units"]}, updates, method)
+        return plan
+    if p.get("v30"):
+        from .v30 import fixed_steps
+        plan["steps"] = fixed_steps(ctx, p)
         return plan
     if p.get("v28"):
         from .v28 import fixed_steps

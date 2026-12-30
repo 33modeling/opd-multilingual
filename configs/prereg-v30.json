@@ -1,0 +1,19 @@
+{
+ "name": "prereg-v30",
+ "date": "2026-12-30",
+ "design": "configs/v30.json and docs/v30.md",
+ "registered_before_any_run": "No v30 run has started. CPU fixtures test the code.",
+ "known_before_registration": [
+  "opd-v19 outcomes on Chinese and Spanish and the opd-v27 controls of 30 December chose the languages. The analysis is exploratory."
+ ],
+ "new_tasks": 672,
+ "new_training_runs": 128,
+ "planning_gpu_hours": 268.8,
+ "sha256": {
+  "configs/v30.json": "dbea0e59824a2666b7d037ad002b6980914ee19f0093391de390a53c0aeb9e2c",
+  "src/opdgrid/v30.py": "df0b8db831472b24be40cf872ba4268b2e8bbcfb33aa11ed078c58e7425f42bd",
+  "docs/v30.md": "a3865090803c26819bd9e24ee43af0891882f8942002f818eda3168465719dd5"
+ },
+ "queue_sha256": "52edf8c8f02f7f97894144bcc63e389c16649894e12534bf24b8c1b662573bc9",
+ "ids_sha256": "6d726ddfbc2d7eaeafa2a1501d57ec54480a4b1e1bc86bb41717fb8480e61231"
+}

@@ -180,6 +180,10 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v28-transfer", "v28 transfer", "evaluations"),
           ("v28-external", "v28 Indic-MATH", "evaluations"),
           ("v29-prompt", "v29 explicit language at SFT", "evaluations"),
+          ("v30-opd", "v30 OPD on zh, es", "training and evaluations"),
+          ("v30-resume", "v30 RLVR after OPD", "training and evaluations"),
+          ("v30-prompt", "v30 language instruction", "evaluations"),
+          ("v30-curve", "v30 fixed evaluations", "held-out curves"),
           ("v22-start", "v22 starts", "evaluations"),
           ("v22-teacher", "v22 language teachers", "tasks (training + its evaluations)"),
           ("v22-opd", "v22 teachers, OPD, RL", "tasks (training + its evaluations)"),
@@ -326,7 +330,7 @@ def parts_of(t):
     seed = next((int(x[1:]) for x in parts if re.fullmatch(r"s\d+", x)), t["params"].get("seed"))
     if parts[0].startswith("targets"):   # targets, targets+U (design v21)
         return None, seed, "targets"
-    if parts[0] in ("v18", "v21", "v22", "v26", "v27", "v28", "v29"):   # ids that name the arm first: one line per block
+    if parts[0] in ("v18", "v21", "v22", "v26", "v27", "v28", "v29", "v30"):   # ids that name the arm first: one line per block
         return None, seed, "by block"
     if parts[0] == "v7":              # design v7 learning-rate selection (CPU): one line under the grid
         return None, None, "lr select"
@@ -1295,7 +1299,7 @@ def experiments(recs):
 
 
 UNIT = "one experiment run"
-SOLO_BLOCKS = ("v29-prompt", "v28-external", "v28-transfer", "v18", "v21-step", "v21-prompt", "v21-teacher", "v17-eval", "v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam",
+SOLO_BLOCKS = ("v30-prompt", "v29-prompt", "v28-external", "v28-transfer", "v18", "v21-step", "v21-prompt", "v21-teacher", "v17-eval", "v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam",
                "v16-evallong")   # evaluation-only blocks (grid.V13_SOLO, V14_SOLO, V15_SOLO, V16_SOLO)
 
 
