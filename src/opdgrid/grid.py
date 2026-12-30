@@ -516,6 +516,9 @@ def _build_queue(ctx):
     if cfg.get("v32"):
         from .v32 import experiment as v32_tasks
         out.extend(v32_tasks(ctx, out))
+    if cfg.get("v33"):
+        from .v33 import experiment as v33_tasks
+        out.extend(v33_tasks(ctx, out))
     return out
 
 
@@ -3458,7 +3461,7 @@ def run_order(tasks):
     build_queue do not change."""
     def rank(t):
         design = t["block"].split("-")[0]
-        return 3 if design in AFTER_V30 else {"v31": 1, "v30": 2, "v32": 2}.get(design, 0)
+        return 3 if design in AFTER_V30 else {"v31": 1, "v30": 2, "v32": 2, "v33": 4}.get(design, 0)
     return sorted(tasks, key=rank)
 
 

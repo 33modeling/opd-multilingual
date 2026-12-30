@@ -1,0 +1,26 @@
+{
+ "name": "prereg-v33",
+ "date": "2026-12-30",
+ "design": "configs/v33.json and docs/v33.md",
+ "registered_before_any_run": "No v33 cluster runs. CPU fixtures test execution and analysis.",
+ "known_before_registration": [
+  "The v22 reference means in Table 2 are known. All cutoff comparisons are exploratory."
+ ],
+ "cutoffs_percent": [
+  25,
+  50,
+  75,
+  90
+ ],
+ "reference_cutoff_percent": 50,
+ "new_tasks": 864,
+ "new_training_runs": 48,
+ "planning_gpu_hours": 252.2,
+ "sha256": {
+  "configs/v33.json": "d58dd60b7fe34b5b5d4540e1caa21fd2cf05621fbc72f391687f2d4f6d79cdf7",
+  "src/opdgrid/v33.py": "ee404be3b8bb18efcef62270d8909aeadbfe9afe7c9eea38134c24b7fc94615f",
+  "docs/v33.md": "6864c0e77854d34ef71b5f4967bbf09cd062398b8793a7c53146f77210d27e35"
+ },
+ "queue_sha256": "ae2ff9ba9d424410a2dde17d18903998f8ba74697122830ebe1ab7873be90ad4",
+ "ids_sha256": "a1a008c9b44a448ea14d6e840f459ae3d25769729f4ca4b6e15ba72ae6a8bde8"
+}

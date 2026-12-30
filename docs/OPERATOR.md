@@ -544,6 +544,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | design v26 | `src/opdgrid/v26.py`, `configs/v26.json`, `configs/prereg-v26.json` | `tests_grid/test_v26.py` |
 | design v27 | `src/opdgrid/v27.py`, `configs/v27.json`, `configs/prereg-v27.json` | `tests_grid/test_v27.py` |
 | design v29 | [SFT and RLVR language instructions](v29.md), `src/opdgrid/v29.py`, `configs/v29.json`, `configs/prereg-v29.json` | `python -m pytest -q tests_grid/test_v29.py` checks all 32 additions, control reuse and paired results |
+| design v33 | [Shared RLVR across models](v33.md), `src/opdgrid/v33.py`, `configs/v33.json`, `configs/prereg-v33.json` | `python -m pytest -q tests_grid/test_v33.py` |
 | design v32 | [opd-v30 on French, Japanese and Thai](v32.md), `src/opdgrid/v32.py`, `configs/v32.json`, `configs/prereg-v32.json` | `python -m pytest -q tests_grid/test_v32.py` |
 | design v31 | [OPD in anchor languages](v31.md), `src/opdgrid/v31.py`, `configs/v31.json`, `configs/prereg-v31.json` | `python -m pytest -q tests_grid/test_v31.py` |
 | design v30 | [Chinese and Spanish: OPD problems and English-only OPD](v30.md), `src/opdgrid/v30.py`, `configs/v30.json`, `configs/prereg-v30.json` | `python -m pytest -q tests_grid/test_v30.py` |

@@ -20,6 +20,7 @@
   v27 [--records]       registered analysis of design v27 (docs/v27.md)
   v28 [--records]       registered analysis of design v28 (docs/v28.md)
   v29 [--records]       paired language instructions before and after RLVR (docs/v29.md)
+  v33 [--records]       shared eight-language RLVR across models (docs/v33.md)
   v32 [--records]       opd-v30 on French, Japanese and Thai (docs/v32.md)
   v31 [--records]       OPD in anchor languages after RLVR on eight languages (docs/v31.md)
   v30 [--records]       OPD problems, English-only OPD and resumed RLVR on Chinese and Spanish (docs/v30.md)
@@ -192,6 +193,9 @@ def main(argv=None):
     v29 = sub.add_parser("v29", help="design v29: explicit language instruction before and after RLVR")
     v29.add_argument("--out", default=None)
     v29.add_argument("--records", action="store_true", help="export and verify the four held-out conditions")
+    v33 = sub.add_parser("v33", help="design v33: shared RLVR and language thresholds across models")
+    v33.add_argument("--out", default=None)
+    v33.add_argument("--records", action="store_true", help="export and verify the training and evaluation records")
     v32 = sub.add_parser("v32", help="design v32: opd-v30 on French, Japanese and Thai")
     v32.add_argument("--out", default=None)
     v32.add_argument("--records", action="store_true", help="export and verify the training and evaluation records")
@@ -645,10 +649,12 @@ def main(argv=None):
         if not check["ok"]:
             raise SystemExit(1)
         return
-    if args.command in ("v27", "v28", "v29", "v30", "v31", "v32"):
+    if args.command in ("v27", "v28", "v29", "v30", "v31", "v32", "v33"):
         if not cfg.get(args.command):
             raise SystemExit(f"add configs/{args.command}.json")
-        if args.command == "v32":
+        if args.command == "v33":
+            from .v33 import records, report, write_v33 as write_design
+        elif args.command == "v32":
             from .v32 import records, report, write_v32 as write_design
         elif args.command == "v31":
             from .v31 import records, report, write_v31 as write_design

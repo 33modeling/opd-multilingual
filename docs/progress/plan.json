@@ -1230,5 +1230,26 @@
   "group": "v32",
   "total": 192,
   "exp_total": 96
+ },
+ {
+  "id": "v33-start",
+  "label": "v33 shared baseline",
+  "group": "v33",
+  "total": 384,
+  "exp_total": 384
+ },
+ {
+  "id": "v33-rl",
+  "label": "v33 shared RLVR",
+  "group": "v33",
+  "total": 432,
+  "exp_total": 48
+ },
+ {
+  "id": "v33-curve",
+  "label": "v33 fixed evaluations",
+  "group": "v33",
+  "total": 48,
+  "exp_total": 0
  }
 ]
