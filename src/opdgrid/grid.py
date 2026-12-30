@@ -509,6 +509,9 @@ def _build_queue(ctx):
     if cfg.get("v31"):
         from .v31 import experiment as v31_tasks
         out.extend(v31_tasks(ctx, out))
+    if cfg.get("v32"):
+        from .v32 import experiment as v32_tasks
+        out.extend(v32_tasks(ctx, out))
     return out
 
 
@@ -3447,7 +3450,7 @@ AFTER_V30 = ("v22", "v23", "v26", "v27", "v28", "v29")
 
 
 def run_order(tasks):
-    """Workers take opd-v30 and v31 (main text, 2027-01-05) before the designs after v25. Ids and build_queue do not change."""
+    """Workers take opd-v30 to v32 (main text, 2027-01-05) before the designs after v25. Ids and build_queue do not change."""
     return sorted(tasks, key=lambda t: t["block"].split("-")[0] in AFTER_V30)
 
 
@@ -4436,6 +4439,10 @@ def build_plan(ctx, t):
         plan["rollout"]["samples"] = int(chosen["samples"])
         plan["config_select"] = {"task": p["config_select"], **chosen}
         updates = int(p["budget_responses"]) // int(chosen["samples"])
+    if p.get("v32"):
+        from .v32 import fixed_steps
+        plan["steps"] = fixed_steps(ctx, p)
+        return plan
     if p.get("v31"):
         from .v31 import fixed_steps
         plan["steps"] = fixed_steps(ctx, p)

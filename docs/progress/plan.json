@@ -1202,5 +1202,33 @@
   "group": "v31",
   "total": 816,
   "exp_total": 48
+ },
+ {
+  "id": "v32-prompt",
+  "label": "v32 language instruction",
+  "group": "v32",
+  "total": 48,
+  "exp_total": 48
+ },
+ {
+  "id": "v32-opd",
+  "label": "v32 OPD on fr, ja, th",
+  "group": "v32",
+  "total": 576,
+  "exp_total": 96
+ },
+ {
+  "id": "v32-curve",
+  "label": "v32 fixed evaluations",
+  "group": "v32",
+  "total": 192,
+  "exp_total": 0
+ },
+ {
+  "id": "v32-resume",
+  "label": "v32 RLVR after OPD",
+  "group": "v32",
+  "total": 192,
+  "exp_total": 96
  }
 ]

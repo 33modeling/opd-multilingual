@@ -1,0 +1,19 @@
+{
+ "name": "prereg-v32",
+ "date": "2026-12-30",
+ "design": "configs/v32.json and docs/v32.md",
+ "registered_before_any_run": "No v32 run has started. CPU fixtures test the code.",
+ "known_before_registration": [
+  "opd-v20 outcomes on French, Japanese and Thai at these seeds. The languages complete the nine of the study. The analysis is exploratory."
+ ],
+ "new_tasks": 1008,
+ "new_training_runs": 192,
+ "planning_gpu_hours": 412.0,
+ "sha256": {
+  "configs/v32.json": "6edce153f0aa2317cb96ff1e9d589f7861cf81930b845d7af3362e4a1ebc900a",
+  "src/opdgrid/v32.py": "da451edabadf388aa0ee89b4ee5fc5a11675082a18de460a6c116453a1093c65",
+  "docs/v32.md": "577ffbb034b581b303b9cc1715f75bc7a395cac2fcaa5c19acc1572e98c98268"
+ },
+ "queue_sha256": "7674561abe92d912c4231f0900f7c0f79fa03e54ae42e37b9beb7157314cab8e",
+ "ids_sha256": "2ca79a91fcc79a787c7cbd5d8be009a7adc35ca8a989e7cf87440e905058c710"
+}
