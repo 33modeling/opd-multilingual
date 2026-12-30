@@ -1,3 +1,32 @@
+# 사용자가 이렇게 말하면 바로 이렇게 한다
+
+이 표에 있는 요청은 되묻지 말고 아래 명령을 바로 실행한다. 아래쪽 영어 안내와 다르면 이 부분이 우선한다. 명령은 저장소 맨 위 폴더에서 실행한다.
+
+| 사용자의 말 | 할 일 |
+|---|---|
+| "report txt 줘", "report 뽑아", "결과 줘", "보고서 저장해" | 아래 **report 순서** 1~4 |
+| "진행률", "몇 개 했어", "현황", "status" | `git pull --ff-only` → `bash scripts/run.sh status` → 아래 **진행률 쓰는 법** |
+
+**report 순서**
+
+1. `git pull --ff-only`
+2. `bash scripts/run.sh report` (몇 분 걸린다. 명령 제한 시간은 10분 이상으로 둔다. 파일은 명령이 알아서 새로 저장한다.)
+3. 출력에서 `-short.txt`로 끝나는 경로를 찾는다. 이것이 사용자가 달라는 report txt다. 저장 위치: `$OPD_WORK/reports/<날짜>/grid-report-<노드>-<시각>-short.txt`
+4. 아래 모양 그대로 답한다. 파일 내용은 옮겨 적거나 요약하지 않는다.
+
+```
+진행률: 완료/전체 (퍼센트) · 실행 중 N · 실패 N
+report: <-short.txt 전체 경로>
+```
+
+**진행률 쓰는 법**: 화면 맨 아래 `┃`로 시작하는 줄을 읽는다. `LEFT 97 of 100   RUNNING 2   DONE 3   FAILED 0`이면 전체는 `of` 뒤의 100, 완료는 `DONE` 뒤의 3이므로 `진행률: 3/100 (3%) · 실행 중 2 · 실패 0`이라고 쓴다. `ALL DONE 100 of 100`이면 `100/100 (100%)`이다. 이 줄이 없으면 숫자를 지어내지 말고 없다고 쓴다.
+
+**`git pull`**: 위 요청을 받을 때마다 먼저 하고, 오래 지켜보는 동안에는 한 시간에 한 번 한다. 실패하면 오류 한 줄을 알리고 지금 있는 코드로 다음 단계를 계속한다. `git reset`, `git stash`, `git checkout`으로 억지로 맞추지 않는다.
+
+**클러스터 노드가 아닌 곳**(`/group-volume`이 없음)에서는 새 report를 만들 수 없다. 그렇게 말하고, 진행률은 `PROGRESS.md`에 적힌 숫자와 그 기록 시각을 함께 알린다.
+
+---
+
 # AGENTS.md: operator guide for this checkout
 
 > **Before editing** · Read this guide and the [project overview](./README.md). Follow any more specific instructions along the path to each target file. Check the working tree for existing edits and identify the relevant tests before making changes.
@@ -288,7 +317,7 @@ You must never:
   hand. The only changes allowed are the ones the commands of section 2 make themselves;
 - edit `configs/` (the `prereg-*.json` files hold hashes of the configs and analysis code), `src/`, `tests_grid/`,
   `data/`, `mathcode/`, or `scripts/`; never change seeds, margins, thresholds, learning settings or analysis code;
-- commit, push, pull, install packages or download models by hand (the run script does its own setup);
+- commit, push, install packages or download models by hand (the run script does its own setup);
 - start workers on GPUs that already run something, or start a second `run.sh` on a node that has live workers;
 - run `stop`, send signals to workers you did not start, or run `smoke` / `analyze` / `records` on your own;
 - write a number you did not read from the status output or a file in this session. No averages, estimates or
@@ -328,7 +357,7 @@ in section 6.
 | `STOP REQUESTED` | a stop was asked for; workers end after their current task | nothing; do not start `run.sh` (it would delete the request) |
 | box: `no node is working · start: ...` | no worker anywhere, tasks left | apply the start rule of section 5 on this node; report other nodes to the human |
 | `2-GPU tasks left but no 2-GPU worker`, or `--full`: `need 2 GPUs but no live worker has 2` | remaining tasks need a GPU pair | report; nodes must be started with `PAIRS=1` (the default) |
-| `--full` health: `runs code X, this checkout is Y` | a node runs another code version | report (the fix involves `git pull`, not yours to do) |
+| `--full` health: `runs code X, this checkout is Y` | a node runs another code version | run `git pull --ff-only` on this checkout and report which nodes still run the older code |
 | `--full` health: disk free with `tasks refuse to start below 30 GB`; worker log `WAIT only ... GB free` | low disk; workers wait (section 5.1) | report at once; delete nothing |
 | worker log `WAIT <task>: ...` about a model | a model is not there yet (section 5.1) | nothing; report if it lasts |
 | `✗ summary does not add up` / `✗ screen counts disagree` | status bug; the queue itself is unchanged | report the exact line |
@@ -403,7 +432,7 @@ outputs. Invalid generations or a lost lease must prevent publication.
 ### 8.2 Before the first check
 
 1. `git merge-base --is-ancestor df79ca8 HEAD; echo $?` in the checkout prints `0` when this code has the
-   continue-after-stop change. Any other number: report "this checkout is older than df79ca8"; do not pull.
+   continue-after-stop change. Any other number: run `git pull --ff-only` and check again; if it is still older, report "this checkout is older than df79ca8".
 2. `status --full` health: `runs code X, this checkout is Y` names nodes on another commit. A node on code older
    than `df79ca8` starts a long evaluation or teacher sampling from its first response after every stop. Report those
    nodes at once; updating them is the human's step.
