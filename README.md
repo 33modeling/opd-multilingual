@@ -195,6 +195,8 @@ Design v16 (`configs/v16.json`, registered in `configs/prereg-v16.json`): four g
 
 [opd-v29](docs/v29.md) measures how an explicit language instruction changes Bengali and German use before and after answer-only RLVR. It adds 32 SFT evaluations and reuses the other three conditions.
 
+[opd-v31](docs/v31.md) asks whether OPD in one anchor per language group (English, Spanish, Chinese, Japanese) restores German, French, Thai and Bengali.
+
 [opd-v30](docs/v30.md) asks how many OPD problems restore Chinese and Spanish after answer-only RLVR, whether OPD in English alone does it, and whether the result survives 100 more RLVR updates.
 
 The [v17 follow-up](docs/v17.md) adds optional controls for language, answer accuracy and token limits. Its order stage (32 evaluations of finished checkpoints at 2,048 tokens, no training, registered in `configs/prereg-v17-order.json`) is part of the default queue, `status` and `report`. The full stage is not.

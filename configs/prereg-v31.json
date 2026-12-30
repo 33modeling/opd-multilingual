@@ -1,0 +1,19 @@
+{
+ "name": "prereg-v31",
+ "date": "2026-12-30",
+ "design": "configs/v31.json and docs/v31.md",
+ "registered_before_any_run": "No v31 run has started. CPU fixtures test the code.",
+ "known_before_registration": [
+  "opd-v22 outcomes in the report of 30 December chose the start (eight-language RLVR). The analysis is exploratory."
+ ],
+ "new_tasks": 816,
+ "new_training_runs": 48,
+ "planning_gpu_hours": 87.9,
+ "sha256": {
+  "configs/v31.json": "e72e11508b02116200b76243cf34ada6df524a79afd151d93e1caea3a4089656",
+  "src/opdgrid/v31.py": "ac433945a62ec0c54ea50d3819fe4eb371d9e730ec91c30599f2d74f45012779",
+  "docs/v31.md": "b7212e4b854ce5df4586c146a04929f86476c9b85250eef495cb9e7dfa2e35e0"
+ },
+ "queue_sha256": "493057256df4276c1daebc8c2e21c215e42abf2f987fa74eb6a79e115daa2f30",
+ "ids_sha256": "bdc6e72429c9183f134674928f71b5ffd8943e25af3254f2c87f56d98165c361"
+}

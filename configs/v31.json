@@ -1,0 +1,10 @@
+{"v31": {
+ "design": "configs/prereg-v31.json",
+ "student": "Qwen/Qwen3-1.7B",
+ "teacher": "Qwen/Qwen3-30B-A3B",
+ "seeds": [581, 591, 601, 611, 621, 631, 641, 651],
+ "pairs": {"mgsm-de": "mgsm-en", "mgsm-fr": "mgsm-es", "mgsm-th": "mgsm-zh", "mgsm-bn": "mgsm-ja"},
+ "pairs_note": "target: anchor. German-English (West Germanic) and French-Spanish (Western Romance) share a branch; Thai-Chinese (SVO) and Bengali-Japanese (SOV) share basic word order and no family (Glottolog, WALS 81A)",
+ "budgets": [8, 32],
+ "record": {"snapshot_every": 8, "max_gap_updates": 8}
+}}
