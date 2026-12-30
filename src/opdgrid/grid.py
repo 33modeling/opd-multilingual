@@ -72,7 +72,7 @@ from .data import Dataset
 from . import h100_ops, h100_recovery, incidents
 from .lease import LeaseLost
 from . import gpu_check, receipt
-from .util import domain_of, length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
+from .util import attempt_start, domain_of, length_group, model_size, read_json, read_jsonl, sha256_file, shuffled, stable_seed, write_json
 
 PAIR = "grid"
 
@@ -131,6 +131,7 @@ class Context:
         self._executor = None
         self._identifier = None
         self.progress = None  # progress.json of the running eval / teacher-sampling task
+        self.first = None     # where the progress of this attempt began (util.attempt_start)
         self.sign = time.time()   # last time the running task reported (read by the stall watch of the worker)
         self.downloading = False  # a model download is running: it has its own stall restart (models.download)
 
@@ -140,6 +141,9 @@ class Context:
             self.monitor.progress(info["done"], info.get("total"), stage=info.get("stage", "sampling"))
         if self.progress is not None:
             try:
+                if "done" in info:
+                    self.first = attempt_start(self.first, info)
+                    info = {**info, "from": self.first}
                 write_json(self.progress, {**info, "time": time.time()})
             except OSError:
                 pass
@@ -3470,6 +3474,17 @@ def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
                 have[n] = models.ready(n) is not None
         return not all(have[n] for n in names)
 
+    unfinished = set()   # looked up once in this scan: hundreds of tasks can wait for the same one
+
+    def ready(t):
+        for d in t["deps"]:
+            if d in unfinished:
+                return False
+            if ctx.complete(d) is None:
+                unfinished.add(d)
+                return False
+        return True
+
     best, candidates = {}, []
     left = h100_ops.remaining_seconds()
     loaded = {key[:3] for key in getattr(ctx, "_runtime", {})}
@@ -3480,9 +3495,7 @@ def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
             break
         if t["gpus"] > gpus or ctx.done(t) or (t["pair"], t["id"]) in skip:
             continue
-        if leases is not None and (leases.failed(t) or leases.held(t)):
-            continue
-        if all(ctx.complete(d) is not None for d in t["deps"]):
+        if ready(t) and not (leases is not None and (leases.failed(t) or leases.held(t))):   # two reads per task: last
             rank = (family(t) in avoid, missing(t), t["gpus"] != gpus)
             if rank == (False, False, False):
                 if not balance:
@@ -3508,6 +3521,25 @@ def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):
             return fit, cold, estimate if fit == 2 else -estimate
         return min(candidates, key=remaining)
     return best[min(best)] if best else None
+
+
+def saved_amount(folder):
+    """What a task has saved, as [finished files, last saved update, bytes of partial answers]: a larger list = more."""
+    files, step, size = 0, 0, 0
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = entry.name
+                if name.endswith(".partial.jsonl"):
+                    size += entry.stat().st_size
+                elif name == "latest.json":
+                    step = int(h100_ops.read(entry.path).get("step") or 0)
+                elif not name.startswith((".", "COMPLETE", "task.json", "progress.json", "recovery", "latest", "previous",
+                                          "updates.jsonl", "adapter@")) and ".tmp" not in name:
+                    files += 1
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return [files, step, size]
 
 
 def live_max_gpus(leases, own, now=None, alive=90.):
@@ -3668,23 +3700,27 @@ class Health:
         return health
 
 
-_signals = None    # read end of the pipe the C signal handler writes to
+_stop_asked = threading.Event()
 
 
-def note_signals():
-    """Lets stop_asked() see a signal whose Python handler cannot run because the main thread hangs in a GPU call."""
-    global _signals
-    _signals, write = os.pipe()
-    os.set_blocking(_signals, False)
+def note_signals(on_stop=None):
+    """Lets stop_asked() see a signal whose Python handler cannot run because the main thread hangs in a GPU call: the C
+    signal handler writes to a pipe and a thread reads it. on_stop (Leases.stop_asked) runs in that thread."""
+    _stop_asked.clear()
+    read, write = os.pipe()
     os.set_blocking(write, False)
     signal.set_wakeup_fd(write, warn_on_full_buffer=False)
 
+    def watch():
+        if os.read(read, 1):
+            _stop_asked.set()
+            if on_stop is not None:
+                on_stop()
+    threading.Thread(target=watch, daemon=True).start()
+
 
 def stop_asked():
-    try:
-        return _signals is not None and bool(os.read(_signals, 1))
-    except BlockingIOError:
-        return False
+    return _stop_asked.is_set()
 
 
 def leave(code):
@@ -3942,6 +3978,8 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         watch = None
         if lease is not None:
             limit = float(ctx.cfg.get("queue", {}).get("stall_minutes", 120)) * 60
+            if t["kind"] != "v18":        # these save outside the task folder
+                leases.note_start(t, saved_amount(ctx.dir(t)))
             if limit > 0:
                 watch = StallWatch(ctx, t, lease, leases, log=log, limit=limit, health=health)
         try:
@@ -3956,6 +3994,8 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
         except LowDisk as error:
             if ctx.monitor:
                 ctx.monitor.finish("stopped", error)
+            if lease is not None:
+                leases.forget_start(t)
             log(f"WAIT  {error}; retrying in {poll:.0f} s (not counted as a failure)")
             time.sleep(poll)
             continue
@@ -3963,6 +4003,8 @@ def _run_queue(ctx, *, max_tasks, log, stop_file, leases, wait, poll, gpus, max_
             if ctx.monitor:
                 ctx.monitor.finish("skipped", error)
             # another node is downloading this model, or the download failed for now: run other work meanwhile
+            if lease is not None:
+                leases.forget_start(t)
             log(f"WAIT  {t['id']}: {error} (not counted as a failure; other tasks first)")
             skip.add((t["pair"], t["id"]))
             health.avoid.add(family(t))
@@ -4106,6 +4148,7 @@ def execute(ctx, t):
         raise LeaseLost(f"{t['id']}: already completed")
     write_json(out / "task.json", t)
     ctx.progress = None if t["kind"] == "train" else out / "progress.json"
+    ctx.first = None
     ctx.report(stage="loading")
     reason = skipped_by(ctx, t)
     if reason:   # design v9 gate: a registered precondition failed, so this task records "skipped" and does no work

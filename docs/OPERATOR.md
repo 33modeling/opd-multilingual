@@ -304,7 +304,13 @@ in section 6.
 | a task fails once | another live worker on other GPUs takes it, if one is large enough; this worker takes it again only after it has finished a task or when no other can. The second failure makes it STOPPED | `FAIL` |
 | a GPU is broken when `run.sh` starts, or another program holds its memory | every GPU is tested with a calculation under a time limit before any task is taken; that GPU gets no worker, and the pair worker is made of good GPUs that also work together. No good GPU: no task is taken, exit code 5 | `BROKEN GPU ...`, `NODE BROKEN: ...` |
 | a GPU breaks during a task | after an error or a hang the worker tests its GPU. If the GPU is at fault, the failure is recorded with `node_fault` and not counted against the task (faults on 3 different hosts count), and the worker ends with exit code 5; the task goes on elsewhere from what it saved | `NODE FAULT, stopping this worker: ...` |
-| a node dies | its tasks are taken over after 15 minutes without a lease heartbeat | - |
+| a node dies | its tasks are taken over after 15 minutes without a lease heartbeat (measured with the clock of the file server); nothing is counted | - |
+| a worker is killed (crash in native code, out of memory) without being asked to stop | one failure of its task, counted once per death; that GPU is tested and gets a new worker, at most 3 times per `run.sh` start. The second death makes the task STOPPED | `worker N was killed by signal S`, `a new worker takes over` |
+| `run.sh` is started twice at once on a node | each GPU gets one worker; the second start waits for it and follows it | `another start on this node is testing them`, `following it` |
+| Ctrl-C while a worker hangs | after 120 s `run.sh` kills it and gives its task back without a failure | `did not stop in 120 s; killing it` |
+| the environment cannot import torch with CUDA | `run.sh` ends with exit code 2 before any task is taken | `cannot run the tasks (see above)` |
+| the packages the tasks need changed since the setup | `run.sh` checks the environment again; a missing package leads to a new environment folder, running workers keep theirs | `setup: python environment` |
+| a model is in the shared model folder (`/group-volume/models`) as a complete copy of the pinned commit | it is linked into the model cache in place of a download; a copy that is incomplete or without a recorded commit is not used | `using the copy in ...`, `the copy in ... is not used: ...` |
 | a task hangs (2 hours without a sign of life; `queue.stall_minutes`) | the worker writes the stacks to its log, records one failure and restarts itself, then tests its GPU before it takes work; the task continues from what it saved | `FAIL`, stacks |
 | a GPU looks bad: 3 failures in a row in 3 different kinds of task, or stalls in a row in 2 kinds (3 when all are one kind) | its worker stops | `stopping this worker: ...` |
 | under 30 GB free disk | it waits and tries again every 60 s; not a failure | `WAIT` |
@@ -319,6 +325,8 @@ in section 6.
 | `finish ... · N nodes, G GPUs working`, FAILED 0, no attention block (WAITING may be large) | running normally | nothing; report counts when asked |
 | attention: `restarting · ...` | failed once or node went silent; a worker continues it from what it saved (sections 5.1 and 8.1) | nothing; note it; check again later |
 | attention: `STOPPED · <error>` (FAILED ≥ 1) | failed 2 times; skipped by all workers; tasks that depend on it never start | trace the failing attempt (section 6.1) and follow the restart rules in section 5 |
+| attention: `starts again and again: N starts since ... and nothing more saved` | the task is ended every time before its first save | read the end of the worker log of its last starts and report; do not stop anything |
+| `other code version: N tasks running that this checkout does not list` | workers of another commit are busy with tasks of their own list; they count as working | report; do not start `run.sh` on their node |
 | attention: `hung? no progress record for over 30 min` | task is probably stuck | read the last lines of that node's worker log and report; do not kill the worker (section 5.1) |
 | nodes: `silent >30 min (names)` | that node's workers are gone; other workers take over its tasks (section 5.1) | if it is this node, apply the start rule of section 5; otherwise report the node names |
 | nodes: `idle (names)` while tasks are left | live workers found nothing they can take | `status --full` shows the reason per worker; report it |
@@ -331,6 +339,7 @@ in section 6.
 | worker log `WAIT <task>: ...` about a model | a model is not there yet (section 5.1) | nothing; report if it lasts |
 | `✗ summary does not add up` / `✗ screen counts disagree` | status bug; the queue itself is unchanged | report the exact line |
 | `no task found (queue empty or not readable here)` | queue not readable from this checkout or account | report |
+| box: `NOT FINISHED: every experiment is done, preparation X of Y` | shared tasks are left or STOPPED | keep the nodes; treat a STOPPED one as above |
 | `ALL DONE n of N` | every experiment finished | run `report`, then report the file path |
 
 ### 6.1 Trace a failure on the cluster
@@ -418,7 +427,8 @@ it. Read logs with `tail -n 50` or `grep`, never whole.
 3. Nothing rose for 2 hours while tasks are running: do not report "normal" and do not report "stopped". Run
    `status --full`, read the progress of the running tasks and the last 50 lines of one running node's worker log.
    `done  <id>` lines or rising `update` / `answered` numbers: verdict `slow`, say how far.
-4. Count restarts yourself; this screen has no line for them: `grep -h "start <task id> (" $OPD_WORK/logs/queue-*.log | wc -l`
+4. The screen names a task that started 3 times or more without saving more (`starts again and again`). For any other
+   restart count yourself: `grep -h "start <task id> (" $OPD_WORK/logs/queue-*.log | wc -l`
    for a task that is running at two checks in a row on different nodes. Started 3 times or more without a `done`
    line: verdict `restarting`. Then look for `sampling continues: N of M` after its last `start`. N higher than at
    the earlier start: it keeps its work, nodes are only short-lived. No such line although the earlier start ran for
@@ -518,8 +528,8 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 
 | Part | Files | Tests |
 |---|---|---|
-| commands | `scripts/run.sh`, `scripts/grid/run.sh`, `src/opdgrid/cli.py` | `tests_grid/test_grid.py` |
-| queue, broken GPU, hangs, leases | `src/opdgrid/grid.py` (`_run_queue`, `next_task`, `failed_here`, `Health`), `lease.py`, `gpu_check.py` (the same file in every cluster project and in `mathcode/src/mcopd/`; change all together) | `tests_grid/test_gpu_faults.py`, `tests_grid/test_grid.py` (`-k "stall or broken or worker"`) |
+| commands | `scripts/run.sh`, `scripts/grid/run.sh`, `src/opdgrid/cli.py` | `tests_grid/test_past_holes.py`, `test_restart_failed.py`, `test_node_recovery.py`, `test_setup_lock.py`, `test_grid.py` |
+| queue, broken GPU, hangs, leases | `src/opdgrid/grid.py` (`_run_queue`, `next_task`, `failed_here`, `Health`), `lease.py`, `gpu_check.py` (the same file in every cluster project and in `mathcode/src/mcopd/`; change all together) | `tests_grid/test_gpu_faults.py`, `tests_grid/test_past_holes.py`, `tests_grid/test_grid.py` (`-k "stall or broken or worker"`) |
 | status screen | `src/opdgrid/status.py`, `status_box.py` | `tests_grid/test_grid.py` (`-k status`), `tests/test_statusbox.py` |
 | save and continue | `src/opdgrid/resume.py`, `train.py` | `tests_grid/test_resume.py` |
 | model downloads | `src/opdgrid/models.py` | `tests_grid/test_grid.py` (`-k download`) |

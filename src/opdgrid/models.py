@@ -4,10 +4,12 @@ setup downloading every model (about 120 GB) before any task can start.
 Active only when OPDGRID_FETCH=1 (scripts/grid/run.sh sets it); tests and local paths load as before.
 State lives under $HF_HUB_CACHE/.opdgrid/ on the shared volume:
   <name>.ok        {"repo", "revision"}: snapshot complete; every node loads exactly this commit
-  <name>.lock/     mkdir lock of the node downloading it (owner = "<host> <pid>", touched every 30 s)
+  <name>.lock/     mkdir lock of the node downloading it (owner = "<host> <pid> <node> <start>", touched every 30 s)
   <name>.progress  {"repo", "gb", "total_gb", "host", "time"} for status
 A download runs in a child process. When its bytes on disk do not grow for `stall` seconds (stuck mirror, NFS file
-lock that never returns) it is killed and started again, switching between hf-mirror.com and huggingface.co."""
+lock that never returns) it is killed and started again, switching between hf-mirror.com and huggingface.co.
+Before a download, a copy of the same commit in the shared model folder ($OPDGRID_LOCAL_MODELS) is linked into the cache
+(shared_copy)."""
 import json
 import os
 from pathlib import Path
@@ -16,6 +18,8 @@ import subprocess
 import sys
 import threading
 import time
+
+from .lease import gone, node_id, pid_start, server_time
 
 HOST = socket.gethostname().split(".")[0]
 
@@ -59,7 +63,10 @@ def ready(repo):
     """Pinned revision of a complete download, or None."""
     path = state_dir() / f"{_name(repo)}.ok"
     try:
-        return json.loads(path.read_text())["revision"]
+        record = json.loads(path.read_text())
+        if record.get("from") and not _complete(repo, record["revision"]):   # the shared copy it links to was removed
+            return None
+        return record["revision"]
     except (OSError, ValueError, KeyError):
         return None
 
@@ -69,15 +76,14 @@ def _lock_stale(lock, stale):
         owner = (lock / "owner").read_text().split()
     except OSError:
         owner = []
-    if len(owner) == 2 and owner[0] == HOST:
-        try:
-            os.kill(int(owner[1]), 0)
-        except (ProcessLookupError, ValueError):
-            return True
-        except PermissionError:
-            pass
+    if len(owner) == 4 and owner[3].isdigit() and gone({"node": owner[2], "pid": owner[1], "start": int(owner[3])}):
+        return True      # an owner of older code (host and pid only) is judged by its age: host names repeat
     try:
-        age = time.time() - max((lock / "owner").stat().st_mtime, lock.stat().st_mtime)
+        now = server_time(lock.parent)
+    except OSError:
+        now = time.time()
+    try:
+        age = now - max((lock / "owner").stat().st_mtime, lock.stat().st_mtime)
     except OSError:
         return True
     return age > stale
@@ -87,7 +93,7 @@ def _take(lock, stale):
     for _ in range(2):
         try:
             lock.mkdir()
-            (lock / "owner").write_text(f"{HOST} {os.getpid()}\n")
+            (lock / "owner").write_text(f"{HOST} {os.getpid()} {node_id()} {pid_start(os.getpid())}\n")
             return True
         except FileExistsError:
             if not _lock_stale(lock, stale):
@@ -114,13 +120,77 @@ def _size_gb(repo):
 
 def _complete(repo, revision):
     """Every weight file the snapshot names is there and not empty (a download that ran out of disk is not ok)."""
-    snap = cache() / f"models--{_name(repo)}" / "snapshots" / revision
-    index = snap / "model.safetensors.index.json"
+    return _holds_weights(cache() / f"models--{_name(repo)}" / "snapshots" / revision)
+
+
+FILES = ("*.json", "*.safetensors", "*.txt", "*.model", "*.jinja")
+_said = set()
+
+
+def _commit_of(folder):
+    """The Hub commit of a model folder: a cache snapshot is named after it; `hf download --local-dir` notes it per
+    file in .cache/huggingface/download/. None when unknown or not the same for every weight file and the config."""
+    if folder.parent.name == "snapshots":
+        return folder.name
+    commits = set()
+    for f in [folder / "config.json", *folder.glob("*.safetensors")]:
+        try:
+            commits.add((folder / ".cache/huggingface/download" / f"{f.name}.metadata").read_text().split()[0])
+        except (OSError, IndexError):
+            return None
+    return commits.pop() if len(commits) == 1 else None
+
+
+def _holds_weights(folder):
+    index = folder / "model.safetensors.index.json"
     try:
         names = set(json.loads(index.read_text())["weight_map"].values()) if index.exists() else {"model.safetensors"}
-        return (snap / "config.json").exists() and all((snap / n).stat().st_size > 0 for n in names)
-    except (OSError, ValueError, KeyError):
+        return bool(names) and (folder / "config.json").exists() and all((folder / n).stat().st_size > 0 for n in names)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
+
+
+def shared_copy(repo, revision=None, *, log=print):
+    """Use a copy in $OPDGRID_LOCAL_MODELS (<name>, <org>/<name>, <org>--<name> or a Hub cache) in place of a download:
+    its files are linked into the cache as the snapshot of its commit, so every task loads it as a downloaded one.
+    Only a complete copy whose commit is known, and is the pinned one, is used: another commit would change results.
+    Returns the commit or None; says once why a copy is not used."""
+    root = os.environ.get("OPDGRID_LOCAL_MODELS")
+    if not root:
+        return None
+    org, name = repo.split("/", 1)
+    places = [Path(root) / org / name, Path(root) / f"{org}--{name}"]
+    if revision:       # without a pin nothing tells whose model a folder with only the short name holds
+        places.insert(0, Path(root) / name)
+    for hub in (Path(root), Path(root) / "hub"):
+        places += sorted((hub / f"models--{org}--{name}" / "snapshots").glob("*"))
+    for folder in places:
+        try:
+            if not folder.is_dir():
+                continue
+            commit = _commit_of(folder)
+            why = "a weight file is missing or empty" if not _holds_weights(folder) else \
+                "its Hub commit is not recorded" if not commit else \
+                f"it is commit {commit[:12]}, pinned is {revision[:12]}" if revision and commit != revision else None
+            if why is None:
+                snap = cache() / f"models--{_name(repo)}" / "snapshots" / commit
+                snap.mkdir(parents=True, exist_ok=True)
+                for f in {f for pattern in FILES for f in folder.glob(pattern)}:
+                    if not (snap / f.name).exists():
+                        (snap / f.name).unlink(missing_ok=True)       # a link whose target is gone
+                        (snap / f.name).symlink_to(f.resolve())
+                if _complete(repo, commit):
+                    (state_dir() / f"{_name(repo)}.ok").write_text(
+                        json.dumps({"repo": repo, "revision": commit, "from": str(folder)}) + "\n")
+                    log(f"{repo}: using the copy in {folder} (revision {commit[:12]}), no download")
+                    return commit
+                why = "it could not be linked into the cache"
+        except OSError as error:
+            why = str(error)
+        if folder not in _said:
+            _said.add(folder)
+            log(f"{repo}: the copy in {folder} is not used: {why}")
+    return None
 
 
 CHILD = r"""
@@ -166,6 +236,10 @@ def download(repo, revision=None, *, log=print, stall=600, tries=8, stale=300, t
         done = ready(repo)
         if done:
             return done
+        if child_code is None:
+            done = shared_copy(repo, revision, log=log)
+            if done:
+                return done
         endpoints = [os.environ.get("HF_ENDPOINT") or "https://hf-mirror.com", "https://huggingface.co"]
         endpoints = list(dict.fromkeys(endpoints))
         total = None
@@ -267,18 +341,29 @@ def downloads():
     return out
 
 
-if __name__ == "__main__":   # prefetch: python -m opdgrid.models <repo>... (smallest first; skips what others hold)
+def wanted(cfg):
+    """Every model of the queue as "<repo>" or "<repo>=<pinned commit>" (prefetch arguments): a prefetch without the pin
+    stores the newest commit, and every task of a pinned model then fails."""
+    g, pins = cfg["grid"], cfg.get("model_revisions") or {}
+    names = sorted(set(g["students"]) | set(g["teachers"]) | {g["handoff_teacher"]})
+    return [f"{n}={pins[n]}" if pins.get(n) else n for n in names]
+
+
+if __name__ == "__main__":   # prefetch: python -m opdgrid.models <repo>[=<revision>]... (smallest first; skips what others hold)
     os.environ["OPDGRID_FETCH"] = "1"
     import signal
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))   # run the cleanup (child, lock) on TERM
-    left = [r for r in sys.argv[1:] if is_hub_id(r)]   # a local path is loaded as it is (no download)
+    pins = dict(a.partition("=")[::2] for a in sys.argv[1:])
+    left = [r for r in pins if is_hub_id(r)]   # a local path is loaded as it is (no download)
     signal.signal(signal.SIGINT, lambda *a: sys.exit(130))
     log = lambda m: print(time.strftime("%H:%M:%S"), f"[{HOST}] prefetch:", m, flush=True)  # noqa: E731
     while left:
         busy = []
         for repo in left:
             try:
-                download(repo, log=log)
+                got = download(repo, pins[repo] or None, log=log)
+                if pins[repo] and got != pins[repo]:
+                    log(f"PROBLEM {repo}: the cache holds {got}, pinned is {pins[repo]}; its tasks will fail")
             except ModelWait as e:
                 busy.append(repo)
                 log(str(e))

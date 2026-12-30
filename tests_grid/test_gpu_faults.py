@@ -36,6 +36,13 @@ if "queue worker" in argv:                       # the worker itself has the rea
         first = not (marks / f"hung-{me}").exists()
         with open(marks / "ran", "a") as f:
             f.write(f"{me} {t['gpus']} {t['id']}\\n")
+        crash = marks / "crash"                      # the first evaluation kills every worker that takes it
+        if os.environ.get("CRASH") and (crash.exists() or t["id"].endswith("/eval")):
+            if not crash.exists():
+                crash.write_text(t["id"])
+            if crash.read_text() == t["id"]:
+                os.kill(os.getpid(), int(os.environ["CRASH"]))
+                threading.Event().wait()             # SIGSTOP: a worker that nothing but KILL ends
         if kind and first:
             (marks / f"hung-{me}").touch()
             if gpu_after and kind != "hang-late":
@@ -58,10 +65,14 @@ if "queue worker" in argv:                       # the worker itself has the rea
             time.sleep(.1)                       # work is left when the faulty worker gets its first task
         grid.write_json(ctx.dir(t) / "COMPLETE.json", {"task": t["id"]})
     grid.execute = execute
+elif "queue ended" in argv:
+    from opdgrid import grid
+    real_load = grid.load_config
+    grid.load_config = lambda *a, **k: real_load(os.environ["TEST_CONFIG"])
 '''
 PYTHON = '''#!/usr/bin/env bash
 case "$*" in
-  *gpu_check*) exec {python} "$@" ;;
+  *gpu_check*|*"queue ended"*) exec {python} "$@" ;;
   *"queue worker"*) echo "$CUDA_VISIBLE_DEVICES" >> "$MARKS/workers"; [ -z "$STUB_WORKER" ] || exit 0; exec {python} "$@" ;;
   *"queue restart-failed"*) touch "$MARKS/restart-failed" ;;
 esac
@@ -104,14 +115,15 @@ def node(tmp_path, grid_env, grid_overrides):
                 "PYTHONPATH": f"{tmp_path / 'site'}:{HERE / 'fake_gpu'}", "FAKE_GPU_DIR": str(tmp_path), "SKIP_SMOKE": "1",
                 "FAKE_GPU": ",".join(f"{i}:{k}" for i, k in enumerate(kinds)), "GPU_CHECK_SECONDS": "2",
                 "GPU_CHECK_AGAIN": "0", **env}
-        with open(tmp_path / "log", "w") as log:
+        (tmp_path / "log").write_text("")
+        with open(tmp_path / "log", "a") as log:      # two starts of one test write to it
             p = subprocess.Popen(["bash", str(repo / launcher)], env=full, start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         started.append(p)
         return p
 
     def run(kinds, **kw):
-        code = start(kinds, **kw).wait(100)
+        code = start(kinds, **kw).wait(300)
         return code, (tmp_path / "log").read_text()
 
     def lines(name):

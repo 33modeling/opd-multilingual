@@ -574,12 +574,18 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
     no longer computes (ctx.node_fault; not counted against the task)."""
     ctx.node_fault = None
     finished, streak, skip = 0, 0, set()
+    kinds = set()   # of the failures in a row: work of another kind comes first, one bad model must not end the worker
+
+    def kind(x):
+        return x["kind"], x["pair"], *(x["params"].get(k) for k in ("student", "teacher", "method"))
     while max_tasks is None or finished < max_tasks:
         if stop_file and Path(stop_file).exists():
             log(f"stop file {stop_file} found; stopping")
             break
         tasks = build_queue(ctx)
         t = next_task(ctx, tasks, leases, skip)
+        if t is not None and kind(t) in kinds:
+            t = next_task(ctx, [x for x in tasks if kind(x) not in kinds], leases, skip) or t
         lease = None
         if t is not None and leases is not None:
             try:
@@ -623,6 +629,7 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
                 ctx.node_fault = fault
                 break
             streak += 1
+            kinds.add(kind(t))
             if streak >= max_streak:
                 log(f"stopping this worker: {streak} failures in a row (details: runs/.failures/)")
                 break
@@ -631,6 +638,7 @@ def run_queue(ctx, *, max_tasks=None, log=print, stop_file=None, leases=None, wa
             if lease is not None:
                 lease.release()
         streak = 0
+        kinds.clear()
         skip.clear()
         log(f"done  {t['pair']}/{t['id']} in {(time.monotonic() - began) / 3600:.3f}h")
         with open(ctx.runs / "queue.log", "a") as handle:

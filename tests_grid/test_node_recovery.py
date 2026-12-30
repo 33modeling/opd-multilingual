@@ -515,6 +515,7 @@ def test_queue_exit_preserves_worker_status(tmp_path, launcher, action, worker, 
         entry.write_bytes((source / "scripts/run.sh").read_bytes())
     stubs = """
 setup() { :; }
+torch_ready() { :; }
 gpu_check() { :; }
 take_gpus() { :; }
 data_guard() { :; }

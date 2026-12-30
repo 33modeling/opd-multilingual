@@ -67,7 +67,7 @@ from . import h100_ops, h100_recovery, receipt, replay, resume
 from .lease import LeaseLost
 from .v17 import REWARDS as V17_REWARDS, components
 from .tasks import answer_part, score_responses, segments, think_closed
-from .util import length_group, read_json, read_jsonl, sha256_file, sha256_json, stable_seed, write_json, write_jsonl
+from .util import attempt_start, length_group, read_json, read_jsonl, sha256_file, sha256_json, stable_seed, write_json, write_jsonl
 
 SEGMENTS = ("first", "answer", "boxed", "fence", "doc", "body", "eos")
 CONVENTION_SEGMENTS = ("answer", "boxed", "fence", "doc")
@@ -412,9 +412,10 @@ class Unit:
             if self.plan.get("gpu_budget"):   # design v14: the stop is the GPU-time target, not the step count
                 extra = {"gpu_spent": round(self._gpu_seconds(rows), 1),
                          "gpu_target": self.plan["gpu_budget"]["target_gpu_seconds"]}
-            write_json(self.out / "progress.json", {"stage": "train", "done": step, "total": total,
-                                                    "responses": sum(r.get("responses", 0) for r in rows),
-                                                    "budget": budget, "time": time.time(), **extra})
+            now = {"stage": "train", "done": step, "total": total, **extra}
+            self._first = attempt_start(getattr(self, "_first", None), now)
+            write_json(self.out / "progress.json", {**now, "responses": sum(r.get("responses", 0) for r in rows),
+                                                    "budget": budget, "time": time.time(), "from": self._first})
         except OSError:
             pass
 

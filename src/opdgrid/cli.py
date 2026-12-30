@@ -6,6 +6,8 @@
   queue status          per block: done / ready / waiting / failed, running tasks
   queue retry-failed    clear failure records
   queue restart-failed  what run.sh does when it starts (Leases.restart_failures)
+  queue ended           what run.sh does when a worker is gone (Leases.worker_ended); prints "again" when it died by
+                        itself and work is left
   analyze               write runs-grid/analysis/grid.json (cells, Q1-Q3, Holm, records)
   v4 | v5 | ... | v15 | v16   registered analyses of designs v4-v16 (v6-v16 --records:
                         intermediate records export + check; v8 --existing: exploratory r of runs that already exist)
@@ -59,7 +61,11 @@ def main(argv=None):
     parser.add_argument("--root", default=".", help="repository root (paths in the config are relative to it)")
     sub = parser.add_subparsers(dest="command", required=True)
     queue = sub.add_parser("queue")
-    queue.add_argument("action", choices=["dry-run", "run", "worker", "status", "retry-failed", "restart-failed"])
+    queue.add_argument("action", choices=["dry-run", "run", "worker", "status", "retry-failed", "restart-failed",
+                                          "ended"])
+    queue.add_argument("--pid", type=int, help="ended: the worker")
+    queue.add_argument("--signal", type=int, help="ended: the signal that killed it")
+    queue.add_argument("--asked", action="store_true", help="ended: it was told to stop, nothing is counted")
     queue.add_argument("--wait", action="store_true")
     queue.add_argument("--gpus", type=int, default=None)
     queue.add_argument("--max-failures", type=int, default=2)
@@ -248,8 +254,13 @@ def main(argv=None):
         leases.repo = _Path(__file__).resolve().parents[2]
         leases.code = code_version(leases.repo)
         if args.action == "worker":
+            import faulthandler
             import signal
 
+            try:
+                faulthandler.enable()      # a crash in native code leaves the stack of every thread in the log
+            except (OSError, ValueError, AttributeError):   # stderr is not a file: an aid must not end the worker
+                pass
             signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
             def interrupt(signum, frame):
@@ -258,7 +269,7 @@ def main(argv=None):
                     signal.signal(sig, signal.SIG_IGN)
                 raise KeyboardInterrupt(f"signal {signum}")
             from .grid import note_signals
-            note_signals()
+            note_signals(leases.stop_asked)
             for sig in signals:
                 signal.signal(sig, interrupt)
             name = leases.worker
@@ -279,6 +290,13 @@ def main(argv=None):
             n = leases.restart_failures()
             print(f"STOPPED tasks at this start: {n['new_code']} tried again (code changed), {n['retried']} tried again "
                   f"(same code, at most 2 times), {n['kept']} left STOPPED until the code changes")
+        elif args.action == "ended":
+            died = leases.worker_ended(args.pid, args.signal, args.asked) or bool(args.signal and not args.asked)
+            if died:
+                from .grid import build_queue, stopped_closure
+                left = [t for t in build_queue(ctx) if not ctx.done(t)]
+                if len(stopped_closure(left, leases)) < len(left):
+                    print("again")
         else:
             import os
             import sys

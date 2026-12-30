@@ -22,7 +22,7 @@ import socket
 import subprocess
 import textwrap
 import time
-from .lease import Leases
+from .lease import Leases, gone, key_of
 
 from . import gpu_check
 
@@ -207,6 +207,7 @@ BLOCK_LABEL = {b: label for b, label, _ in BLOCKS}
 BLOCK_UNIT = {b: unit for b, _, unit in BLOCKS}
 ALIVE_SECONDS = 90     # workers rewrite their heartbeat every 15 s
 SILENT_SECONDS = 300   # a task lease is rewritten every 60 s; silent this long = not confirmed
+FRUITLESS_STARTS = 3   # this many starts of a task without more saved work: named under needs attention
 QUIET_SECONDS = 1800   # running but no progress.json update this long: probably stuck (model load is minutes)
 LOST_SECONDS = 900     # Leases.stale: after this the next free worker takes the task over (resumes latest.pt)
 RETRY_COMMAND = "bash scripts/run.sh"
@@ -360,7 +361,9 @@ def parts_of(t):
 
 # ================================================================ model
 def task_model(ctx, leases=None, *, now=None, log_dir=None):
-    from .grid import build_queue
+    from .grid import build_queue, saved_amount
+    # lease ages are measured with the clock of the file server (Leases.now), not with the one of this node
+    server = now if now is not None else leases.now() if leases is not None else time.time()
     now = time.time() if now is None else now
     tasks = build_queue(ctx)
     by_id = {t["id"]: t for t in tasks}
@@ -373,10 +376,10 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
             continue
         owner = read(path / "owner.json") or {}
         try:
-            age = now - (path / "owner.json").stat().st_mtime
+            age = server - (path / "owner.json").stat().st_mtime
         except OSError:
             try:
-                age = now - path.stat().st_mtime
+                age = server - path.stat().st_mtime
             except OSError:
                 continue
         if owner.get("task"):
@@ -410,6 +413,10 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
     for m in measured:
         last_run[m.get("task")] = m
 
+    try:
+        starts = set(os.listdir(runs / ".starts"))
+    except OSError:
+        starts = set()
     records = []
     for t in tasks:
         student, seed, col = parts_of(t)
@@ -464,6 +471,8 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
                 r["state"] = "ready"
         else:
             r["state"] = "waiting"
+        if r["state"] != "done" and f"{key_of(t)}.jsonl" in starts:
+            r["loop"] = fruitless_starts(runs / ".starts" / f"{key_of(t)}.jsonl", saved_amount(ctx.dir(t)))
         records.append(r)
     index = {r["id"]: r for r in records}
     dependents = {}
@@ -486,9 +495,8 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
         if not w:
             continue
         age = now - float(w.get("time", 0))
-        if short_host(w.get("host")) == short_host(socket.gethostname()) and w.get("pid") and \
-                not Path(f"/proc/{w['pid']}").exists() and w.get("state") != "stopped":
-            w = {**w, "state": "stopped"}   # this host: the process is gone (killed without a last heartbeat)
+        if gone(w) and w.get("state") != "stopped":
+            w = {**w, "state": "stopped"}   # this node: the process is gone (killed without a last heartbeat)
             age = max(age, ALIVE_SECONDS + 1)
         mine = [r for r in records if r["state"] == "running" and r["worker"] == w.get("worker")]
         if mine:
@@ -504,7 +512,8 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
         else:
             state = "idle"
         workers.append({**w, "host": short_host(w.get("host") or w.get("worker")), "age": age, "state": state,
-                        "tasks": [r["id"] for r in mine], "gpus": int(w.get("gpus") or 1)})
+                        "tasks": [r["id"] for r in mine], "gpus": int(w.get("gpus") or 1),
+                        "other": w.get("task") if state == "busy" and w.get("task") not in by_id else None})
     # a lease held by a worker without a heartbeat file (older code) still counts as a working node
     known = {w.get("worker") for w in workers}
     for r in records:
@@ -512,6 +521,15 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
             known.add(r["worker"])
             workers.append({"worker": r["worker"], "host": r["host"], "age": r["lease"]["age"], "state": "running",
                             "tasks": [r["id"]], "gpus": r["gpus"], "visible": None})
+    # a live lease on a task this checkout does not list: that worker runs another code version, it is not idle
+    for task, h in held.items():
+        if task not in by_id and h["age"] <= LOST_SECONDS:
+            w = next((w for w in workers if w.get("worker") == h.get("worker")), None)
+            if w is None:
+                workers.append({"worker": h.get("worker"), "host": short_host(h.get("worker")), "age": h["age"],
+                                "state": "busy", "tasks": [], "gpus": 1, "visible": None, "other": task})
+            elif w["state"] == "busy":
+                w["other"] = task
 
     model = {"now": now, "runs": runs, "records": records, "index": index, "dependents": dependents,
              "speed": speed, "overall": overall, "measured": measured, "workers": workers,
@@ -521,6 +539,23 @@ def task_model(ctx, leases=None, *, now=None, log_dir=None):
         r["left_s"] = left_seconds(r) if r["state"] == "running" else None
     model["eta"] = eta(model)
     return model
+
+
+def fruitless_starts(path, saved):
+    """(number, time of the first) of the latest starts of a task that all began with the same saved amount, when it
+    has not saved more since; None below FRUITLESS_STARTS."""
+    try:
+        starts = [json.loads(x) for x in path.read_text().splitlines()]
+        same = []
+        for s in reversed(starts):
+            if s["saved"] != starts[-1]["saved"]:
+                break
+            same.append(float(s["time"]))
+        if len(same) >= FRUITLESS_STARTS and not saved > starts[-1]["saved"]:
+            return len(same), same[-1]
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        pass
+    return None
 
 
 def speed_group(t):
@@ -543,6 +578,12 @@ def durations(r, model):
 
 
 def left_seconds(r):
+    p = r.get("progress") or {}
+    first = p.get("from")
+    if isinstance(first, dict) and p.get("time"):      # the rate since this attempt began; None until it has moved
+        key, total = ("gpu_spent", p["gpu_target"]) if p.get("gpu_target") else ("done", p.get("total") or 0)
+        moved, seconds = p.get(key, 0) - first.get(key, 0), p["time"] - first.get("time", p["time"])
+        return max(0., total - p.get(key, 0)) * seconds / moved if moved > 0 and seconds > 0 else None
     if r["elapsed"] is not None and r["frac"] >= 0.05:
         return r["elapsed"] * (1 - r["frac"]) / r["frac"]
     return max(60., r["dur_low"] - (r["elapsed"] or 0.))
@@ -574,7 +615,7 @@ def schedule(model, slots, scenario, ends=None):
     for r in todo:
         d = r["dur_low"] if scenario == "low" else r["dur_high"]
         if r["state"] == "running":
-            d = r["left_s"] * (1 if scenario == "low" else max(1., r["dur_high"] / max(1., r["dur_low"])))
+            d = (r["dur_low"] * (1 - r["frac"]) if r["left_s"] is None else r["left_s"]) * (1 if scenario == "low" else max(1., r["dur_high"] / max(1., r["dur_low"])))
         dur[r["id"]] = d
     chain = {}
 
@@ -1016,7 +1057,7 @@ def node_lines(model, width, wanted, all_nodes=False):
                 if line:
                     out.append(paint(clip(f"               log: {line}", width), "dim"))
                 continue
-            what = {"busy": "finished a task, claiming the next", "starting": "loading / checking the node",
+            what = {"busy": f"runs {w['other']} of another code version" if w.get("other") else "finished a task, claiming the next", "starting": "loading / checking the node",
                     "gone": f"no heartbeat {age_text(w['age'])}: stopped, crashed or removed; nothing waits for it",
                     "finished": "queue complete"}.get(w["state"], w.get("reason") or "waiting for work")
             out.append(paint(clip(f"     {gpu:<9} {word[w['state']]:<8} {what} · seen {age_text(w['age'])} ago", width),
@@ -1211,6 +1252,10 @@ def attention_items(model):
     for r in model["records"]:
         if r["state"] == "person":
             items.append((r["id"], r["host"], "STOPPED: " + last_error(r)))
+        elif r.get("loop"):
+            n, since = r["loop"]
+            items.append((r["id"], r["host"], f"starts again and again: {n} starts since {kst(since)} KST and nothing "
+                                              "more saved since the first of them"))
         elif r["state"] == "retrying":
             items.append((r["id"], r["host"], ("restarting: " + last_error(r)) if "last error: " in str(r.get("why"))
                           else "restarting: its node went silent"))
@@ -1222,7 +1267,7 @@ def attention_items(model):
 def node_summary(model):
     """(working hosts, idle hosts, silent hosts): silent = no live worker and its last heartbeat 30 min to 6 h ago."""
     live = {"running", "busy", "starting", "idle"}
-    working = {w["host"] for w in model["workers"] if w["state"] == "running"}
+    working = {w["host"] for w in model["workers"] if w["state"] == "running" or w.get("other")}
     alive = {w["host"] for w in model["workers"] if w["state"] in live}
     silent = {w["host"] for w in model["workers"] if w["state"] == "gone" and 1800 < w["age"] < 6 * 3600} - alive
     return working, alive - working, silent
@@ -1290,14 +1335,13 @@ def experiments(recs):
         states = {r["state"] for r in rs}
         open_ = [r for r in rs if r["state"] != "done"]
         state = ("done" if not open_ else "failed" if "person" in states else
-                 "running" if states & {"running", "retrying"} else "waiting")
+                 "running" if "running" in states else "waiting")     # retrying: nobody works on it now
         steps = {"training" if r["id"] == tid else "curve" if r["id"].endswith("/curve") else "evaluation"
                  for r in open_}
         step = next((s for s in ("training", "evaluation", "curve") if s in steps), "")
         rows.append({"id": tid, "block": trains[tid]["block"], "state": state, "step": step, "tasks": rs})
     for r in solo:   # design v13: an evaluation that belongs to no training run of its own design
-        state = {"done": "done", "person": "failed", "running": "running", "retrying": "running"}.get(r["state"],
-                                                                                                       "waiting")
+        state = {"done": "done", "person": "failed", "running": "running"}.get(r["state"], "waiting")
         rows.append({"id": r["id"], "block": r["block"], "state": state,
                      "step": "" if state == "done" else "evaluation", "tasks": [r], "solo": True})
     return rows, prep
@@ -1355,6 +1399,10 @@ def compact(model, *, root=None, width=None):
     prun = sum(r["state"] == "running" for r in prep)
     box["prep"] = prun
     notes = [f"preparation (shared tasks, not experiments): {pdone:,} of {len(prep):,} done, {prun:,} running"] if pdone < len(prep) else []
+    others = [f"{w['other']} on {w['host']}" for w in live if w.get("other")]
+    if others:
+        notes.append(f"other code version: {len(others)} task{'s' if len(others) != 1 else ''} running that this checkout "
+                     f"does not list ({', '.join(others[:2])}{', …' if len(others) > 2 else ''})")
     if (Path(model["runs"]) / "STOP").exists():
         notes.append("STOP REQUESTED: workers stop after their current task")
     # Keep stopped, retrying and quiet tasks visible even when many designs
@@ -1371,6 +1419,9 @@ def compact(model, *, root=None, width=None):
                       start=START_COMMAND + " on every node", report=REPORT_COMMAND, last_done=last, color=COLOR,
                       unit=UNIT, notes=notes, attention=attention, working=working, idle=idle, silent=silent,
                       holding=holding, unknown_why="no measured run yet" if not isinstance(fin, str) else fin)
+    if exps and not box["left"] and pdone < len(prep):   # ALL DONE would end the nodes with shared tasks left
+        lines[-1] = "┃ " + paint(f"NOT FINISHED: every experiment is done, preparation {pdone:,} of {len(prep):,}"
+                                 + ("" if working else f" · no node is working · start: {START_COMMAND}"), "bad")
     return "\n".join(lines) + "\n"
 
 

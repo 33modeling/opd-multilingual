@@ -27,9 +27,10 @@ def main(argv=None):
     data.add_argument("--cache", default=None)
     data.add_argument("--out", default="data/processed")
     queue = sub.add_parser("queue")
-    queue.add_argument("action", choices=["dry-run", "run", "worker", "status", "retry-failed"],
+    queue.add_argument("action", choices=["dry-run", "run", "worker", "status", "retry-failed", "restart-failed"],
                        help="run: one process, stops at the first error; worker: leased tasks shared with other "
-                            "workers (one per GPU), failures recorded and retried; status; retry-failed")
+                            "workers (one per GPU), failures recorded and retried; status; retry-failed; "
+                            "restart-failed: what run.sh does when it starts")
     queue.add_argument("--wait", action="store_true", help="worker: keep polling while other workers run tasks")
     queue.add_argument("--max-failures", type=int, default=2)
     queue.add_argument("--max-tasks", type=int, default=None)
@@ -100,6 +101,9 @@ def main(argv=None):
                     sys.stdout.flush()
                     from os import _exit
                     _exit(5)
+            elif args.action == "restart-failed":
+                retried, kept = leases.restart_failures()
+                print(f"stopped tasks at this start: {retried} tried again (at most 2 times under the same code), {kept} left stopped")
             elif args.action == "retry-failed":
                 print(f"cleared {leases.clear_failures()} failure record(s)")
             else:

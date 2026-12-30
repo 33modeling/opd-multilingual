@@ -47,6 +47,7 @@
 # PAIRS (default 1 per node) = how many GPU pairs; a pair worker takes 2-GPU tasks first and single tasks when none
 # is ready. Every GPU is tested first; a broken one gets no worker (src/opdgrid/gpu_check.py), and a node without a
 # good GPU takes no task (exit code 5). Storage: code here, everything else under $OPD_WORK (default /group-volume/<cluster user>/opd-grid).
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$REPO"
@@ -77,9 +78,15 @@ OLD_WORK=$GV/$OPD_USER/opd-multilingual-acl2027
 export OPDGRID_OPS_WORK="$WORK"
 HOST=$(hostname -s)
 RT=$WORK/runtime/$(id -un)/$HOST
+if [ "$ACTION" = status ] && [ -d "$WORK/runs-grid" ] && [ ! -w "$WORK" ]; then   # an account that may only read
+  RT=$(mktemp -d); trap 'rm -rf "$RT"' EXIT
+  mkdir -p "$RT/home" "$RT/tmp" "$RT/cache"
+else
 mkdir -p "$WORK/runs-grid" "$WORK/smoke-runs-grid" "$WORK/logs" "$WORK/assets" "$WORK/hf" "$WORK/pylib" "$RT/home" "$RT/tmp" "$RT/cache"
+fi
 export HOME=$RT/home TMPDIR=$RT/tmp XDG_CACHE_HOME=$RT/cache PIP_CACHE_DIR=$RT/cache/pip
 export HF_HOME=$WORK/hf HF_HUB_CACHE=$WORK/hf/hub HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
+export OPDGRID_LOCAL_MODELS=$GV/models   # a copy of the pinned commit there is used in place of a download
 export OPDGRID_FETCH=1   # a task downloads a missing model itself (src/opdgrid/models.py); setup does not wait for all
 export HF_HUB_DISABLE_TELEMETRY=1 TOKENIZERS_PARALLELISM=false PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-4} MKL_NUM_THREADS=${MKL_NUM_THREADS:-4}
@@ -99,6 +106,7 @@ fi
 export MCOPD_CODE_PYTHONPATH
 export PYTHONPATH=$REPO/src:$WORK/pylib${PYTHONPATH:+:$PYTHONPATH}
 PINS=$WORK/model-revisions.json
+[ -f "$PINS" ] || [ -w "$WORK" ] || PINS=$RT/model-revisions.json
 [ -f "$PINS" ] || echo '{"model_revisions": {}}' > "$PINS"  # filled by the first model download
 CONFIG=configs/grid.json,configs/grid-h100.json,$PINS
 SMOKE_CONFIG=$CONFIG,configs/grid-smoke.json
@@ -156,11 +164,16 @@ code_pytest() {
   "$1" -I -c "import sys; sys.path[:0] = [p for p in sys.argv[1].split(':') if p]; import pytest" "$MCOPD_CODE_PYTHONPATH" 2>/dev/null
 }
 
+PROBE="import torch, transformers, numpy, fasttext, transformers.models.gemma4"   # what the tasks import
+REQ=$( { echo "$PROBE"; cat constraints/h100-cu126.txt 2>/dev/null || true; } | cksum | cut -d' ' -f1)   # in the setup stamp
+
 setup_python() {
   local py venv=$WORK/.venv-cu126
   log "setup: python environment"
   py=$(python_path)
-  if [ -z "$py" ] || ! "$py" -c "import torch, transformers, numpy, fasttext, transformers.models.gemma4" 2>/dev/null; then
+  if [ -z "$py" ] || ! "$py" -c "$PROBE" 2>/dev/null; then
+    # an update of a finished setup gets a folder of its own: running workers keep the packages they started with
+    [ ! -f "$WORK/.setup.done" ] || venv=$venv-$REQ
     [ -x "$venv/bin/python" ] || "${BASE_PYTHON:-python3}" -m venv "$venv"
     "$venv/bin/pip" install -q --timeout 60 --retries 5 --upgrade pip
     "$venv/bin/pip" install -q --timeout 60 --retries 5 -c constraints/h100-cu126.txt torch --index-url https://download.pytorch.org/whl/cu126 \
@@ -175,6 +188,27 @@ setup_python() {
   SETUP_PYTHON=$py
 }
 
+get_url() {   # <url> <file>; with python where the node image has no curl
+  if command -v curl >/dev/null; then curl -fsSL --retry 3 --max-time 900 -o "$2" "$1"; return; fi
+  "${SETUP_PYTHON:-$(python_path)}" - "$1" "$2" <<'PY'
+import sys, time, urllib.request
+end = time.monotonic() + 900
+for attempt in range(4):
+    try:
+        with urllib.request.urlopen(sys.argv[1], timeout=60) as source, open(sys.argv[2], "wb") as target:
+            while block := source.read(1 << 20):
+                target.write(block)
+                if time.monotonic() > end:
+                    sys.exit(f"{sys.argv[1]}: not finished in 15 min")
+        break
+    except OSError as error:
+        print(f"{sys.argv[1]}: {error}", file=sys.stderr)
+        if attempt == 3:
+            sys.exit(1)
+        time.sleep(2 ** attempt)
+PY
+}
+
 fetch_lid() {
   local target=$MLOPD_LID_MODEL
   if [ -f "$target" ] && echo "$LID_SHA  $target" | sha256sum -c --quiet 2>/dev/null; then return; fi
@@ -182,7 +216,7 @@ fetch_lid() {
   if [ -f "$target" ] && echo "$LID_SHA  $target" | sha256sum -c --quiet 2>/dev/null; then return; fi
   for url in https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin \
              "$HF_ENDPOINT/julien-c/fasttext-language-id/resolve/9f2e94d2fd6b2615d26f5ec5b34cf7e2f38cb86e/lid.176.bin"; do
-    if curl -fsSL --retry 3 --max-time 900 -o "$target.part" "$url" && echo "$LID_SHA  $target.part" | sha256sum -c --quiet; then
+    if get_url "$url" "$target.part" && echo "$LID_SHA  $target.part" | sha256sum -c --quiet; then
       mv "$target.part" "$target"; return
     fi
   done
@@ -213,21 +247,30 @@ drop_setup_lock() {
   if [ "$dir" -ef "$WORK/.setup.lock" ]; then rmdir "$WORK/.setup.lock" 2>/dev/null || true; fi
 }
 
+# Which process a pid names: only on the same boot and in the same pid namespace (as lease.node_id); host names repeat.
+NODE_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)/$(readlink /proc/self/ns/pid 2>/dev/null) || true
+started() { sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; }   # start time of a process, empty when it is gone
+volume_age() {   # <file or folder>: seconds since its last change by the clock of the file server, not of this node
+  local probe=$WORK/.clock-$HOST-$$ now changed
+  { : > "$probe"; } 2>/dev/null || true
+  now=$(stat -c %Y "$probe" 2>/dev/null || date +%s); rm -f "$probe"
+  changed=$(stat -Lc %Y "$1" 2>/dev/null || echo "$now")
+  echo $((now - changed))
+}
+
 reap_setup_lock() {
-  local fd dir owner pid modified lock=$WORK/.setup.lock
+  local fd dir owner pid node start lock=$WORK/.setup.lock
   exec {fd}<"$lock" || return 0
   dir=/proc/$$/fd/$fd
   if [ ! -e "$dir/owner" ]; then
     # A node may have died between mkdir and creating owner. Never recursively delete this path.
-    modified=$(stat -Lc %Y "$dir" 2>/dev/null || date +%s)
-    if (( $(date +%s) - modified > 300 )) && [ "$dir" -ef "$lock" ]; then
+    if (( $(volume_age "$dir") > 300 )) && [ "$dir" -ef "$lock" ]; then
       rmdir "$lock" 2>/dev/null || true
     fi
   elif owner=$(cat "$dir/owner" 2>/dev/null); then
-    pid=${owner##* }
-    modified=$(stat -c %Y "$dir/owner" 2>/dev/null || date +%s)
-    if { [[ ${owner%% *} = "$HOST" && "$pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$pid" 2>/dev/null; } ||
-       (( $(date +%s) - modified > 300 )); then
+    read -r _ _ node start pid <<< "$owner" || true   # an owner of older code has no node and start: only its age decides
+    if { [[ -n "$pid" && "$node" = "$NODE_ID" ]] && [ "$(started "$pid")" != "$start" ]; } ||
+       (( $(volume_age "$dir/owner") > 300 )); then
       drop_setup_lock "$dir" "$owner"
     fi
   fi
@@ -243,10 +286,12 @@ release_setup() {
   exec {SETUP_FD}<&-
 }
 
+setup_ready() { [ -f "$WORK/.setup.done" ] && [ "$(sed -n 's/.* req=//p' "$WORK/.setup.done")" = "$REQ" ]; }
+
 setup() {
   local stamp=$WORK/.setup.done lock=$WORK/.setup.lock
   while :; do
-    if [ -f "$stamp" ]; then log "setup already done ($(cat "$stamp"))"; return; fi
+    if setup_ready; then log "setup already done ($(cat "$stamp"))"; return; fi
     if mkdir "$lock" 2>/dev/null; then break; fi
     [ -d "$lock" ] || { log "cannot create setup lock $lock" >&2; return 1; }
     reap_setup_lock
@@ -256,7 +301,7 @@ setup() {
   done
   exec {SETUP_FD}<"$lock"
   SETUP_DIR=/proc/$$/fd/$SETUP_FD
-  SETUP_TOKEN="$HOST $(cat /proc/sys/kernel/random/uuid) $$"
+  SETUP_TOKEN="$HOST $(cat /proc/sys/kernel/random/uuid) $NODE_ID $(started $$) $$"
   ( set -C; echo "$SETUP_TOKEN" > "$SETUP_DIR/owner" )
   SETUP_BEAT=
   trap release_setup EXIT
@@ -267,22 +312,33 @@ setup() {
     done
   ) </dev/null >/dev/null 2>&1 &
   SETUP_BEAT=$!
-  if [ -f "$stamp" ]; then release_setup; trap - EXIT; return; fi
+  if setup_ready; then release_setup; trap - EXIT; return; fi
   setup_python
-  log "setup: language identifier"
-  fetch_lid
-  log "setup: data check"
-  check_data "$SETUP_PYTHON"
+  if [ ! -f "$stamp" ]; then   # else only the packages changed since that setup
+    log "setup: language identifier"
+    fetch_lid
+    log "setup: data check"
+    check_data "$SETUP_PYTHON"
+  fi
   if ! setup_owner "$SETUP_DIR" "$SETUP_TOKEN"; then
     log "setup ownership changed; refusing to publish" >&2
     return 1
   fi
   echo "$SETUP_PYTHON" > "$SETUP_DIR/python.next"
-  echo "$(date -Iseconds) $HOST $SETUP_PYTHON" > "$SETUP_DIR/stamp.next"
+  echo "$(date -Iseconds) $HOST $SETUP_PYTHON req=$REQ" > "$SETUP_DIR/stamp.next"
   mv -f "$SETUP_DIR/python.next" "$WORK/.python"
   mv -f "$SETUP_DIR/stamp.next" "$stamp"
   release_setup
   trap - EXIT
+}
+
+torch_ready() {   # every task needs it: without it each one would fail and be STOPPED (exit code 2, no task taken)
+  local rc=0
+  # --foreground: without it Ctrl-C does not reach the import, and bash then goes on as if nobody had pressed it
+  timeout --foreground 900 "$(python_path)" -c "import sys, torch, transformers
+if not torch.version.cuda and not '${OPD_EXTRA_CONFIG:-}': sys.exit(f'torch {torch.__version__} has no CUDA support')" || rc=$?
+  [ "$rc" != 124 ] || { log "importing torch took over 15 min (slow shared volume); going on"; return 0; }
+  [ "$rc" = 0 ] || { log "$(python_path) cannot run the tasks (see above); no task was started" >&2; exit 2; }
 }
 
 gpus() {
@@ -319,11 +375,13 @@ PREFETCH=
 prefetch() {
   local models
   models=$("$(python_path)" -c "from opdgrid.grid import load_config
-g = load_config('$CONFIG')['grid']
+cfg = load_config('$CONFIG')
+g, pins = cfg['grid'], cfg.get('model_revisions') or {}
 order = ['0.6B', '1.7B', '4B', '8B', '14B', '30B-A3B']
 m = set(g['students']) | set(g['teachers']) | {g['handoff_teacher']} | ({g['t_en']['teacher']} if g.get('t_en') else set())
 first = [g['handoff_teacher']]   # every task waits on its targets, so the handoff teacher comes first
-print(' '.join(first + sorted(m - set(first), key=lambda r: next((i for i, o in enumerate(order) if r.endswith('-' + o)), 99))))")
+names = first + sorted(m - set(first), key=lambda r: next((i for i, o in enumerate(order) if r.endswith('-' + o)), 99))
+print(' '.join(f'{r}={pins[r]}' if pins.get(r) else r for r in names))")
   local logf=$WORK/logs/prefetch-$HOST.log
   log_start "$logf"
   ( exec setsid nice -n 10 ionice -c3 "$(python_path)" -m opdgrid.models $models ) >> "$logf" 2>&1 &
@@ -335,10 +393,21 @@ print(' '.join(first + sorted(m - set(first), key=lambda r: next((i for i, o in 
 # the file. A closed terminal or a lost connection ends this script and the screen, not the programs (before
 # 2026-12-25 they wrote through a pipe that died with the terminal, and each worker stopped after its task).
 LOG_FROM=1
+unlock_all() { local g; for g in "${!LOCKS[@]}"; do unlock_gpu "$g"; done; }   # in a child: only a worker keeps the GPU locks
 log_start() { touch "$1"; LOG_FROM=$(( $(stat -c %s "$1") + 1 )); }   # byte the next follow starts at
 follow() {   # <log file> <pid> <name on the screen>
-  ( trap '' INT; exec tail -c "+$LOG_FROM" --pid="$2" -f "$1" 2>/dev/null ) | ( trap '' INT; exec sed -u "s/^/[$3] /" ) &
+  ( unlock_all; trap '' INT
+    ( exec tail -c "+$LOG_FROM" --pid="$2" -f "$1" 2>/dev/null ) | ( exec sed -u "s/^/[$3] /" ) ) &
 }
+
+alive() {   # <pid>: kill -0 also finds a dead program of another start that the first process of the container never reaps
+  local s
+  kill -0 "$1" 2>/dev/null || return 1
+  s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  case "${s##*) }" in "Z $$ "*) return 0 ;; [ZX]*) return 1 ;; esac   # our own child: wait gives its exit code
+}
+# Told to stop: another start of this node that watches the same worker must not replace it or count a failure (ended).
+asked() { { : > "$RT/asked-$1"; } 2>/dev/null || true; }
 
 # A program of an earlier start of this script that is still running on this node: <pid file> <words of its command>
 running_pid() {
@@ -357,10 +426,15 @@ stop_older() {   # <pid> <config list of this start> <name> [file with its code 
   words=$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null) || return 0
   case "$words" in *"--config $2 "*) [ -n "$now" ] && [ "$(cat "$4" 2>/dev/null)" != "$now" ] || return 1 ;; esac
   log "$3 $1 was started with an older queue or older code; replacing it"
+  asked "$1"
   kill -TERM -- "-$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null || true
-  for ((k = 0; k < 120; k++)); do kill -0 "$1" 2>/dev/null || return 0; sleep 1; done
-  kill -KILL -- "-$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null || true   # its lease is seen as dead on this node
+  for ((k = 0; k < 120; k++)); do alive "$1" || return 0; sleep 1; done
+  end_hard "$1" "$2"
+}
+end_hard() {   # <pid> <config>: KILL, and give its task back without a failure: it had been asked to stop
+  kill -KILL -- "-$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null || true
   sleep 2
+  timeout 300 "$(python_path)" -m opdgrid --config "$2" queue ended --pid "$1" --asked || true
 }
 
 FOLLOWED=()
@@ -370,7 +444,7 @@ wait_pid() {   # a child of this shell, or a worker of an earlier start
   # wait also returns 127 for a child that really exited with that code.
   if [[ "$rc" == 127 && " ${FOLLOWED[*]} " == *" $1 "* ]]; then
     rc=0
-    while kill -0 "$1" 2>/dev/null; do sleep 2; done
+    while alive "$1"; do sleep 2; done
   fi
   return "$rc"
 }
@@ -386,7 +460,7 @@ rescore_start() {
     return
   fi
   log_start "$logf"
-  ( exec setsid env CUDA_VISIBLE_DEVICES= nice -n 19 ionice -c3 "$(python_path)" -m opdgrid.rescore --config "$CONFIG" run ) \
+  ( unlock_all; exec setsid env CUDA_VISIBLE_DEVICES= nice -n 19 ionice -c3 "$(python_path)" -m opdgrid.rescore --config "$CONFIG" run ) \
     >> "$logf" 2>&1 &
   RESCORE=$!
   echo "$RESCORE" > "$pidf"; code_of_checkout > "$RT/rescore.code"
@@ -395,14 +469,24 @@ rescore_start() {
 
 queue_cmd() { local config=$1; shift; "$(python_path)" -m opdgrid --config "$config" queue "$@"; }
 
-PIDS=()
 stop_workers() {
-  trap - INT TERM
+  local pid all=() left=() end=$((SECONDS + STOP_SECONDS))
+  trap '' INT TERM   # a second Ctrl-C must not leave a hung worker behind with its GPU
   log "stopping workers on this node"
-  for pid in "${PIDS[@]:-}" $PREFETCH; do [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true; done
+  all=("${ON[@]}" $PREFETCH $RESCORE)
+  for pid in "${ON[@]}" $PREFETCH; do asked "$pid"; kill -TERM "$pid" 2>/dev/null || true; done
   [ -n "$RESCORE" ] && kill -TERM -- "-$RESCORE" 2>/dev/null || true   # its session: the scoring processes too
-  for pid in "${PIDS[@]:-}"; do [ -n "$pid" ] && wait_pid "$pid" || true; done
-  wait 2>/dev/null || true
+  while :; do
+    left=()
+    for pid in "${all[@]}"; do if alive "$pid"; then left+=("$pid"); fi; done
+    if [ ${#left[@]} -eq 0 ] || [ "$SECONDS" -ge "$end" ]; then break; fi
+    sleep 1
+  done
+  for pid in "${left[@]}"; do
+    log "process $pid did not stop in $STOP_SECONDS s; killing it"
+    end_hard "$pid" "$CONFIG"
+  done
+  sleep 2   # the last lines of the logs reach the screen
   exit 130
 }
 
@@ -423,33 +507,91 @@ worker_on() {   # <ids>: pid of a running worker that uses one of these GPUs
 GPU_BROKEN=5   # the same number when a worker ends because of its GPU
 SETS=()
 TAKEN=         # the config the present SETS were made for
+# One worker per GPU: a lock on a node-local file per GPU, taken before the GPU test, held by this script while it may
+# start a worker there and by the worker for its whole life (it inherits the descriptor). The file holds the worker's pid.
+# Node-local: host names can repeat, and the kernel drops the lock with the process.
+LOCK_ROOT=/tmp                 # fixed: two starts must look in the same place; only the tests use another folder
+if [ "${OPD_ALLOW_ANY_WORK:-}" = 1 ] && [ -n "${OPD_LOCK_ROOT:-}" ]; then LOCK_ROOT=$OPD_LOCK_ROOT; fi
+LOCK_DIR=$LOCK_ROOT/opd-grid-$(id -u)-$(printf %s "$WORK" | cksum | cut -d' ' -f1)
+LOCK_WAIT_SECONDS=2400         # another start of this node: its GPU test and the start of its worker
+STOP_SECONDS=${OPD_STOP_SECONDS:-120}   # from TERM to KILL: a worker saves and gives its task back
+MAX_RESTARTS=3                 # new workers per GPU set in place of ones that died, per start of this script
+declare -A ON=() LOCKS=() DEATHS=()    # by GPU set: pid of its worker, number of replaced workers; by GPU: descriptor
+CLAIM_END=0    # when claim gives up: one limit for all GPUs, they are waited for one after the other
+BUSY=()        # GPUs whose lock another start of this node holds
+
+lock_gpu() {   # <gpu>: false when another start or its worker has it
+  local fd= rc=0
+  [ -z "${LOCKS[$1]:-}" ] || return 0
+  mkdir -p "$LOCK_DIR" 2>/dev/null || true
+  if { exec {fd}<>"$LOCK_DIR/gpu$1.lock"; } 2>/dev/null; then flock -n -E 3 "$fd" 2>/dev/null || rc=$?; else rc=2; fi
+  if [ "$rc" = 0 ]; then LOCKS[$1]=$fd; return 0; fi
+  if [ -n "$fd" ]; then exec {fd}<&-; fi
+  [ "$rc" != 3 ] || return 1
+  log "GPU $1: cannot lock $LOCK_DIR/gpu$1.lock; going on without the lock, do not start run.sh twice at once"
+}
+unlock_gpu() { local fd=${LOCKS[$1]:-}; if [ -n "$fd" ]; then exec {fd}<&-; unset "LOCKS[$1]"; fi; }
+
+# "<pid> <ids>" of every worker of an earlier or parallel start on this node, ids as in "0-1"
+workers_here() {
+  local f pid ids seen=" "
+  for f in "$RT"/worker-gpu*.pid "$LOCK_DIR"/gpu*.lock; do
+    [ -f "$f" ] && pid=$(running_pid "$f" "queue worker") || continue
+    case "$seen" in *" $pid "*) continue ;; esac
+    case "$f" in
+      *.pid) ids=${f##*/worker-gpu}; ids=${ids%.pid} ;;
+      *) ids=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^CUDA_VISIBLE_DEVICES=//p' | tr , -) ;;
+    esac
+    [ -n "$ids" ] || continue
+    seen="$seen$pid "
+    echo "$pid $ids"
+  done
+}
+attach() {   # <pid> <ids "0-1">: follow a worker this start did not start
+  local logf
+  ON[${2/-/,}]=$1
+  FOLLOWED+=("$1")
+  logf=$(ls -t "$WORK"/logs/*-"$HOST-gpu$2.log" 2>/dev/null | head -1 || true)
+  if [ -n "$logf" ]; then log_start "$logf"; follow "$logf" "$1" "gpu$2"; fi
+}
+
 take_gpus() {
-  local config=$1 all pairs=${PAIRS:-1} k=0 ids pid pidf logf free g failed=0
+  local config=$1 all pairs=${PAIRS:-1} k=0 ids pid free g failed=0 replaced=" " end
   read -r -a all <<< "$(gpus | tr '\n' ' ')"
-  PIDS=()
+  ON=()
   SETS=()
+  BUSY=()
   trap stop_workers INT TERM
   # workers of an earlier start (its terminal was closed) keep their GPUs: they are followed, not started twice
-  for pidf in "$RT"/worker-gpu*.pid; do
-    pid=$(running_pid "$pidf" "queue worker") || continue
-    ids=${pidf##*/worker-gpu}; ids=${ids%.pid}
+  while read -r pid ids; do
+    [ -n "$pid" ] || continue
     free=()
     for g in "${all[@]}"; do case "-$ids-" in *"-$g-"*) ;; *) free+=("$g") ;; esac; done
     [ -z "${GPUS:-}" ] || [ ${#free[@]} -lt ${#all[@]} ] || continue   # not on the GPUs of this start (GPUS=...): left alone
-    if stop_older "$pid" "$config" "GPU $ids: worker" "${pidf%.pid}.code"; then continue; fi
+    if stop_older "$pid" "$config" "GPU $ids: worker" "$RT/worker-gpu$ids.code"; then replaced="$replaced${ids//-/ } "; continue; fi
     all=("${free[@]}")
     case "$ids" in *-*) pairs=$((pairs - 1)) ;; esac
-    PIDS+=("$pid")
-    FOLLOWED+=("$pid")
-    logf=$(ls -t "$WORK"/logs/*-"$HOST-gpu$ids.log" 2>/dev/null | head -1 || true)
     log "GPU $ids: worker $pid of an earlier start is still running; following it"
-    if [ -n "$logf" ]; then log_start "$logf"; follow "$logf" "$pid" "gpu$ids"; fi
+    attach "$pid" "$ids"
+  done <<< "$(workers_here)"
+  free=()
+  end=$((SECONDS + 30))
+  for g in "${all[@]}"; do
+    # the start that watched a worker replaced above lets go of the lock a few seconds later; as BUSY its two GPUs
+    # would get single workers and no 2-GPU task could run here
+    while ! lock_gpu "$g"; do
+      case "$replaced" in *" $g "*) if [ "$SECONDS" -lt "$end" ]; then sleep 1; continue; fi ;; esac
+      BUSY+=("$g"); continue 2
+    done
+    free+=("$g")
   done
+  all=("${free[@]}")
   if [ ${#all[@]} -gt 0 ]; then
     log "checking GPU ${all[*]}"
     read -r -a all <<< "$(good_gpus "${all[@]}")"
+    for g in "${free[@]}"; do case " ${all[*]} " in *" $g "*) ;; *) unlock_gpu "$g" ;; esac; done
   fi
-  if [ ${#all[@]} -eq 0 ] && [ ${#PIDS[@]} -eq 0 ]; then
+  if [ ${#all[@]} -eq 0 ] && [ ${#ON[@]} -eq 0 ] && [ ${#BUSY[@]} -eq 0 ]; then
     log "NODE BROKEN: no GPU of $HOST passed the check; no task was started. Use another node."
     trap - INT TERM
     return $GPU_BROKEN
@@ -467,45 +609,127 @@ take_gpus() {
   TAKEN=$config
 }
 
-# Starts one worker per entry of SETS. Raw log lines on screen with a [gpu..] prefix and in
+start_worker() {   # <ids "0,1"> <config> <name>; the locks of its GPUs are held
+  local ids=$1 config=$2 name=$3 py logf=$WORK/logs/$3-$HOST-gpu${1/,/-}.log
+  py=$(python_path)
+  log_start "$logf"
+  # own session: Ctrl-C in the terminal reaches only this script, which then sends each worker one TERM (a
+  # worker hit by SIGINT and TERM at once could leave its task lease behind); follow ignores Ctrl-C so the workers'
+  # last lines are shown
+  ( if ! declare -F good_gpus >/dev/null; then export OPDGRID_WORKER_PROBE=1; fi
+    for g in "${!LOCKS[@]}"; do case ",$ids," in
+      *",$g,"*) echo "$BASHPID" > "$LOCK_DIR/gpu$g.lock" ;;
+      *) unlock_gpu "$g" ;;
+    esac; done 2>/dev/null
+    CUDA_VISIBLE_DEVICES=$ids exec setsid nice -n 5 "$py" -m opdgrid --config "$config" queue worker --wait ) \
+    >> "$logf" 2>&1 &
+  ON[$ids]=$!
+  rm -f "$RT/asked-${ON[$ids]}"   # of an earlier process with this number
+  echo "${ON[$ids]}" > "$RT/worker-gpu${ids/,/-}.pid"
+  code_of_checkout > "$RT/worker-gpu${ids/,/-}.code"
+  follow "$logf" "${ON[$ids]}" "gpu$ids"
+}
+
+# <gpu>: another start of this node has it. Follow the worker it starts; when it goes without one, test the GPU and
+# start a worker here.
+claim() {
+  local g=$1 config=$2 name=$3 pid ids
+  while :; do
+    for ids in "${!ON[@]}"; do case ",$ids," in *",$g,"*) return 0 ;; esac; done
+    while read -r pid ids; do
+      case "-$ids-" in *"-$g-"*)
+        log "GPU $ids: worker $pid of another start is running there; following it"
+        attach "$pid" "$ids"; return 0 ;; esac
+    done <<< "$(workers_here)"
+    if lock_gpu "$g"; then
+      if [ "$(good_gpus "$g" | tr -d ' ')" = "$g" ]; then start_worker "$g" "$config" "$name"; else unlock_gpu "$g"; fi
+      return 0
+    fi
+    if [ "$SECONDS" -ge "$CLAIM_END" ]; then
+      log "GPU $g: another process holds $LOCK_DIR/gpu$g.lock but no worker runs there; going on without this GPU"
+      return 0
+    fi
+    sleep 1
+  done
+}
+
+# <ids> <config> <name>: its worker is gone. One that died by itself costs its task one failure (Leases.worker_ended)
+# and is replaced, up to MAX_RESTARTS times; before, a task that crashes the process emptied one GPU after the other.
+ended() {
+  local ids=$1 config=$2 name=$3 pid=${ON[$1]} code=0 ask= again= out held=yes args=() good=() g
+  unset "ON[$ids]"
+  wait_pid "$pid" || code=$?
+  args=(--pid "$pid")
+  case " ${FOLLOWED[*]:-} " in *" $pid "*) ask=yes ;; esac     # no exit code: the lease it left tells
+  case "$code" in 132|134|135|136|137|139)                     # ILL ABRT BUS FPE KILL SEGV
+    log "GPU $ids: worker $pid was killed by signal $((code - 128))"
+    kill -KILL -- "-$pid" 2>/dev/null || true                  # what it started would keep the GPU
+    args+=(--signal $((code - 128))); ask=yes; again=again ;; esac
+  if [ -e "$RT/asked-$pid" ]; then rm -f "$RT/asked-$pid"; args+=(--asked); ask=yes; again=; fi
+  if [ -n "$ask" ] && out=$(queue_cmd "$config" ended "${args[@]}"); then
+    case "$out" in *again) again=again ;; *) again= ;; esac
+  fi
+  if [ "$again" = again ] && [ "${DEATHS[$ids]:-0}" -ge "$MAX_RESTARTS" ]; then
+    log "GPU $ids: $MAX_RESTARTS workers were replaced already; no new one in this start"
+  elif [ "$again" = again ]; then
+    DEATHS[$ids]=$((${DEATHS[$ids]:-0} + 1))
+    log "GPU $ids: a new worker takes over (${DEATHS[$ids]} of at most $MAX_RESTARTS)"
+    for g in ${ids//,/ }; do lock_gpu "$g" || held=; done
+    if [ -n "$held" ]; then
+      read -r -a good <<< "$(good_gpus ${ids//,/ })"
+      if [ "${good[*]}" = "${ids//,/ }" ] && { [ ${#good[@]} -eq 1 ] || pair_ok "$ids"; }; then
+        start_worker "$ids" "$config" "$name"
+        return 0
+      fi
+      for g in ${ids//,/ }; do case " ${good[*]} " in
+        *" $g "*) start_worker "$g" "$config" "$name" ;;       # one GPU of a pair is left
+        *) unlock_gpu "$g" ;;
+      esac; done
+      return 0
+    fi
+    CLAIM_END=$((SECONDS + LOCK_WAIT_SECONDS))
+    for g in ${ids//,/ }; do unlock_gpu "$g"; claim "$g" "$config" "$name"; done
+    return 0
+  fi
+  for g in ${ids//,/ }; do unlock_gpu "$g"; done
+  if [ "$code" != 0 ]; then WORKERS_RC=$code; fi
+}
+
+# Starts one worker per entry of SETS and waits for all of them. Raw log lines on screen with a [gpu..] prefix and in
 # $WORK/logs/<name>-<host>-gpu<ids>.log.
 run_workers() {
-  local config=$1 name=$2 py ids pid logf
-  py=$(python_path)
+  local config=$1 name=$2 ids pid g
   if [ "$TAKEN" != "$config" ]; then take_gpus "$config" || return $?; fi
   TAKEN=
+  WORKERS_RC=0
   for ids in "${SETS[@]}"; do
-    if pid=$(worker_on "$ids"); then   # another run.sh of this node started it while this one tested the GPUs
+    if pid=$(worker_on "$ids"); then   # a start of older code, which takes no lock, was faster
       log "GPU $ids: worker $pid of another start is running there; following it"
-      PIDS+=("$pid"); FOLLOWED+=("$pid")
+      ON[$ids]=$pid; FOLLOWED+=("$pid")
+      for g in ${ids//,/ }; do unlock_gpu "$g"; done
       continue
     fi
-    logf=$WORK/logs/$name-$HOST-gpu${ids/,/-}.log
-    log_start "$logf"
-    # own session: Ctrl-C in the terminal reaches only this script, which then sends each worker one TERM (a
-    # worker hit by SIGINT and TERM at once could leave its task lease behind); follow ignores Ctrl-C so the workers'
-    # last lines are shown
-    ( if ! declare -F good_gpus >/dev/null; then export OPDGRID_WORKER_PROBE=1; fi
-      CUDA_VISIBLE_DEVICES=$ids exec setsid nice -n 5 "$py" -m opdgrid --config "$config" queue worker --wait ) \
-      >> "$logf" 2>&1 &
-    pid=$!
-    PIDS+=("$pid")
-    echo "$pid" > "$RT/worker-gpu${ids/,/-}.pid"
-    code_of_checkout > "$RT/worker-gpu${ids/,/-}.code"
-    follow "$logf" "$pid" "gpu$ids"
+    start_worker "$ids" "$config" "$name"
     sleep 3   # was 20 s per worker (2+ minutes before the last GPU of a node started)
   done
-  log "${#PIDS[@]} workers started ($name); logs: $WORK/logs/$name-$HOST-*"
-  if [ "${#PIDS[@]}" -eq 0 ]; then
+  if [ ${#BUSY[@]} -gt 0 ]; then log "GPU ${BUSY[*]}: another start on this node is testing them; waiting to follow its workers"; fi
+  CLAIM_END=$((SECONDS + LOCK_WAIT_SECONDS))
+  for g in "${BUSY[@]}"; do claim "$g" "$config" "$name"; done
+  log "${#ON[@]} workers started ($name); logs: $WORK/logs/$name-$HOST-*"
+  if [ "${#ON[@]}" -eq 0 ]; then
     trap - INT TERM
     log "no GPUs were available for worker startup"
     return 5
   fi
-  local rc=0
-  for pid in "${PIDS[@]}"; do wait_pid "$pid" || rc=$?; done
+  while [ ${#ON[@]} -gt 0 ]; do
+    for ids in "${!ON[@]}"; do
+      if ! alive "${ON[$ids]}"; then ended "$ids" "$config" "$name"; fi
+    done
+    if [ ${#ON[@]} -gt 0 ]; then sleep 2; fi
+  done
   trap - INT TERM
-  [ $rc != $GPU_BROKEN ] || log "a GPU of $HOST broke during the run (NODE FAULT above); its task goes on elsewhere"
-  return $rc
+  [ $WORKERS_RC != $GPU_BROKEN ] || log "a GPU of $HOST broke during the run (NODE FAULT above); its task goes on elsewhere"
+  return $WORKERS_RC
 }
 
 unfinished() {
@@ -548,8 +772,9 @@ corrected() { "$(python_path)" -m opdgrid.rescore --config "$CONFIG" compare; }
 fetch_first() {
   local models
   models=$("$(python_path)" -c "from opdgrid.grid import load_config
-g = load_config('$CONFIG')['grid']
-print(' '.join(sorted(set(g['students']) | set(g['teachers']) | {g['handoff_teacher']})))")
+from opdgrid.models import wanted
+cfg = load_config('$CONFIG')
+print(' '.join(wanted(cfg)))")
   log "models: $models"
   nice -n 10 "$(python_path)" -m opdgrid.models $models 2>&1 | sed -u "s/^/[download] /" \
     || { echo "a model could not be fetched; see above" >&2; exit 1; }
@@ -693,6 +918,7 @@ case "$ACTION" in
     rm -f runs-grid/STOP smoke-runs-grid/STOP
     setup
     PY=$(python_path)
+    torch_ready
     fetch_first
     # the smoke is opt-in (bash scripts/grid/run.sh smoke or SMOKE=1): it needed the 4B and 30B-A3B downloads before
     # any real task could start; a broken cell now only stops its own tasks (2 failures each), the rest keeps running
@@ -715,7 +941,7 @@ case "$ACTION" in
       if [ "$worker_rc" -eq 0 ]; then worker_rc=3; fi
     fi
     analyze || true
-    if kill -0 "$RESCORE" 2>/dev/null; then
+    if alive "$RESCORE"; then
       log "second scoring of saved responses goes on (CPU only; Ctrl-C stops it, the next start or report continues)"
       trap stop_workers INT TERM
       wait_pid "$RESCORE" || true

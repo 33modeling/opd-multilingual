@@ -69,6 +69,38 @@ def test_failing_task_does_not_stop_worker(tiny, tmp_path, monkeypatch):
     assert not any((ctx.runs / ".leases").iterdir())
 
 
+def test_one_kind_of_failing_task_does_not_end_the_worker(tmp_path, monkeypatch):
+    """One model that cannot load failed three tasks in a row and ended every worker while other work was ready."""
+    from types import SimpleNamespace
+    from mcopd import experiment
+    from mcopd.lease import Leases
+    tasks = [dict(_task(f"train/x{i}"), kind="train", params={"student": "bad"}) for i in range(4)] + [_task(f"fine{i}") for i in range(3)]
+    done = set()
+    ctx = SimpleNamespace(cfg={}, runs=tmp_path, _runtime={}, _gc=lambda: None, done=lambda t: t["id"] in done,
+                          complete=lambda pair, d: None)
+
+    def execute(ctx, t):
+        if t["kind"] == "train":
+            raise OSError("cannot load the model")
+        done.add(t["id"])
+    monkeypatch.setattr(experiment, "build_queue", lambda c: tasks)
+    monkeypatch.setattr(experiment, "execute", execute)
+    leases = Leases(tmp_path, worker="a")
+    assert experiment.run_queue(ctx, leases=leases, log=lambda m: None) == 3 and len(done) == 3
+
+
+def test_a_start_tries_stopped_tasks_again_twice(tmp_path):
+    from mcopd.lease import Leases
+    leases, t = Leases(tmp_path, worker="a"), _task()
+    for expected in ((1, 0), (1, 0), (0, 1)):
+        for _ in range(2):
+            leases.record_failure(t, OSError("storage"))
+        assert leases.failed(t) and leases.restart_failures() == expected
+    assert leases.failed(t)
+    leases.clear_failures()                         # run.sh does this when the code changed
+    assert not leases.failed(t)
+
+
 def test_broken_gpu_ends_the_worker_and_is_not_counted(tiny, tmp_path, monkeypatch):
     from mcopd import experiment
     from mcopd.lease import Leases
@@ -96,7 +128,7 @@ def test_broken_gpu_ends_the_worker_and_is_not_counted(tiny, tmp_path, monkeypat
     assert not any((ctx.runs / ".leases").iterdir()) and any("NODE FAULT" in x for x in lines)
     monkeypatch.setattr(experiment.gpu_check, "node_fault", lambda error, **limits: None)
     experiment.run_queue(ctx, leases=leases, log=lines.append)       # the GPU is fine: counted, stops after 3 in a row
-    assert len(ran) == 4 and not ctx.node_fault and leases.failed(ran[0])
+    assert len(ran) == 4 and not ctx.node_fault and leases.failure_count(ran[0]) == 1
 
 
 def _worker(cfg, root, name, queue):

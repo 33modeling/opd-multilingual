@@ -141,10 +141,32 @@ class Leases:
         text = "".join(traceback.format_exception(type(error), error, error.__traceback__))
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps({"task": t["id"], "pair": t["pair"], "count": count, "worker": self.worker,
+                                   "resets": int(old.get("resets", 0)),
                                    "task_failures": own, "node_faults": faults, "node_fault": node_fault,
                                    "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "error": text[-4000:]}, indent=1))
         os.replace(tmp, path)
         return count
+
+    def restart_failures(self, max_resets=2):
+        """What run.sh does when it starts: a task stopped after repeated failures is tried again, at most `max_resets`
+        times until the code changes (then run.sh clears every record). Returns (tried again, left stopped)."""
+        retried = kept = 0
+        for path in sorted(self.failures.glob("*.json")):
+            try:
+                rec = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if int(rec.get("count", 0)) < self.max_failures:
+                continue
+            if int(rec.get("resets", 0)) >= max_resets:
+                kept += 1
+                continue
+            rec.update(count=0, task_failures=0, node_faults=[], resets=int(rec.get("resets", 0)) + 1)
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(rec, indent=1))
+            os.replace(tmp, path)
+            retried += 1
+        return retried, kept
 
     def clear_failures(self):
         removed = 0

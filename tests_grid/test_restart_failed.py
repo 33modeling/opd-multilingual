@@ -1,6 +1,7 @@
 """Every start of run.sh tries STOPPED tasks again by itself: after a code change always, under the same code twice."""
 import json
 from pathlib import Path
+import os
 import subprocess
 
 from opdgrid.lease import Leases
@@ -123,7 +124,8 @@ code_of_checkout > {code}; stop_older $pid LIST w {code} && echo replaced || ech
 echo other > {code}; stop_older $pid LIST w {code} && echo replaced || echo kept
 kill -0 $pid 2>/dev/null && echo alive || echo gone
 """
-    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60).stdout.split()
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "OPD_ALLOW_ANY_WORK": "1"}).stdout.split()
     assert out == ["kept", "replaced", "gone"]
 
 
@@ -140,5 +142,6 @@ a=$(cat $RT/worker-gpu0-1.pid); b=$(cat $RT/worker-gpu2.pid); sleep 0.5
 GPUS=2 PAIRS=0 run_workers NEW t
 kill -0 $a && echo first-alive; kill -0 $b 2>/dev/null || echo second-gone; test -s $RT/worker-gpu2.code && echo code; kill $a
 """
-    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                       env={**os.environ, "OPD_ALLOW_ANY_WORK": "1"})
     assert "first-alive\nsecond-gone\ncode" in r.stdout and "GPU 0-1" not in r.stdout, r.stdout + r.stderr

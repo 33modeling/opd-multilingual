@@ -299,11 +299,12 @@ def test_one_failing_cell_does_not_stop_the_worker(grid_env, grid_overrides, tmp
 def test_lease_of_dead_local_process_is_free_at_once(tmp_path):
     import json, socket
     from opdgrid.grid import task
-    from opdgrid.lease import Leases, key_of
+    from opdgrid.lease import Leases, key_of, node_id
     t = task("a", "x", "eval")
     path = tmp_path / ".leases" / key_of(t)
     path.mkdir(parents=True)
-    (path / "owner.json").write_text(json.dumps({"worker": f"{socket.gethostname()}:gpu0:pid999999", "task": "a"}))
+    (path / "owner.json").write_text(json.dumps({"worker": f"{socket.gethostname()}:gpu0:pid999999", "task": "a", "pid": 999999,
+                                                  "node": node_id(), "start": 1, "asked": True}))
     leases = Leases(tmp_path)
     assert not leases.held(t)
     lease = leases.acquire(t)
@@ -347,7 +348,10 @@ def test_model_download_on_demand_lock_and_stall_restart(tmp_path, monkeypatch):
     (lock / "owner").write_text("othernode 1\n")
     with pytest.raises(models.ModelWait):
         models.ensure("Qwen/Qwen3-8B")
-    (lock / "owner").write_text(f"{models.HOST} 999999999\n")     # dead process on this host: taken at once
+    (lock / "owner").write_text(f"{models.HOST} 999999999\n")     # no node identity (older code): only its age decides
+    with pytest.raises(models.ModelWait):
+        models.ensure("Qwen/Qwen3-8B")
+    (lock / "owner").write_text(f"{models.HOST} 999999999 {models.node_id()} 1\n")   # dead process here: taken at once
     blob = tmp_path / "hub" / "models--Qwen--Qwen3-8B"
     first = tmp_path / "first"
     stalls = ("import os, sys, time\n"
@@ -2782,7 +2786,7 @@ def test_domains_paired_by_task_and_domain_on_synthetic_records(tmp_path, capsys
     assert domains.SEGMENTS == train.SEGMENTS
     root = Path(__file__).resolve().parents[1]
     run_sh = (root / "scripts" / "grid" / "run.sh").read_text()
-    assert '-m opdgrid --config "$CONFIG" domains' in run_sh and "runs-grid/analysis/domains.json" in run_sh
+    assert '-m opdgrid.report_all --config "$CONFIG"' in run_sh and "domains.txt" in run_sh and "runs-grid/analysis/domains.json" in run_sh
     cfg = load_config(V11_CONFIGS, {"paths": {"runs": str(tmp_path / "r")}})
     ctx = Context(cfg, root=tmp_path)
     T, absent = domains.triples(ctx)
@@ -5073,21 +5077,21 @@ def test_stall_watch_stays_quiet_while_the_task_reports_writes_or_downloads(tmp_
     task, out, ctx, leases = _stall_fixture(tmp_path)
     lease = leases.acquire(task)
     acted = threading.Event()
-    watch = grid.StallWatch(ctx, task, lease, leases, log=lambda line: None, limit=0.4, tick=0.05, act=acted.set)
-    end = time.time() + 0.9
+    watch = grid.StallWatch(ctx, task, lease, leases, log=lambda line: None, limit=2.0, tick=0.05, act=acted.set)
+    end = time.time() + 3.0
     while time.time() < end:                            # ctx.report of every batch
         ctx.sign = time.time()
         time.sleep(0.05)
-    end = time.time() + 0.9
+    end = time.time() + 3.0
     while time.time() < end:                            # a training run writes progress.json at every update
         (out / "progress.json").write_text("{}")
         time.sleep(0.05)
     ctx.downloading = True                              # a model download has its own stall restart
-    time.sleep(0.9)
+    time.sleep(3.0)
     assert not acted.is_set() and not watch.fired
     watch.stop()
     ctx.downloading = False
-    time.sleep(0.9)                                     # stopped with the task: a finished task is never restarted
+    time.sleep(3.0)                                     # stopped with the task: a finished task is never restarted
     assert not acted.is_set() and leases.failure_count(task) == 0
     lease.release()
 

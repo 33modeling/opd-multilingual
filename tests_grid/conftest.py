@@ -4,12 +4,22 @@ Nothing is downloaded."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sys
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+
+@pytest.fixture(autouse=True, scope="session")
+def gpu_lock_folder(tmp_path_factory):
+    """run.sh keeps its GPU locks in /tmp of the node; the tests keep them in their own folder."""
+    old = os.environ.get("OPD_LOCK_ROOT")
+    os.environ["OPD_LOCK_ROOT"] = str(tmp_path_factory.mktemp("locks"))
+    yield
+    os.environ.pop("OPD_LOCK_ROOT") if old is None else os.environ.update(OPD_LOCK_ROOT=old)
 
 CHAT_TEMPLATE = (
     "{% for m in messages %}<|im_start|>{{ m['role'] }}\n{{ m['content'] }}<|im_end|>\n{% endfor %}"

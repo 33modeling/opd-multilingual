@@ -95,6 +95,15 @@ def sha256_json(value):
     return sha256_bytes(canonical_json(value).encode())
 
 
+def attempt_start(first, info):
+    """Where the progress of this attempt began, written next to it: the time left of a resumed task cannot be read
+    from all of its progress over the short time of this attempt."""
+    if first is None or first.get("stage") != info.get("stage") or first.get("total") != info.get("total") \
+            or info["done"] < first["done"]:
+        return {k: info[k] for k in ("stage", "done", "total", "gpu_spent") if k in info} | {"time": time.time()}
+    return first
+
+
 def write_json(path, value):
     """Atomic write (tmp file + rename) so an interrupted task never leaves a half file."""
     path = Path(path)

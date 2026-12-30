@@ -29,3 +29,4 @@
 {"at": "2026-12-30 19:13 KST", "total": 40908, "done": 25151, "left": 15757, "failed": 4, "delta": {}, "note": "AGENTS.md 맨 위에 report 저장과 진행률(완료/전체) 요청 처리 순서, git pull 규칙을 한국어로 추가. 실험 코드와 측정값은 그대로 유지."}
 {"at": "2026-12-30 19:14 KST", "total": 40908, "done": 25151, "left": 15757, "failed": 4, "delta": {}, "note": "AGENTS.md: report 뒤 진행률 줄을 읽는 명령 추가. 실험 코드와 측정값은 그대로 유지."}
 {"at": "2026-12-30 19:28 KST", "total": 40908, "done": 25151, "left": 15757, "failed": 4, "delta": {}, "note": "AGENTS.md를 한국어 한 장으로 줄이고 상세 설명은 docs/OPERATOR.md, 문서 목록은 docs/README.md로 정리. git pull 뒤 지침을 화면에 표시. 실험 코드와 측정값은 그대로 유지."}
+{"at": "2026-12-30 19:46 KST", "total": 40908, "done": 25151, "left": 15757, "failed": 4, "delta": {}, "note": "과거 사고와 대조해 찾은 빈틈을 막음. CPU 시험만 했고 H100 실측은 미확인"}

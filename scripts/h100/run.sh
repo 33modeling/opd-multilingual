@@ -373,6 +373,7 @@ case "$ACTION" in
     data_guard "$PY"
     rl_guard
     code_guard
+    queue_cmd "$CONFIG" restart-failed || log "could not restart the stopped tasks"
     log "real queue (config $CONFIG)"
     worker_rc=0
     run_workers "$CONFIG" queue || worker_rc=$?
