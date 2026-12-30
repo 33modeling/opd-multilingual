@@ -3454,8 +3454,12 @@ AFTER_V30 = ("v22", "v23", "v26", "v27", "v28", "v29")
 
 
 def run_order(tasks):
-    """Workers take opd-v30 to v32 (main text, 2027-01-05) before the designs after v25. Ids and build_queue do not change."""
-    return sorted(tasks, key=lambda t: t["block"].split("-")[0] in AFTER_V30)
+    """Workers take opd-v31 (abstract), then v30 and v32 (main text, 2027-01-05), before the designs after v25. Ids and
+    build_queue do not change."""
+    def rank(t):
+        design = t["block"].split("-")[0]
+        return 3 if design in AFTER_V30 else {"v31": 1, "v30": 2, "v32": 2}.get(design, 0)
+    return sorted(tasks, key=rank)
 
 
 def next_task(ctx, tasks, leases=None, skip=(), gpus=1, avoid=()):

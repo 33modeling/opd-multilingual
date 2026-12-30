@@ -37,8 +37,8 @@ def test_registered_queue_is_only_added_to(tmp_path):
         assert Counter(x["unit"] for x in steps["all"][:8]) == dict.fromkeys(study.cfg["v31"]["pairs"], 1) | dict.fromkeys(
             study.cfg["v31"]["pairs"].values(), 1)
     order = [t["block"].split("-")[0] for t in grid.run_order(tasks)]
-    assert order.index("v31") > max(k for k, b in enumerate(order) if b == "v30")
     assert order.index("v31") < min(order.index(b) for b in grid.AFTER_V30)
+    assert max(k for k, b in enumerate(order) if b == "v31") < min(order.index("v30"), len(order))   # the abstract first
     assert "v31" in STUDIES and "v31" in GRID_DESIGNS
     script = Path("scripts/grid/run.sh").read_text()
     assert "CONFIG=$CONFIG,configs/v31.json" in script and "analysis/v31.json" in script

@@ -252,3 +252,26 @@ def test_fresh_report_never_skips_existing_runs(tmp_path):
     (runs / ".leases" / "live").unlink()
     (runs / "grid").mkdir()
     assert not ops_audit.fresh_queue(runs, legacy)
+
+
+@pytest.mark.parametrize("saved, visible", [(2, 1), (1, 2), (2, 2)])
+def test_checkpoint_continues_on_another_number_of_gpus(monkeypatch, saved, visible):
+    """v26/plain-2048/4b/mgsm-de/s661 stopped on 2026-12-30: saved by a pair worker, continued on one GPU."""
+    devices = [torch.full((8,), 90 + i, dtype=torch.uint8) for i in range(visible)]
+    monkeypatch.setattr(torch.cuda, "is_initialized", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: visible)
+    monkeypatch.setattr(torch.cuda, "get_rng_state_all", lambda: [d.clone() for d in devices])
+    monkeypatch.setattr(torch.cuda, "set_rng_state", lambda state, device: devices.__setitem__(device, state.clone()))
+    streams = {**replay.capture(), "cuda": [torch.full((8,), i + 1, dtype=torch.uint8) for i in range(saved)]}
+    replay.restore(streams)
+    for i in range(min(saved, visible)):
+        assert devices[i].tolist() == [i + 1] * 8
+    assert all(devices[i].tolist() == [90 + i] * 8 for i in range(saved, visible))
+    assert len(streams["cuda"]) == saved
+
+
+def test_gpu_checkpoint_is_refused_without_a_gpu(monkeypatch):
+    streams = {**replay.capture(), "cuda": [torch.zeros(8, dtype=torch.uint8)]}
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 0)
+    with pytest.raises(ValueError, match="incompatible checkpoint"):
+        replay.restore(streams)

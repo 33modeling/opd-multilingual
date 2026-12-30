@@ -27,15 +27,23 @@ def signature(streams):
 def restore(streams):
     import torch
     if streams.get("cuda") and torch.cuda.device_count() != len(streams["cuda"]):
-        raise ValueError("incompatible checkpoint: GPU stream count changed")
+        # A one-GPU task may be saved by a pair worker and continued by a one-GPU worker, or the other way round. Its
+        # models are on the first device (runtime.Runtime), and a two-GPU task never starts with one visible device,
+        # so the streams of the devices both workers have are all that this task uses.
+        shared = min(torch.cuda.device_count(), len(streams["cuda"]))
+        if not shared:
+            raise ValueError("incompatible checkpoint: saved on a GPU, continued without one")
+        streams = {**streams, "cuda": streams["cuda"][:shared]}
     if "numpy" in streams:
         import numpy as np
         np.random.set_state(streams["numpy"])
     random.setstate(streams["python"])
     torch.set_rng_state(streams["cpu"])
     if streams["cuda"]:
-        torch.cuda.set_rng_state_all(streams["cuda"])
+        for device, state in enumerate(streams["cuda"]):
+            torch.cuda.set_rng_state(state, device)
     check = capture()
+    check["cuda"] = check["cuda"][:len(streams["cuda"])]
     if "numpy" not in streams:
         check.pop("numpy", None)
     if signature(check) != signature(streams):

@@ -30,3 +30,4 @@
 {"at": "2026-12-30 19:14 KST", "total": 40908, "done": 25151, "left": 15757, "failed": 4, "delta": {}, "note": "AGENTS.md: report 뒤 진행률 줄을 읽는 명령 추가. 실험 코드와 측정값은 그대로 유지."}
 {"at": "2026-12-30 19:28 KST", "total": 40908, "done": 25151, "left": 15757, "failed": 4, "delta": {}, "note": "AGENTS.md를 한국어 한 장으로 줄이고 상세 설명은 docs/OPERATOR.md, 문서 목록은 docs/README.md로 정리. git pull 뒤 지침을 화면에 표시. 실험 코드와 측정값은 그대로 유지."}
 {"at": "2026-12-30 19:46 KST", "total": 40908, "done": 25151, "left": 15757, "failed": 4, "delta": {}, "note": "과거 사고와 대조해 찾은 빈틈을 막음. CPU 시험만 했고 H100 실측은 미확인"}
+{"at": "2026-12-30 20:24 KST", "total": 40908, "done": 25151, "left": 15757, "failed": 4, "delta": {}, "note": "저장할 때와 이어갈 때 GPU 수가 다르면 멈추던 문제를 고침(v26 두 작업). 새 작업자는 v31, v30, v32를 먼저 실행. CPU 시험만 했고 클러스터에서는 미확인."}

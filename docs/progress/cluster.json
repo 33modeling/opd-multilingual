@@ -1078,12 +1078,12 @@
  },
  "complete_list": true,
  "attention": [
-  "v18/1.7b/4b/s87/rl: STOPPED: v18 incompatible handoff: handoff/1.7b/s87",
-  "v18/1.7b/4b/s97/rl: STOPPED: v18 incompatible handoff: handoff/1.7b/s97",
-  "v18/1.7b/4b/s117/rl: STOPPED: v18 incompatible handoff: handoff/1.7b/s117",
-  "v18/1.7b/4b/s127/rl: STOPPED: v18 incompatible handoff: handoff/1.7b/s127"
+  "v26/plain-2048/4b/mgsm-de/s661: STOPPED: incompatible checkpoint: GPU stream count changed",
+  "v26/within-2048/4b/mgsm-de/s661: STOPPED: incompatible checkpoint: GPU stream count changed"
  ],
  "todo": [
-  "v18의 멈춤 원인은 `27d9836`(12-28 23:27)에서 고쳤다. 새 코드로 신규 노드에서 `bash scripts/run.sh`를 시작하면 멈춘 4개와 이를 기다리는 v18 작업이 스스로 다시 시작된다. 고친 코드의 클러스터 실행 결과는 아직 없다."
+  "2026-12-30 19:42 KST report(코드 f0d0692): 작업 30,835/40,908 완료, 실행 중 6, 실패 2, 노드 2개. 짧은 보고서에는 단계별 줄이 일부만 있어 위 표의 단계별 숫자는 12-29 기록이다.",
+  "v26/plain-2048/4b/mgsm-de/s661, v26/within-2048/4b/mgsm-de/s661은 저장할 때와 이어갈 때 보이는 GPU 수가 달라 멈췄다. 고친 코드로 `bash scripts/run.sh`를 다시 시작하면 저장된 곳부터 이어진다. 클러스터에서 아직 확인하지 못했다.",
+  "새 코드의 작업자는 v31, v30, v32를 먼저 한다."
  ]
 }
