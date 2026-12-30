@@ -623,6 +623,9 @@ case "$ACTION" in
       if "$(python_path)" -c 'import sys; from opdgrid.ops_audit import fresh_queue; sys.exit(0 if fresh_queue(*sys.argv[1:]) else 1)' runs-grid "$OPD_MLOPD_RUNS"; then
         echo; echo "== analysis"
         echo "No task artifacts yet. Registered analyses, second scoring and intermediate measurements are pending."
+        echo "WARNING no results in $WORK/runs-grid (WORK from $WORK_FROM). Folders that hold results:"
+        found=$(ls -d "$GV"/*/opd-grid/runs-grid/v* "$GV"/*/opd-grid/runs-grid/analysis 2>/dev/null | sed 's|/runs-grid/.*||' | sort -u || true)
+        echo "${found:-  none under $GV/*/opd-grid}"
         echo; echo "== status"
         OPDGRID_STATUS_RESULTS=1 OPDGRID_LOG_DIR=$WORK/logs queue_cmd "$CONFIG" status --full 2>&1 || exit $?
         echo; echo "== measured hours"; echo "(no finished task yet)"

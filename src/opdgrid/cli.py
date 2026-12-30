@@ -624,6 +624,9 @@ def main(argv=None):
         else:
             path, result = write_design(ctx, args.out)
             print(report(result))
+            if args.command == "v27":
+                from .v27_table import table
+                print(table(result))
             print(path)
             check = result["records"]
         print(f"{args.command} records: {check['runs']} runs, {check['finished']} finished, {check['missing']} not finished "
