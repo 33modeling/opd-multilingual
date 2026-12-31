@@ -1272,5 +1272,19 @@
   "group": "v35",
   "total": 336,
   "exp_total": 16
+ },
+ {
+  "id": "v36-opd",
+  "label": "v36 OPD, matched loss token counts",
+  "group": "v36",
+  "total": 544,
+  "exp_total": 32
+ },
+ {
+  "id": "v36-resume",
+  "label": "v36 RLVR after OPD, 100 updates",
+  "group": "v36",
+  "total": 1320,
+  "exp_total": 40
  }
 ]

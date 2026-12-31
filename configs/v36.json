@@ -1,0 +1,7 @@
+{"v36": {
+ "design": "configs/prereg-v36.json",
+ "anchors": ["mgsm-en", "mgsm-es", "mgsm-zh", "mgsm-ja"],
+ "loss_tokens": 64,
+ "resume_updates": 100,
+ "resume_every": 25
+}}

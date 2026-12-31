@@ -38,14 +38,13 @@ def test_a_slow_study_does_not_hold_the_others_back(tmp_path, monkeypatch):
     ctx.report_mode = ctx.read_all = lambda: ctx
     monkeypatch.setattr(report_all.cli, "SHARED", None)   # main() sets it; put it back for the next tests
     monkeypatch.setattr(report_all, "Context", lambda cfg, root: ctx)
-    monkeypatch.setattr(report_all, "load_config", lambda c: {"v30": 1, "v31": 1, "v32": 1})
+    monkeypatch.setattr(report_all, "load_config", lambda c: {"v30": 1, "v31": 1, "v32": 1, "v36": 1})
     slow = {"v30": 1.5, "v32": 1.5}
 
     def main(argv):
         time.sleep(slow.get(argv[-1], 0))
         print(f"\n== design {argv[-1]}\nvalue {os.environ['ROUND']}")
     monkeypatch.setattr(report_all.cli, "main", main)
-    monkeypatch.setattr(report_all, "STUDIES", ("v30", "v31", "v32"))
     (runs / "analysis/last-text").mkdir(parents=True)
     (runs / "analysis/last-text/v30.txt").write_text("\n== design v30\nvalue old\n")
     monkeypatch.setenv("ROUND", "new")
@@ -56,11 +55,13 @@ def test_a_slow_study_does_not_hold_the_others_back(tmp_path, monkeypatch):
         if Path(b).name == "analysis.txt":
             seen.append(Path(b).read_text())
     monkeypatch.setattr(os, "replace", replace)
-    assert report_all.main(["--config", "c", "--dir", str(out), "--within", "0.5"]) == 0
+    assert report_all.main(["--config", "c", "--dir", str(out), "--within", "0.5", "--records"]) == 0
     first, last = seen
     assert "== design v31\nvalue new" in first and "== design v30\n(NOT NEW" in first and "value old" in first
     assert "NOT READY: v32" in first
-    assert last.count("value new") == 3 and "NOT " not in last
+    assert "== design v36\nvalue new" in first and "== design v36\nvalue new" in last
+    assert "value new" in (out / "v36-records.txt").read_text()
+    assert last.count("value new") == 5 and "NOT " not in last  # analyze and the four configured studies
     assert "value new" in (runs / "analysis/last-text/v32.txt").read_text()
 
 

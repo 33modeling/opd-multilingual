@@ -1,0 +1,22 @@
+{
+ "name": "prereg-v36",
+ "date": "2026-12-31",
+ "design": "configs/v36.json and docs/v36.md",
+ "registered_before_any_run": "No opd-v36 H100 training or evaluation has run. CPU tests use fixtures.",
+ "known_before_registration": [
+  "The 31 December 2026 01:18 UTC report included English and Spanish opd-v31 summaries. All comparisons here are exploratory."
+ ],
+ "new_tasks": 1864,
+ "new_training_runs": 72,
+ "planning_gpu_hours": 204.2,
+ "sha256": {
+  "configs/v36.json": "ba36755cf05df0f38493976a1cd2f27bd0f58da1a4d9c16bbdc47d4169530383",
+  "src/opdgrid/v36.py": "15e0cbb6355b0774dc4a972a3b5d9be6075d157aace2cc942ab8035460619e7d",
+  "src/opdgrid/v36_diagnostics.py": "e902a9750bf15882a72e22f82090438470392ba8e73bab3b43fbf6888a251fa2",
+  "src/opdgrid/v36_stats.py": "76f7d7952de2a78609242774a67dceb8a4a90a9e210a3582012ce4c2e803ab00",
+  "src/opdgrid/v36_train.py": "b12a1fa38cd222f07215497761a9f441b838a53df7ce4268d3d5bced188eafb2",
+  "docs/v36.md": "0c6f42b7a4bea70c71f8df595df56a13b89edb9975f346291258c8e92997d267"
+ },
+ "queue_sha256": "6f9aa8cb50ff81725d23b197499a8c3465caf7b0664a63772e06b876a812bc7a",
+ "ids_sha256": "c93ef31ac8efe6c256e9c4c6cf392b4c1a4aa04a563e2314d86077f9912d9d6b"
+}

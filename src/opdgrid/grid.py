@@ -533,6 +533,9 @@ def _build_queue(ctx):
     if cfg.get("v35"):
         from .v35 import experiment as v35_tasks
         out.extend(v35_tasks(ctx, out))
+    if cfg.get("v36"):
+        from .v36 import experiment as v36_tasks
+        out.extend(v36_tasks(ctx, out))
     return out
 
 
@@ -3474,7 +3477,7 @@ AFTER_V30 = ("v22", "v23", "v26", "v27", "v28", "v29")
 
 def order_rank(t):
     design = t["block"].split("-")[0]
-    return 5 if design in AFTER_V30 else {"v31": 1, "v35": 1, "v30": 2, "v34": 3, "v32": 4, "v33": 6}.get(design, 0)
+    return 5 if design in AFTER_V30 else {"v31": 1, "v35": 1, "v30": 2, "v34": 3, "v32": 4, "v33": 6, "v36": 7}.get(design, 0)
 
 
 def run_order(tasks):
@@ -4560,6 +4563,10 @@ def build_plan(ctx, t):
         plan["rollout"]["samples"] = int(chosen["samples"])
         plan["config_select"] = {"task": p["config_select"], **chosen}
         updates = int(p["budget_responses"]) // int(chosen["samples"])
+    if p.get("v36"):
+        from .v36 import fixed_steps
+        plan["steps"] = fixed_steps(ctx, p)
+        return plan
     if p.get("v35"):
         from .v35 import fixed_steps
         plan["steps"] = fixed_steps(ctx, p)

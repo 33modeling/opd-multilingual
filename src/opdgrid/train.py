@@ -536,6 +536,10 @@ class Unit:
     def opd_step(self, optimizer, spec):
         runtime = self.runtime
         problem, prompt, samples = self.rollouts(spec)
+        probe = None
+        if "v36" in spec:
+            from .v36_train import Step
+            probe = Step(spec["v36"], samples, problem["unit"], self.identifier, self.plan.get("objective"))
         condition = spec.get("condition", "T-def")
         teacher_prompt = runtime.teacher_prompt(problem, condition)
         first = int(self.plan.get("segment_first", 16))
@@ -576,7 +580,7 @@ class Unit:
                 reference_kls.append(reference_kl)
             if adv is not None:
                 token_adv.append(float(record.abs().mean()))
-            loss = objective.mean() / len(samples)
+            loss = (probe.loss(i, objective, record) if probe else objective.mean()) / len(samples)
             loss.backward()
             kl = record
             detached = record.cpu().tolist()
@@ -586,9 +590,11 @@ class Unit:
             losses.append(float(kl.detach().mean()))
             kl_means.append(sum(detached) / len(detached))
             mass.append(sum(teacher_mass) / len(teacher_mass) if teacher_mass else None)
+        measurements = probe.finish(runtime.parameters()) if probe else {}
         norm = self._finish(optimizer) if losses else None
         row = {"item": spec["item"], "unit": unit, "cycle": spec.get("cycle", 0), "condition": condition,
                "objective": name,
+               **measurements,
                "responses": len(samples), "loss": sum(losses) / len(losses) if losses else None,
                "kl_mean": sum(kl_means) / len(kl_means) if kl_means else None,
                "kl_by_segment": kl_seg, "tokens_by_segment": tok_seg,
