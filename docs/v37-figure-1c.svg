@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2160" height="702" viewBox="0 0 2160 702" role="img" aria-labelledby="title desc">
+<title id="title">Does OPD transfer best within a language group?</title>
+<desc id="desc">Each column compares five separately trained models on one target. Filled diamonds mark a prespecified group match. Open circles mark all other tests. No outcomes are shown.</desc>
+<rect width="2160" height="702" fill="white"/>
+<text x="60" y="68" font-family="Liberation Serif, Times New Roman, serif" font-size="50" font-weight="700" text-anchor="start" fill="#0b173c">Does OPD transfer best within a language group?</text>
+<g><title>Same group</title>
+<path d="M1330,30 l21,21 -21,21 -21,-21 Z" fill="#006e63"/>
+</g>
+<text x="1368" y="62" font-family="Liberation Sans, Arial, sans-serif" font-size="33" font-weight="700" text-anchor="start" fill="#006e63">Same group</text>
+<g><title>Other group</title>
+<circle cx="1658" cy="51" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<text x="1694" y="62" font-family="Liberation Sans, Arial, sans-serif" font-size="33" font-weight="400" text-anchor="start" fill="#3e5965">Different group</text>
+<text x="62" y="142" font-family="Liberation Sans, Arial, sans-serif" font-size="32" font-weight="700" text-anchor="start" fill="#006e63">Training</text>
+<text x="62" y="189" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="700" text-anchor="start" fill="#0b173c">OPD anchor</text>
+<rect x="327" y="100" width="172" height="489" fill="#f0f6f5"/>
+<text x="413" y="125" font-family="Liberation Sans, Arial, sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#006e63">West</text>
+<text x="413" y="150" font-family="Liberation Sans, Arial, sans-serif" font-size="25" font-weight="700" text-anchor="middle" fill="#006e63">Germanic</text>
+<text x="413" y="189" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b173c">German</text>
+<rect x="505" y="100" width="350" height="489" fill="#f7f9fb"/>
+<text x="680" y="137" font-family="Liberation Sans, Arial, sans-serif" font-size="30" font-weight="700" text-anchor="middle" fill="#006e63">Romance</text>
+<text x="591" y="189" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b173c">French</text>
+<text x="769" y="189" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b173c">Catalan</text>
+<rect x="861" y="100" width="350" height="489" fill="#f0f6f5"/>
+<text x="1036" y="137" font-family="Liberation Sans, Arial, sans-serif" font-size="30" font-weight="700" text-anchor="middle" fill="#006e63">Slavic</text>
+<text x="947" y="189" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b173c">Czech</text>
+<text x="1125" y="189" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b173c">Serbian</text>
+<rect x="1217" y="100" width="528" height="489" fill="#f7f9fb"/>
+<text x="1481" y="137" font-family="Liberation Sans, Arial, sans-serif" font-size="30" font-weight="700" text-anchor="middle" fill="#006e63">Indo-Aryan</text>
+<text x="1303" y="189" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b173c">Bengali</text>
+<text x="1481" y="189" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b173c">Gujarati</text>
+<text x="1659" y="189" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b173c">Nepali</text>
+<rect x="1751" y="100" width="350" height="489" fill="#f0f6f5"/>
+<text x="1926" y="137" font-family="Liberation Sans, Arial, sans-serif" font-size="30" font-weight="700" text-anchor="middle" fill="#006e63">Dravidian</text>
+<text x="1837" y="189" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b173c">Tamil</text>
+<text x="2015" y="189" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="700" text-anchor="middle" fill="#0b173c">Kannada</text>
+<path d="M60 209 H2104" fill="none" stroke="#b9c9cd" stroke-width="2"/>
+<text x="62" y="259" font-family="Liberation Serif, Times New Roman, serif" font-size="38" font-weight="700" text-anchor="start" fill="#0b173c">English</text>
+<g><title>English to German (same group)</title>
+<path d="M413,226 l21,21 -21,21 -21,-21 Z" fill="#006e63"/>
+</g>
+<g><title>English to French (different group)</title>
+<circle cx="591" cy="247" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>English to Catalan (different group)</title>
+<circle cx="769" cy="247" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>English to Czech (different group)</title>
+<circle cx="947" cy="247" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>English to Serbian (different group)</title>
+<circle cx="1125" cy="247" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>English to Bengali (different group)</title>
+<circle cx="1303" cy="247" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>English to Gujarati (different group)</title>
+<circle cx="1481" cy="247" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>English to Nepali (different group)</title>
+<circle cx="1659" cy="247" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>English to Tamil (different group)</title>
+<circle cx="1837" cy="247" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>English to Kannada (different group)</title>
+<circle cx="2015" cy="247" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<path d="M60 285 H2104" fill="none" stroke="#b9c9cd" stroke-width="2"/>
+<text x="62" y="335" font-family="Liberation Serif, Times New Roman, serif" font-size="38" font-weight="700" text-anchor="start" fill="#0b173c">Spanish</text>
+<g><title>Spanish to German (different group)</title>
+<circle cx="413" cy="323" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Spanish to French (same group)</title>
+<path d="M591,302 l21,21 -21,21 -21,-21 Z" fill="#006e63"/>
+</g>
+<g><title>Spanish to Catalan (same group)</title>
+<path d="M769,302 l21,21 -21,21 -21,-21 Z" fill="#006e63"/>
+</g>
+<g><title>Spanish to Czech (different group)</title>
+<circle cx="947" cy="323" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Spanish to Serbian (different group)</title>
+<circle cx="1125" cy="323" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Spanish to Bengali (different group)</title>
+<circle cx="1303" cy="323" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Spanish to Gujarati (different group)</title>
+<circle cx="1481" cy="323" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Spanish to Nepali (different group)</title>
+<circle cx="1659" cy="323" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Spanish to Tamil (different group)</title>
+<circle cx="1837" cy="323" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Spanish to Kannada (different group)</title>
+<circle cx="2015" cy="323" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<path d="M60 361 H2104" fill="none" stroke="#b9c9cd" stroke-width="2"/>
+<text x="62" y="411" font-family="Liberation Serif, Times New Roman, serif" font-size="38" font-weight="700" text-anchor="start" fill="#0b173c">Russian</text>
+<g><title>Russian to German (different group)</title>
+<circle cx="413" cy="399" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Russian to French (different group)</title>
+<circle cx="591" cy="399" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Russian to Catalan (different group)</title>
+<circle cx="769" cy="399" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Russian to Czech (same group)</title>
+<path d="M947,378 l21,21 -21,21 -21,-21 Z" fill="#006e63"/>
+</g>
+<g><title>Russian to Serbian (same group)</title>
+<path d="M1125,378 l21,21 -21,21 -21,-21 Z" fill="#006e63"/>
+</g>
+<g><title>Russian to Bengali (different group)</title>
+<circle cx="1303" cy="399" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Russian to Gujarati (different group)</title>
+<circle cx="1481" cy="399" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Russian to Nepali (different group)</title>
+<circle cx="1659" cy="399" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Russian to Tamil (different group)</title>
+<circle cx="1837" cy="399" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Russian to Kannada (different group)</title>
+<circle cx="2015" cy="399" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<path d="M60 437 H2104" fill="none" stroke="#b9c9cd" stroke-width="2"/>
+<text x="62" y="487" font-family="Liberation Serif, Times New Roman, serif" font-size="38" font-weight="700" text-anchor="start" fill="#0b173c">Urdu</text>
+<g><title>Urdu to German (different group)</title>
+<circle cx="413" cy="475" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Urdu to French (different group)</title>
+<circle cx="591" cy="475" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Urdu to Catalan (different group)</title>
+<circle cx="769" cy="475" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Urdu to Czech (different group)</title>
+<circle cx="947" cy="475" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Urdu to Serbian (different group)</title>
+<circle cx="1125" cy="475" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Urdu to Bengali (same group)</title>
+<path d="M1303,454 l21,21 -21,21 -21,-21 Z" fill="#006e63"/>
+</g>
+<g><title>Urdu to Gujarati (same group)</title>
+<path d="M1481,454 l21,21 -21,21 -21,-21 Z" fill="#006e63"/>
+</g>
+<g><title>Urdu to Nepali (same group)</title>
+<path d="M1659,454 l21,21 -21,21 -21,-21 Z" fill="#006e63"/>
+</g>
+<g><title>Urdu to Tamil (different group)</title>
+<circle cx="1837" cy="475" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Urdu to Kannada (different group)</title>
+<circle cx="2015" cy="475" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<path d="M60 513 H2104" fill="none" stroke="#b9c9cd" stroke-width="2"/>
+<text x="62" y="563" font-family="Liberation Serif, Times New Roman, serif" font-size="38" font-weight="700" text-anchor="start" fill="#0b173c">Telugu</text>
+<g><title>Telugu to German (different group)</title>
+<circle cx="413" cy="551" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Telugu to French (different group)</title>
+<circle cx="591" cy="551" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Telugu to Catalan (different group)</title>
+<circle cx="769" cy="551" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Telugu to Czech (different group)</title>
+<circle cx="947" cy="551" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Telugu to Serbian (different group)</title>
+<circle cx="1125" cy="551" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Telugu to Bengali (different group)</title>
+<circle cx="1303" cy="551" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Telugu to Gujarati (different group)</title>
+<circle cx="1481" cy="551" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Telugu to Nepali (different group)</title>
+<circle cx="1659" cy="551" r="13" fill="white" stroke="#657986" stroke-width="4"/>
+</g>
+<g><title>Telugu to Tamil (same group)</title>
+<path d="M1837,530 l21,21 -21,21 -21,-21 Z" fill="#006e63"/>
+</g>
+<g><title>Telugu to Kannada (same group)</title>
+<path d="M2015,530 l21,21 -21,21 -21,-21 Z" fill="#006e63"/>
+</g>
+<path d="M60 589 H2104" fill="none" stroke="#b9c9cd" stroke-width="2"/>
+<text x="1080" y="637" font-family="Liberation Serif, Times New Roman, serif" font-size="34" font-weight="400" text-anchor="middle" fill="#0b173c">For each target language, compare the gain over RLVR across the five OPD anchors in its column.</text>
+<text x="1080" y="682" font-family="Liberation Serif, Times New Roman, serif" font-size="32" font-weight="400" text-anchor="middle" fill="#3e5965">Each of four models is tested on all 50 pairs. OPD in the target language serves as a separate control.</text>
+</svg>

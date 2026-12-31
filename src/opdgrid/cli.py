@@ -20,6 +20,7 @@
   v27 [--records]       registered analysis of design v27 (docs/v27.md)
   v28 [--records]       registered analysis of design v28 (docs/v28.md)
   v29 [--records]       paired language instructions before and after RLVR (docs/v29.md)
+  v37 [--records]       rank five anchors per target, with direct OPD as a control (docs/v37.md)
   v36 [--records]       OPD with matched loss token counts and 100 more RLVR updates (docs/v36.md)
   v35 [--records]       OPD on 1, 2 and 4 problems, and one problem repeated (docs/v35.md)
   v34 [--records]       one OPD anchor per language group, four students (docs/v34.md)
@@ -196,6 +197,9 @@ def main(argv=None):
     v29 = sub.add_parser("v29", help="design v29: explicit language instruction before and after RLVR")
     v29.add_argument("--out", default=None)
     v29.add_argument("--records", action="store_true", help="export and verify the four held-out conditions")
+    v37 = sub.add_parser("v37", help="compare five anchors and direct OPD per target")
+    v37.add_argument("--out", default=None)
+    v37.add_argument("--records", action="store_true", help="verify training and evaluation records")
     v36 = sub.add_parser("v36", help="design v36: OPD in en, es, zh, ja with matched loss token counts and 100 more RLVR updates")
     v36.add_argument("--out", default=None)
     v36.add_argument("--records", action="store_true", help="export and verify the training and evaluation records")
@@ -670,10 +674,12 @@ def main(argv=None):
         if not check["ok"]:
             raise SystemExit(1)
         return
-    if args.command in ("v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36"):
+    if args.command in ("v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37"):
         if not cfg.get(args.command):
             raise SystemExit(f"add configs/{args.command}.json")
-        if args.command == "v36":
+        if args.command == "v37":
+            from .v37 import records, report, write_v37 as write_design
+        elif args.command == "v36":
             from .v36 import records, report, write_v36 as write_design
         elif args.command == "v35":
             from .v35 import records, report, write_v35 as write_design

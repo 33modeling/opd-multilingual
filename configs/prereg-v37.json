@@ -1,0 +1,19 @@
+{
+ "name": "prereg-v37",
+ "date": "2027-01-01",
+ "design": "docs/v37.md",
+ "registered_before_any_run": "No opd-v37 H100 outcomes. CPU fixtures test software only.",
+ "new_tasks": 5540,
+ "new_training_runs": 340,
+ "planning_gpu_hours": 511.4,
+ "sha256": {
+  "configs/v37.json": "27eded4a66a2496fdac144ec3ec05be58791d1d32cf62cbc6b4923b27f1fd142",
+  "configs/v34.json": "304aa4ad8fcca8ad84aea0260a04851707fa600376cf503c9b79ee1cf5195c5f",
+  "configs/v34-data.json": "19e8d05e93801528f7e2e5971426758d89720e9ee48655de1190d85dc627f6c4",
+  "src/opdgrid/v37.py": "acc1cd5e472465e08a3c1261e82a80abc51a0798ea1e5889082fdc1118f7b8d1",
+  "src/opdgrid/v37_stats.py": "86ccc6a7bf747087c5ec7747ef8e87cd81efd52be8497a5c733fbde55104ac60",
+  "docs/v37.md": "e650cb25411bc686b90d2b37af0bb8bb2d3aa0f998f2d8a39f8d5bccb96c532e"
+ },
+ "queue_sha256": "58360c96239d6a6ae0c0aca78e279f5aa4e72b24f1a5f22269a65160468d8d71",
+ "ids_sha256": "123914881e86a255b2b7c42ac86d690373ffa217128a25ba1a6d8a2dfcb6e3e3"
+}

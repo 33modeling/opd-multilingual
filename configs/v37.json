@@ -1,0 +1,9 @@
+{
+ "v37": {
+  "design": "configs/prereg-v37.json",
+  "schedule": [10, 20, 30],
+  "groups_from": "v34",
+  "primary": "r",
+  "alpha": 0.05
+ }
+}

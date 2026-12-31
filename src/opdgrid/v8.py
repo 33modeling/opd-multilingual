@@ -353,7 +353,7 @@ def existing(ctx, mlopd_runs=None):
         p = t["params"]
         if t["kind"] != "eval" or p.get("curve") or p.get("snapshot") or p.get("split") or t["id"].endswith("/passk"):
             continue
-        if t["block"].startswith(("v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36")) or p.get("unit") not in V["units"]:
+        if t["block"].startswith(("v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37")) or p.get("unit") not in V["units"]:
             continue
         if t["id"].startswith("start/"):
             lab, seed = "start", int(t["id"].split("/")[2][1:])
