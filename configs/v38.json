@@ -1,0 +1,10 @@
+{
+ "v38": {
+  "design": "configs/prereg-v38.json",
+  "unit": "mgsm-bn",
+  "updates": 25,
+  "items": 64,
+  "samples": 4,
+  "eval_seed": 20261201
+ }
+}

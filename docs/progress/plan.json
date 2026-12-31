@@ -1300,5 +1300,19 @@
   "group": "v37",
   "total": 5140,
   "exp_total": 340
+ },
+ {
+  "id": "v38-opd",
+  "label": "v38 Bengali OPD, updates 1-25",
+  "group": "v38",
+  "total": 8,
+  "exp_total": 8
+ },
+ {
+  "id": "v38-curve",
+  "label": "v38 Bengali evaluation after each update",
+  "group": "v38",
+  "total": 8,
+  "exp_total": 0
  }
 ]

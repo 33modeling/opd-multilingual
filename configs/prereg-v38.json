@@ -1,0 +1,17 @@
+{
+ "name": "prereg-v38",
+ "date": "2027-01-01",
+ "design": "docs/v38.md",
+ "registered_before_any_run": "No new H100 outcomes. Original v12 endpoints are known. CPU fixtures verify software only.",
+ "new_tasks": 16,
+ "new_training_runs": 8,
+ "planning_gpu_hours": 9.48,
+ "sha256": {
+  "configs/v38.json": "ddabfa9efecf2acfd8feff5548afeb9e8a8fef7351b6df2c9ec59723020a66de",
+  "configs/v12.json": "cde88821001da6ef2ba92adb0c677f77c4e72e59f64504f8ff2540c66088861a",
+  "src/opdgrid/v38.py": "4eed3aa934e8d876e5a3bd3b879f93fbfb6107320f9c43b54c2435f54b15fd9d",
+  "docs/v38.md": "d00e7d4b7599596163905cd3fe35e1b54bbbf2bf0d34495e04cca292b48c4ce4"
+ },
+ "queue_sha256": "e911fcdc63fbdb82f16eacae4d4b026993f3b60d9fe663783387a478b7092882",
+ "ids_sha256": "a2a79375ed82fa23dd35b7c86eb0d5a824fd007d1cdc3f103dee1c6e1e5a7518"
+}

@@ -539,6 +539,9 @@ def _build_queue(ctx):
     if cfg.get("v37"):
         from .v37 import experiment as v37_tasks
         out.extend(v37_tasks(ctx, out))
+    if cfg.get("v38"):
+        from .v38 import experiment as v38_tasks
+        out.extend(v38_tasks(ctx, out))
     return out
 
 
@@ -3480,11 +3483,11 @@ AFTER_V30 = ("v22", "v23", "v26", "v27", "v28", "v29")
 
 def order_rank(t):
     design = t["block"].split("-")[0]
-    return 5 if design in AFTER_V30 else {"v31": 1, "v35": 1, "v30": 2, "v37": 2, "v34": 3, "v32": 4, "v33": 6, "v36": 7}.get(design, 0)
+    return 5 if design in AFTER_V30 else {"v38": -1, "v31": 1, "v35": 1, "v30": 2, "v37": 2, "v34": 3, "v32": 4, "v33": 6, "v36": 7}.get(design, 0)
 
 
 def run_order(tasks):
-    """Prioritize v31 and v35, then v30 and v37, v34 and v32. Give shared RLVR starts
+    """Prioritize the early v38 curve, then v31 and v35, then v30 and v37, v34 and v32. Give shared RLVR starts
     the priority of their earliest OPD study. Keep IDs and build_queue unchanged."""
     needed = {t["params"]["start"] for t in tasks if t["block"] in ("v34-opd", "v37-opd") and t["kind"] == "train"}
     priority = 2 if any(t["block"] == "v37-opd" for t in tasks) else 3

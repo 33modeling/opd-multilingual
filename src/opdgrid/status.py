@@ -181,6 +181,8 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v28-transfer", "v28 transfer", "evaluations"),
           ("v28-external", "v28 Indic-MATH", "evaluations"),
           ("v29-prompt", "v29 explicit language at SFT", "evaluations"),
+          ("v38-opd", "v38 Bengali OPD, updates 1-25", "training"),
+          ("v38-curve", "v38 Bengali evaluation after each update", "evaluations"),
           ("v37-start", "v37 baseline by target", "evaluations"),
           ("v37-opd", "v37 five anchors vs direct OPD", "training and evaluations"),
           ("v36-opd", "v36 OPD, matched loss token counts", "training and evaluations"),
@@ -363,7 +365,7 @@ def parts_of(t):
     seed = next((int(x[1:]) for x in parts if re.fullmatch(r"s\d+", x)), t["params"].get("seed"))
     if parts[0].startswith("targets"):   # targets, targets+U (design v21)
         return None, seed, "targets"
-    if parts[0] in ("v18", "v21", "v22", "v26", "v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37"):   # ids that name the arm first: one line per block
+    if parts[0] in ("v18", "v21", "v22", "v26", "v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37", "v38"):   # ids that name the arm first: one line per block
         return None, seed, "by block"
     if parts[0] == "v7":              # design v7 learning-rate selection (CPU): one line under the grid
         return None, None, "lr select"

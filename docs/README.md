@@ -50,6 +50,8 @@ Design v16 (`configs/v16.json`, registered in `configs/prereg-v16.json`): four g
 
 [opd-v36](v36.md) compares transfer to Bengali from four OPD languages with equal loss token counts and follows 100 more RLVR updates.
 
+[opd-v38](v38.md) measures the Bengali curve in Figure 1B at every update from 0 through 25 in a separate replay.
+
 [opd-v37](v37.md) ranks five OPD languages on ten targets with separate direct controls.
 
 [opd-v35](v35.md) asks whether OPD on 1, 2 or 4 English problems restores eight languages, and whether one repeated problem does as well.
