@@ -144,7 +144,8 @@ def test_status_screen_v8_layout(grid_env, grid_overrides, tmp_path):
         assert lines[0].startswith("opd-multilingual-acl2027/grid status · code ") and lines[0].endswith("KST")
         assert lines[-2] == f"┃ LEFT {n} of {n}   RUNNING 0   DONE 0   FAILED 0   WAITING {n}", lines[-2]
         assert lines[-1] == "┃ no node is working · start: bash scripts/run.sh", lines[-1]
-        assert lines[-3].startswith(" total ")
+        above = [x for x in lines[:-2] if not x.startswith("┃ ANSWER ")]
+        assert above[-1].startswith(" total ") and "┃ ANSWER nodes 0 allocated (no node is on)" in lines
     assert "no worker has started yet" not in short and len(short.splitlines()) <= 30
     assert short.splitlines()[1] == "counts: one = one experiment run" and short.splitlines()[0].startswith("opd-multilingual status · code ")
     assert "screen counts disagree" not in screen

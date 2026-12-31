@@ -1381,6 +1381,49 @@ SOLO_BLOCKS = ("v34-start", "v33-start", "v32-prompt", "v30-prompt", "v29-prompt
                "v16-evallong")   # evaluation-only blocks (grid.V13_SOLO, V14_SOLO, V15_SOLO, V16_SOLO)
 
 
+def forecast(model, box, finish, working, idle, silent, color=False):
+    """The ANSWER lines of the common screen: progress, nodes, finish, recent speed, and what 1/2/4/8 nodes would do."""
+    from . import status_box as sb
+    now, recs = model["now"], model["records"]
+    left = [r for r in recs if r["state"] != "done"]
+    weigh = lambda r: r["est"] * r["gpus"]   # noqa: E731
+    remain = sum(weigh(r) * (1 - r["frac"] if r["state"] == "running" else 1) for r in left)
+    size, index = {}, model["index"]
+    for m in model.get("measured") or []:
+        r = index.get(m.get("task"))
+        if r is not None and r["state"] == "done" and m.get("t"):
+            size[r["id"]] = (m["t"], weigh(r))   # a task counts once, at its last finish
+    ratio = (model.get("overall") or (1.,))[0]
+    lo, hi = finish if isinstance(finish, tuple) else (None, None)
+    live = [w for w in model["workers"] if w["state"] in ("running", "busy", "starting", "idle")]
+    note = finish if isinstance(finish, str) else "" if model.get("overall") else "no measured run yet"
+    if left and all(r["state"] == "person" for r in left):
+        note = "every task left is STOPPED"
+    return sb.answer_lines(
+        box, now, work_done=sum(weigh(r) for r in recs) - remain, work_left=remain, hours=remain * ratio,
+        lo=lo, hi=hi, working=working, idle=idle, silent=silent, gpus=sum(w["gpus"] for w in live),
+        recent=sb.pace(size.values(), remain, now), plans=what_if(model) if left and model.get("overall") else (),
+        note=note, start=START_COMMAND, color=color)
+
+
+def what_if(model, counts=None):
+    """(nodes, seconds): the later end of the same schedule on that many empty 4-GPU nodes (one GPU pair + two single
+    GPUs each, as run.sh starts them); running tasks continue from where they are."""
+    from . import status_box as sb
+    records = []
+    for r in model["records"]:
+        if r["state"] == "running":
+            low = r["dur_low"] * (1 - r["frac"]) if r["left_s"] is None else r["left_s"]
+            r = dict(r, state="ready", dur_low=low, dur_high=low * max(1., r["dur_high"] / max(1., r["dur_low"])))
+        records.append(r)
+    m = dict(model, records=records, index={r["id"]: r for r in records})
+    pair = NODE_SLOTS if any(r["gpus"] >= 2 for r in records if r["state"] != "done") else [1] * sum(NODE_SLOTS)
+    return [(n, schedule(m, pair * n, "high")) for n in (counts or sb.PLAN_NODES)]
+
+
+NODE_SLOTS = [2, 1, 1]   # the workers of one 4-GPU node
+
+
 def compact(model, *, root=None, width=None):
     """Default screen: the common layout of all three repos (status_box.screen, same as switch and diffusion),
     counted in experiments (one training run with its evaluations). Title, unit, preparation (while open), needs
@@ -1443,15 +1486,28 @@ def compact(model, *, root=None, width=None):
         rows = ranked[:11] + [dict(name=f"other ({len(rest)} stages, --full)",
                                    **{k: sum(r[k] for r in rest) for k in ("total", "done", "running", "failed")})]
     last = max((m["t"] for m in model.get("measured") or [] if m.get("t")), default=None)
+    model["answer"] = sb.answer_or_reason(forecast, model, box, fin, working, idle, silent, COLOR)
     lines = sb.screen("opd-multilingual", code_version(root or Path(__file__).resolve().parents[2]), now, rows, box,
                       lo=lo, hi=hi, gpus=sum(w["gpus"] for w in live if w["host"] in working) or None,
                       start=START_COMMAND + " on every node", report=REPORT_COMMAND, last_done=last, color=COLOR,
                       unit=UNIT, notes=notes, attention=attention, working=working, idle=idle, silent=silent,
-                      holding=holding, unknown_why="no measured run yet" if not isinstance(fin, str) else fin)
+                      holding=holding, unknown_why="no measured run yet" if not isinstance(fin, str) else fin,
+                      answer=model["answer"])
     if exps and not box["left"] and pdone < len(prep):   # ALL DONE would end the nodes with shared tasks left
         lines[-1] = "┃ " + paint(f"NOT FINISHED: every experiment is done, preparation {pdone:,} of {len(prep):,}"
                                  + ("" if working else f" · no node is working · start: {START_COMMAND}"), "bad")
     return "\n".join(lines) + "\n"
+
+
+def with_answer(text, model, root=None):
+    """The ANSWER lines of the short screen, put above the last two lines (the box) of the full one."""
+    try:
+        if model.get("answer") is None:
+            compact(model, root=root)
+        lines = text.rstrip("\n").split("\n")
+        return "\n".join(lines[:-2] + list(model.get("answer") or ()) + lines[-2:]) + "\n"
+    except Exception:  # noqa: BLE001 - an aid only
+        return text
 
 
 def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=None, ctx=None, full=False):
@@ -1568,8 +1624,8 @@ def render(model, *, width=None, gpus=None, host=None, all_nodes=False, root=Non
                                  "are idle (hung? stop that worker and run the same command again)", width))
     if (runs / "STOP").exists():
         problems.append(" STOP REQUESTED: workers stop after their current task (starting run.sh again clears it)")
-    return "\n".join(summary_screen(model, root=root, now=now, details=out if full else (), problems=problems,
-                                     full=full)) + "\n"
+    return with_answer("\n".join(summary_screen(model, root=root, now=now, details=out if full else (), problems=problems,
+                                                 full=full)) + "\n", model, root)
 
 
 # ================================================================ progress record (scripts/progress.py)
@@ -1593,7 +1649,8 @@ def write_progress(model):
         progress, plan = _progress_modules()
         attention = [f"{tid}: {why}" for tid, _, why in attention_items(model)]
         return progress.record_live(runs / "progress", code=code_version(Path(__file__).resolve().parents[2]),
-                                    stages=plan.rows(model["records"]), attention=attention, now=model["now"])
+                                    stages=plan.rows(model["records"]), attention=attention, now=model["now"],
+                                    answer=model.get("answer") or ())
     except Exception:  # noqa: BLE001
         return False
 

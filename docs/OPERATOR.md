@@ -166,7 +166,7 @@ Do not start or change these unless the human asks. The rest of this file is abo
 
 ## 3. Reading the status screen
 
-The short screen always has this order; the two `┃` lines are last. Example (numbers and names made up):
+The short screen always has this order; the `┃ ANSWER` lines and the two-line `┃` box are last. Example (numbers and names made up):
 
 ```
 opd-multilingual status · code a7103c3 · 2026-12-15 21:40 KST
@@ -209,6 +209,13 @@ Line by line:
   worker and the last heartbeat was 30 minutes to 6 hours ago. Below it, one line per working node with what it runs.
 - **Table**: one row per block of experiments, a `finished (N stages)` row for blocks that are complete, and a
   `total` row equal to the box. `finish (KST)` is a time range, `done`, or `unknown`.
+- **`ANSWER` lines** (right above the box, short and full screen; also in `report` and `LIVE.md` where the repo has it): what
+  to repeat when a person asks how far the run is. `progress` (experiments, share of the GPU work, GPU-hours left),
+  `nodes` (allocated = working + idle; silent ones are not counted), `finish` (median to slowest-quarter measured task
+  time, if the nodes on now stay on), `recent speed` (work finished in the last 24 h, node stops included) and
+  `if the number of 4-GPU nodes were` (later end with 1, 2, 4, 8 nodes). `finish not before` = some tasks have no
+  measured time. Code: `answer_lines` and `pace` in `status_box.py` (the same file in all three repos), `forecast` in the
+  status file. Test: `test_forecast.py`.
 - **Box, first line**. `LEFT` = total − DONE. `LEFT = RUNNING + FAILED + WAITING` always.
   - `RUNNING`: experiments with one of their own tasks on a GPU or restarting. `+ N preparation tasks` = shared
     preparation tasks running now (not included in the experiment count).
@@ -531,7 +538,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 |---|---|---|
 | commands | `scripts/run.sh`, `scripts/grid/run.sh`, `src/opdgrid/cli.py` | `tests_grid/test_past_holes.py`, `test_restart_failed.py`, `test_node_recovery.py`, `test_setup_lock.py`, `test_grid.py` |
 | queue, broken GPU, hangs, leases | `src/opdgrid/grid.py` (`_run_queue`, `next_task`, `failed_here`, `Health`), `lease.py`, `gpu_check.py` (the same file in every cluster project and in `mathcode/src/mcopd/`; change all together) | `tests_grid/test_gpu_faults.py`, `tests_grid/test_past_holes.py`, `tests_grid/test_grid.py` (`-k "stall or broken or worker"`) |
-| status screen | `src/opdgrid/status.py`, `status_box.py` | `tests_grid/test_grid.py` (`-k status`), `tests/test_statusbox.py` |
+| status screen | `src/opdgrid/status.py`, `status_box.py` | `tests_grid/test_grid.py` (`-k status`), `tests/test_statusbox.py`, `test_forecast.py` |
 | save and continue | `src/opdgrid/resume.py`, `train.py` | `tests_grid/test_resume.py` |
 | model downloads | `src/opdgrid/models.py` | `tests_grid/test_grid.py` (`-k download`) |
 | designs v4 to v14 | `src/opdgrid/v<N>.py`, `configs/v<N>.json` | `tests_grid/test_grid.py` (`-k v<N>`) |
