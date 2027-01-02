@@ -1,7 +1,7 @@
 {
- "at": 1798462263,
- "code": "1826d46",
- "source": "클러스터 report(LEFT 48 of 25,199 · DONE 25,151 · FAILED 4, 남은 48개는 모두 v18)",
+ "at": 1798864797,
+ "code": "671bc59",
+ "source": "클러스터 report(DONE 51,468 of 51,468 · FAILED 0). 요약본에 없는 단계는 전체 완료 수와 그때의 계획에서 채웠다",
  "stages": {
   "targets": {
    "done": 36,
@@ -964,11 +964,11 @@
    "exp_total": 32
   },
   "v18": {
-   "done": 0,
+   "done": 48,
    "total": 48,
    "running": 0,
-   "failed": 4,
-   "exp_done": 0,
+   "failed": 0,
+   "exp_done": 48,
    "exp_total": 48
   },
   "v19-languages": {
@@ -1074,18 +1074,441 @@
    "failed": 0,
    "exp_done": 304,
    "exp_total": 304
+  },
+  "v24-olmo": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 16,
+   "exp_total": 16
+  },
+  "v24-qwen": {
+   "done": 64,
+   "total": 64,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v24-curve": {
+   "done": 88,
+   "total": 88,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v24-long": {
+   "done": 80,
+   "total": 80,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v25-languages": {
+   "done": 64,
+   "total": 64,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v25-schedule": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v25-long": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 16,
+   "exp_total": 16
+  },
+  "v25-retain": {
+   "done": 16,
+   "total": 16,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 8,
+   "exp_total": 8
+  },
+  "v25-curve": {
+   "done": 168,
+   "total": 168,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v22-start": {
+   "done": 96,
+   "total": 96,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v22-teacher": {
+   "done": 392,
+   "total": 392,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 136,
+   "exp_total": 136
+  },
+  "v22-algorithm": {
+   "done": 288,
+   "total": 288,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 24,
+   "exp_total": 24
+  },
+  "v22-opd": {
+   "done": 960,
+   "total": 960,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 80,
+   "exp_total": 80
+  },
+  "v22-adapters": {
+   "done": 432,
+   "total": 432,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 80,
+   "exp_total": 80
+  },
+  "v23-setup": {
+   "done": 445,
+   "total": 445,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v23-olmo3-7b": {
+   "done": 648,
+   "total": 648,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 288,
+   "exp_total": 288
+  },
+  "v23-long": {
+   "done": 192,
+   "total": 192,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v23-gemma4-e4b": {
+   "done": 648,
+   "total": 648,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 288,
+   "exp_total": 288
+  },
+  "v23-llama3-3b": {
+   "done": 648,
+   "total": 648,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 288,
+   "exp_total": 288
+  },
+  "v23-qwen2.5-1.5b": {
+   "done": 648,
+   "total": 648,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 288,
+   "exp_total": 288
+  },
+  "v23-granite4-3b": {
+   "done": 648,
+   "total": 648,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 288,
+   "exp_total": 288
+  },
+  "v23-qwen3-8b": {
+   "done": 528,
+   "total": 528,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 248,
+   "exp_total": 248
+  },
+  "v26-credit": {
+   "done": 384,
+   "total": 384,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 192,
+   "exp_total": 192
+  },
+  "v26-curve": {
+   "done": 192,
+   "total": 192,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v27-control": {
+   "done": 128,
+   "total": 128,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v27-strength": {
+   "done": 2432,
+   "total": 2432,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 832,
+   "exp_total": 832
+  },
+  "v27-curve": {
+   "done": 832,
+   "total": 832,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v28-resume": {
+   "done": 768,
+   "total": 768,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 384,
+   "exp_total": 384
+  },
+  "v28-curve": {
+   "done": 544,
+   "total": 544,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v28-external": {
+   "done": 80,
+   "total": 80,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 80,
+   "exp_total": 80
+  },
+  "v28-anchor": {
+   "done": 320,
+   "total": 320,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 160,
+   "exp_total": 160
+  },
+  "v28-transfer": {
+   "done": 288,
+   "total": 288,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 288,
+   "exp_total": 288
+  },
+  "v29-prompt": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v30-prompt": {
+   "done": 32,
+   "total": 32,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v30-opd": {
+   "done": 384,
+   "total": 384,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 64,
+   "exp_total": 64
+  },
+  "v30-curve": {
+   "done": 128,
+   "total": 128,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v30-resume": {
+   "done": 128,
+   "total": 128,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 64,
+   "exp_total": 64
+  },
+  "v31-opd": {
+   "done": 816,
+   "total": 816,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v32-prompt": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v32-opd": {
+   "done": 576,
+   "total": 576,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 96,
+   "exp_total": 96
+  },
+  "v32-curve": {
+   "done": 192,
+   "total": 192,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v32-resume": {
+   "done": 192,
+   "total": 192,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 96,
+   "exp_total": 96
+  },
+  "v33-start": {
+   "done": 384,
+   "total": 384,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 384,
+   "exp_total": 384
+  },
+  "v33-rl": {
+   "done": 432,
+   "total": 432,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 48,
+   "exp_total": 48
+  },
+  "v33-curve": {
+   "done": 48,
+   "total": 48,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
+  },
+  "v34-start": {
+   "done": 400,
+   "total": 400,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 400,
+   "exp_total": 400
+  },
+  "v34-opd": {
+   "done": 1540,
+   "total": 1540,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 140,
+   "exp_total": 140
+  },
+  "v35-opd": {
+   "done": 336,
+   "total": 336,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 16,
+   "exp_total": 16
+  },
+  "v36-opd": {
+   "done": 544,
+   "total": 544,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 32,
+   "exp_total": 32
+  },
+  "v36-resume": {
+   "done": 1320,
+   "total": 1320,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 40,
+   "exp_total": 40
+  },
+  "v37-start": {
+   "done": 400,
+   "total": 400,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 400,
+   "exp_total": 400
+  },
+  "v37-opd": {
+   "done": 5140,
+   "total": 5140,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 340,
+   "exp_total": 340
+  },
+  "v38-opd": {
+   "done": 8,
+   "total": 8,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 8,
+   "exp_total": 8
+  },
+  "v38-curve": {
+   "done": 8,
+   "total": 8,
+   "running": 0,
+   "failed": 0,
+   "exp_done": 0,
+   "exp_total": 0
   }
  },
- "complete_list": true,
- "attention": [
-  "v26/plain-2048/4b/mgsm-de/s661: STOPPED: incompatible checkpoint: GPU stream count changed",
-  "v26/within-2048/4b/mgsm-de/s661: STOPPED: incompatible checkpoint: GPU stream count changed"
- ],
- "todo": [
-  "**최신 집계는 2027-01-01 06:35 KST 요약 보고서(756fe1c) 기준이다.** 실험 12,937/16,206개 완료(79%). GPU 작업량 89% 완료, 약 847 GPU시간 남음. 노드 27개 모두 작업 중, GPU 107장.",
-  "작업 38,526/51,468개 완료. 남은 12,942개 중 실행 89개, 대기 12,852개, 실패 1개. 요약본에는 188단계 중 8단계만 있어 위의 자동 집계와 아래 단계별 표는 이전 보고서 기준이다. 다음 전체 보고서에서 단계별 수를 갱신한다.",
-  "보고 시점의 완료 예상은 노드 27개를 유지하면 1월 1일 14:56~19:30, 최근 24시간 속도라면 1월 2일 23:27 KST다.",
-  "같은 보고서에서 opd-v37의 독일어 초기 평가(v37/sft/4b/s581/eval-u0/de)가 두 번 중 첫 시도에서 실패했다. 다음 보고서에서 자동 재시도 결과와 이전 opd-v26 두 건의 상태를 확인한다.",
-  "opd-v37의 Qwen3 1.7B는 기준 언어 다섯 개를 모두 비교해 순위를 매길 수 있는 대상이 0/10개다. opd-v38의 벵골어 0~25문항 평가 곡선은 0/8개가 완성됐다."
- ]
+ "attention": [],
+ "answer": [],
+ "complete_list": true
 }
