@@ -1,0 +1,4 @@
+{"v39": {
+ "design": "configs/prereg-v39.json",
+ "students": ["google/gemma-4-E4B-it", "ibm-granite/granite-4.1-3b", "Qwen/Qwen2.5-1.5B-Instruct"]
+}}

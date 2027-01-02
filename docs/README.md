@@ -50,6 +50,8 @@ Design v16 (`configs/v16.json`, registered in `configs/prereg-v16.json`): four g
 
 [opd-v36](v36.md) compares transfer to Bengali from four OPD languages with equal loss token counts and follows 100 more RLVR updates.
 
+[opd-v39](v39.md) adds Gemma 4, Granite 4.1 and Qwen2.5 to the shared eight-language RLVR and runs Python tests on all ten shared students.
+
 [opd-v38](v38.md) measures the Bengali curve in Figure 1B at every update from 0 through 25 in a separate replay.
 
 [opd-v37](v37.md) ranks five OPD languages on ten targets with separate direct controls.

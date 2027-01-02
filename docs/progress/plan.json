@@ -1314,5 +1314,33 @@
   "group": "v38",
   "total": 8,
   "exp_total": 0
+ },
+ {
+  "id": "v39-start",
+  "label": "v39 shared baseline, three more families",
+  "group": "v39",
+  "total": 192,
+  "exp_total": 192
+ },
+ {
+  "id": "v39-rl",
+  "label": "v39 shared RLVR, three more families",
+  "group": "v39",
+  "total": 216,
+  "exp_total": 24
+ },
+ {
+  "id": "v39-curve",
+  "label": "v39 fixed evaluations",
+  "group": "v39",
+  "total": 24,
+  "exp_total": 0
+ },
+ {
+  "id": "v39-code",
+  "label": "v39 Python tests before and after shared RLVR",
+  "group": "v39",
+  "total": 288,
+  "exp_total": 288
  }
 ]

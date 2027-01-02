@@ -1,0 +1,19 @@
+{
+ "name": "prereg-v39",
+ "date": "2027-01-02",
+ "design": "configs/v39.json and docs/v39.md",
+ "registered_before_any_run": "No v39 cluster runs. CPU fixtures test execution and analysis.",
+ "known_before_registration": [
+  "The opd-v22 Python test result for Qwen3 1.7B is known. All v39 comparisons are exploratory."
+ ],
+ "new_tasks": 720,
+ "new_training_runs": 24,
+ "planning_gpu_hours": 214.3,
+ "sha256": {
+  "configs/v39.json": "4207bba615dfca1fec211836ce6494dd117ddd6af41e1bd460f30644890a8343",
+  "src/opdgrid/v39.py": "ce01e0a7ea155b8ba1772016bf96df5ecaa1df8421d1a9fadb871dd8fc804328",
+  "docs/v39.md": "1be91ad79b644e20690577b2442a36c64916452a2f1c771f0a179e39a25290ef"
+ },
+ "queue_sha256": "44a59aacb3393ac7061c4372b200050a75d693bedb321309dc2e95edff03b791",
+ "ids_sha256": "92da89c5af3ba88b2d0429a6cce28e8e99d0c7aef96a2d4657ecc7b02fbc3804"
+}

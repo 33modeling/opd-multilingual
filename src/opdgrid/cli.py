@@ -21,6 +21,7 @@
   v28 [--records]       registered analysis of design v28 (docs/v28.md)
   v29 [--records]       paired language instructions before and after RLVR (docs/v29.md)
   v38 [--records]       measure Bengali language use at every update from 0 to 25 (docs/v38.md)
+  v39 [--records]       shared RLVR of Gemma, Granite and Qwen2.5, Python tests of every shared student (docs/v39.md)
   v37 [--records]       rank five anchors per target, with direct OPD as a control (docs/v37.md)
   v36 [--records]       OPD with matched loss token counts and 100 more RLVR updates (docs/v36.md)
   v35 [--records]       OPD on 1, 2 and 4 problems, and one problem repeated (docs/v35.md)
@@ -198,6 +199,9 @@ def main(argv=None):
     v29 = sub.add_parser("v29", help="design v29: explicit language instruction before and after RLVR")
     v29.add_argument("--out", default=None)
     v29.add_argument("--records", action="store_true", help="export and verify the four held-out conditions")
+    v39 = sub.add_parser("v39", help="shared RLVR of three more families and Python tests of every shared student")
+    v39.add_argument("--out", default=None)
+    v39.add_argument("--records", action="store_true", help="verify training and evaluation records")
     v38 = sub.add_parser("v38", help="Bengali held-out scores after each OPD problem up to 25")
     v38.add_argument("--out", default=None)
     v38.add_argument("--records", action="store_true", help="verify training and evaluation records")
@@ -678,10 +682,12 @@ def main(argv=None):
         if not check["ok"]:
             raise SystemExit(1)
         return
-    if args.command in ("v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37", "v38"):
+    if args.command in ("v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37", "v38", "v39"):
         if not cfg.get(args.command):
             raise SystemExit(f"add configs/{args.command}.json")
-        if args.command == "v38":
+        if args.command == "v39":
+            from .v39 import records, report, write_v39 as write_design
+        elif args.command == "v38":
             from .v38 import records, report, write_v38 as write_design
         elif args.command == "v37":
             from .v37 import records, report, write_v37 as write_design

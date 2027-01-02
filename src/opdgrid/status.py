@@ -181,6 +181,10 @@ BLOCKS = (("targets", "teacher targets", "sampling runs"), ("handoff", "handoff 
           ("v28-transfer", "v28 transfer", "evaluations"),
           ("v28-external", "v28 Indic-MATH", "evaluations"),
           ("v29-prompt", "v29 explicit language at SFT", "evaluations"),
+          ("v39-start", "v39 shared baseline, three more families", "evaluations"),
+          ("v39-rl", "v39 shared RLVR, three more families", "training and evaluations"),
+          ("v39-curve", "v39 fixed evaluations", "held-out curves"),
+          ("v39-code", "v39 Python tests before and after shared RLVR", "evaluations"),
           ("v38-opd", "v38 Bengali OPD, updates 1-25", "training"),
           ("v38-curve", "v38 Bengali evaluation after each update", "evaluations"),
           ("v37-start", "v37 baseline by target", "evaluations"),
@@ -365,7 +369,7 @@ def parts_of(t):
     seed = next((int(x[1:]) for x in parts if re.fullmatch(r"s\d+", x)), t["params"].get("seed"))
     if parts[0].startswith("targets"):   # targets, targets+U (design v21)
         return None, seed, "targets"
-    if parts[0] in ("v18", "v21", "v22", "v26", "v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37", "v38"):   # ids that name the arm first: one line per block
+    if parts[0] in ("v18", "v21", "v22", "v26", "v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37", "v38", "v39"):   # ids that name the arm first: one line per block
         return None, seed, "by block"
     if parts[0] == "v7":              # design v7 learning-rate selection (CPU): one line under the grid
         return None, None, "lr select"
@@ -1383,7 +1387,7 @@ def experiments(recs):
 
 
 UNIT = "one experiment run"
-SOLO_BLOCKS = ("v37-start", "v34-start", "v33-start", "v32-prompt", "v30-prompt", "v29-prompt", "v28-external", "v28-transfer", "v18", "v21-step", "v21-prompt", "v21-teacher", "v17-eval", "v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam",
+SOLO_BLOCKS = ("v39-start", "v39-code", "v37-start", "v34-start", "v33-start", "v32-prompt", "v30-prompt", "v29-prompt", "v28-external", "v28-transfer", "v18", "v21-step", "v21-prompt", "v21-teacher", "v17-eval", "v13-teacher", "v13-probe", "v14-teacher", "v14-temp", "v15-teacher", "v15-decode", "v15-contam",
                "v16-evallong")   # evaluation-only blocks (grid.V13_SOLO, V14_SOLO, V15_SOLO, V16_SOLO)
 
 
