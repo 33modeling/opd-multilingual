@@ -43,6 +43,13 @@ MORE_SCRIPTS = {"ur": ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0x
                 "kn": ((0x0C80, 0x0CFF),)}
 MORE_IDENTIFIED = ("ca", "cs", "sr", "ne")   # the script is shared with another language: sentence identification
 
+# Design v40. Arabic script also covers Urdu and Persian words, so the share reads the script, as for Russian.
+V40_SCRIPTS = {"ar": MORE_SCRIPTS["ur"], "ko": ((0x1100, 0x11FF), (0x3130, 0x318F), (0xAC00, 0xD7FF)),
+               "el": ((0x0370, 0x03FF), (0x1F00, 0x1FFF)), "am": ((0x1200, 0x139F), (0x2D80, 0x2DDF), (0xAB00, 0xAB2F)),
+               "km": ((0x1780, 0x17FF), (0x19E0, 0x19FF)), "my": ((0x1000, 0x109F), (0xA9E0, 0xA9FF), (0xAA60, 0xAA7F)),
+               "si": ((0x0D80, 0x0DFF),)}
+V40_IDENTIFIED = ("vi", "hu")
+
 LATEX_RE = re.compile(r"\\[A-Za-z]+")
 # Sentence punctuation (. ! ? and the CJK forms) is kept for the sentence split of the Latin-script languages.
 MARKDOWN_AND_MATH = set("#*_`~>|[](){}<>=+-−×÷*/^%$\\,;:\"'“”‘’«»…·•@&")
@@ -144,12 +151,15 @@ def ratio_of(cleaned, language, identifier=None):
         return script_ratio(cleaned, language)
     if language in LATIN:
         return lid_ratio(cleaned, language, identifier or default_identifier())
-    if language in MORE_SCRIPTS:
+    if language in MORE_SCRIPTS or language in V40_SCRIPTS:
         letters = _letters(cleaned)
-        hits = sum(any(low <= ord(ch) <= high for low, high in MORE_SCRIPTS[language]) for ch in letters)
+        ranges = MORE_SCRIPTS.get(language) or V40_SCRIPTS[language]
+        hits = sum(any(low <= ord(ch) <= high for low, high in ranges) for ch in letters)
         return hits / len(letters) if letters else None
     if language in MORE_IDENTIFIED:   # the danda ends a Nepali sentence
         return lid_ratio(cleaned.replace("\u0964", "."), language, identifier or default_identifier())
+    if language in V40_IDENTIFIED:
+        return lid_ratio(cleaned, language, identifier or default_identifier())
     raise ValueError(f"unknown language {language}")
 
 

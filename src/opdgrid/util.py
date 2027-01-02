@@ -22,11 +22,12 @@ MATH_UNITS = ("gsm8k", "algebra", "prealgebra", "number_theory", "counting_and_p
 CODE_UNITS = ("mbpp", "kc-leetcode", "kc-algorithm", "kc-taco")
 ALL_UNITS = MGSM_UNITS + MATH_UNITS + CODE_UNITS
 GLOBAL = "gmgsm-"   # design v34: Global-MGSM languages (global_mgsm.py), never part of the lists above
+READING, MORE_MATH = "belebele-", "gmath-"   # design v40 (v40_data.py)
 
 
 def domain_of(unit):
     """"mgsm", "math" or "code" for a unit or an evaluation set name."""
-    if unit in MGSM_UNITS or unit.startswith(GLOBAL):
+    if unit in MGSM_UNITS or unit.startswith((GLOBAL, READING, MORE_MATH)):
         return "mgsm"
     if unit in MATH_UNITS:
         return "math"

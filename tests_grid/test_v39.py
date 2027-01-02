@@ -26,7 +26,7 @@ def test_queue(tmp_path):
     assert all(t["block"] in BLOCK_LABEL and t["id"].startswith("v39/") for t in new)
     assert {"v39-start", "v39-code"} <= set(SOLO_BLOCKS) and "v39" in STUDIES and "v39" in GRID_DESIGNS
     script = Path("scripts/grid/run.sh").read_text()
-    assert all(s in script for s in ("CONFIG=$CONFIG,configs/v39.json", "v39 --records", "analysis/v39.json", "v38 v39 v22"))
+    assert all(s in script for s in ("CONFIG=$CONFIG,configs/v39.json", "v39 --records", "analysis/v39.json", "v38 v39"))
     by = {t["id"]: t for t in tasks}
     for t in new:
         p = t["params"]

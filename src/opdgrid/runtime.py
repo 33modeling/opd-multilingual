@@ -203,13 +203,18 @@ class Runtime:
 
     def student_prompt(self, problem, extra_line=None):
         """extra_line (design v21 prompt comparison, evaluations only): one line after the instruction."""
-        messages = student_messages(problem)
+        # design v40: a problem can carry its whole user message (reading questions, translated or no instruction)
+        own = problem.get("user_message")
+        messages = [{"role": "user", "content": own}] if own else student_messages(problem)
         if extra_line:
             messages = messages[:-1] + [dict(messages[-1], content=messages[-1]["content"] + "\n" + extra_line)]
         return self.render(messages)
 
     def teacher_prompt(self, problem, condition):
-        return self.render(teacher_messages(problem, condition),
+        own = problem.get("user_message")
+        if own and condition != "T-def":
+            raise ValueError(f"{problem['unit']}: no teacher prompt {condition}")
+        return self.render([{"role": "user", "content": own}] if own else teacher_messages(problem, condition),
                            **({"template": self.teacher_template} if self.teacher_template else {}))
 
     def decode(self, ids):

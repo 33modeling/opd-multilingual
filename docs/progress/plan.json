@@ -1342,5 +1342,47 @@
   "group": "v39",
   "total": 288,
   "exp_total": 288
+ },
+ {
+  "id": "v40-read",
+  "label": "v40 reading, 17 languages",
+  "group": "v40",
+  "total": 1360,
+  "exp_total": 1360
+ },
+ {
+  "id": "v40-math",
+  "label": "v40 math, nine more languages",
+  "group": "v40",
+  "total": 720,
+  "exp_total": 720
+ },
+ {
+  "id": "v40-train",
+  "label": "v40 RLVR and OPD on reading",
+  "group": "v40",
+  "total": 540,
+  "exp_total": 60
+ },
+ {
+  "id": "v40-curve",
+  "label": "v40 fixed reading evaluations",
+  "group": "v40",
+  "total": 20,
+  "exp_total": 0
+ },
+ {
+  "id": "v40-recover",
+  "label": "v40 other recovery methods after RLVR",
+  "group": "v40",
+  "total": 640,
+  "exp_total": 48
+ },
+ {
+  "id": "v40-prompt",
+  "label": "v40 other instructions",
+  "group": "v40",
+  "total": 480,
+  "exp_total": 480
  }
 ]

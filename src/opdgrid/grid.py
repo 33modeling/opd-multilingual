@@ -545,6 +545,9 @@ def _build_queue(ctx):
     if cfg.get("v39"):
         from .v39 import experiment as v39_tasks
         out.extend(v39_tasks(ctx, out))
+    if cfg.get("v40"):
+        from .v40 import experiment as v40_tasks
+        out.extend(v40_tasks(ctx, out))
     return out
 
 
@@ -3486,7 +3489,7 @@ AFTER_V30 = ("v22", "v23", "v26", "v27", "v28", "v29")
 
 def order_rank(t):
     design = t["block"].split("-")[0]
-    return 5 if design in AFTER_V30 else {"v38": -1, "v31": 1, "v35": 1, "v30": 2, "v37": 2, "v34": 3, "v32": 4, "v33": 6, "v36": 7, "v39": 8}.get(design, 0)
+    return 5 if design in AFTER_V30 else {"v38": -1, "v31": 1, "v35": 1, "v30": 2, "v37": 2, "v34": 3, "v32": 4, "v33": 6, "v36": 7, "v39": 8, "v40": 9}.get(design, 0)
 
 
 def run_order(tasks):
@@ -4257,6 +4260,8 @@ def execute(ctx, t):
                 special = v21.run_step if q.get("step_probe") else v21.run_states
         elif t["kind"] == "gate" and t["params"].get("match"):   # design v21: states with the same r and accuracy
             from .v21 import run_match as special
+        elif t["kind"] == "teacher_targets" and t["params"].get("v40"):   # design v40: solutions of the OPD problems
+            from .v40 import run_solutions as special
         elif t["kind"] == "teacher_targets" and t["params"].get("keep"):   # design v21: several verified solutions
             from .v21 import run_solutions as special
         elif t["kind"] == "select" and t["params"].get("configs"):   # design v15 tuning: best configuration
@@ -4453,6 +4458,9 @@ def build_plan(ctx, t):
         plan["composition"] = {u: sum(1 for _, m in sequence if m == u) for u in p["units"]}
         return plan
     if p["plan"] == "fixed":             # design v21: stored teacher solutions, stopped at the OPD run's loss tokens
+        if p.get("v40"):
+            from .v40 import solution_plan
+            return solution_plan(ctx, t, plan)
         from .v21 import fixed_plan
         return fixed_plan(ctx, t, plan)
     if p.get("lr_select"):               # design v7 seed-B runs: the lr picked on S0 by the selection task
@@ -4573,6 +4581,10 @@ def build_plan(ctx, t):
         plan["rollout"]["samples"] = int(chosen["samples"])
         plan["config_select"] = {"task": p["config_select"], **chosen}
         updates = int(p["budget_responses"]) // int(chosen["samples"])
+    if p.get("v40"):
+        from .v40 import fixed_steps
+        plan["steps"] = fixed_steps(ctx, p)
+        return plan
     if p.get("v36"):
         from .v36 import fixed_steps
         plan["steps"] = fixed_steps(ctx, p)
@@ -4742,12 +4754,19 @@ def run_eval(ctx, t, out):
     from .measure import evaluate
     from .train import load_adapter
     p, cfg = t["params"], ctx.cfg
+    made = None
+    if p.get("mix"):   # design v40: a point between two adapters, at twice the rank
+        from .v40 import load_mix, mixed_lora
+        p = {**p, "lora": mixed_lora(cfg)}
     runtime = ctx.runtime(student=p["student"], lora=p.get("lora"), frozen=p.get("frozen"),
                           thinking=p.get("thinking", False))
     complete = ctx.complete(p["adapter"])
     if complete is None:
         raise RuntimeError(f"{p['adapter']} is not complete")
-    if p.get("v27_update"):  # fixed-strength prefixes use the same optimizer trajectory
+    if p.get("mix"):
+        policy, made = load_mix(ctx, runtime, p)
+        complete = dict(complete, final_policy_hash=policy)
+    elif p.get("v27_update"):  # fixed-strength prefixes use the same optimizer trajectory
         snap = complete["update_snapshots"][str(p["v27_update"])]
         load_adapter(snap["adapter"], runtime, sha256=snap["adapter_sha256"])
         complete = dict(complete, final_policy_hash=snap["policy_hash"])
@@ -4775,6 +4794,9 @@ def run_eval(ctx, t, out):
         problems = v7_dev_problems(ctx, p["unit"])
     else:
         problems = ctx.dataset.eval_problems(p["unit"], limit=p.get("limit") or cfg["eval"].get("limit_per_set"))
+    if p.get("v40_prompt"):
+        from .v40 import with_prompt
+        problems = with_prompt(cfg, problems, p["v40_prompt"])
     samples = p["samples"]
     D = p.get("decoding") or {}   # design v15: recommended decoding (temperature, top_p, top_k, own sampling seed)
     dec = {k: D[k] for k in ("temperature", "top_p", "top_k") if D.get(k) is not None}
@@ -4788,6 +4810,8 @@ def run_eval(ctx, t, out):
                        ks=tuple(k for k in (1, 4, 16) if k <= samples),
                        meta={"task": t["id"], "unit": p["unit"], "adapter_task": p["adapter"],
                              "policy_hash": complete["final_policy_hash"], **({"decoding": D} if D else {}),
+                             **({"mix": made} if made else {}),
+                             **({"v40_prompt": p["v40_prompt"]} if p.get("v40_prompt") else {}),
                              **({"prompt_line": dec["prompt_line"]} if p.get("prompt_line") else {})},
                        **dec)
     c = summary["combined"]

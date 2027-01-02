@@ -123,7 +123,8 @@ taken by workers right after v25 (`run_order` in `src/opdgrid/grid.py`). [v31](v
 eight languages after the eight-language RLVR of v22) comes first with [v35](v35.md) (`v35-opd`, 1, 2 and 4 problems), then v30, [v34](v34.md) (`v34-*`, one anchor per
 language group, with the v33 RLVR runs it starts from) and [v32](v32.md) (`v32-*`, v30 on fr, ja and th).
 [v36](v36.md) adds matched loss budgets and 100 RLVR updates after the previous queue. The record audit also reads the single-language v31 controls.
-[v39](v39.md) (`v39-*`, 720 tasks, last) adds three model families to the shared RLVR of v33 and runs MBPP and KodCode on every shared student. Its code evaluations need the v33 RLVR runs.
+[v39](v39.md) (`v39-*`, 720 tasks) adds three model families to the shared RLVR of v33 and runs MBPP and KodCode on every shared student. Its code evaluations need the v33 RLVR runs.
+[v40](v40.md) (`v40-*`, 3,760 tasks, last) adds reading questions in 17 languages, math in nine more languages, other recovery methods and other instructions. Nodes download the two datasets at the revisions in `configs/v40-data.json`. If a digest differs, the task stops: report the line.
 [v29](v29.md) adds 32 SFT prompt evaluations after v28. Use the paired counts in
 `runs-grid/analysis/v29.json` to check whether all three older controls per evaluation are available.
 
@@ -554,6 +555,7 @@ errors:   <"(analysis failed, rc N)" lines and the like, or "none">
 | design v26 | `src/opdgrid/v26.py`, `configs/v26.json`, `configs/prereg-v26.json` | `tests_grid/test_v26.py` |
 | design v27 | `src/opdgrid/v27.py`, `configs/v27.json`, `configs/prereg-v27.json` | `tests_grid/test_v27.py` |
 | design v29 | [SFT and RLVR language instructions](v29.md), `src/opdgrid/v29.py`, `configs/v29.json`, `configs/prereg-v29.json` | `python -m pytest -q tests_grid/test_v29.py` checks all 32 additions, control reuse and paired results |
+| design v40 | [Reading, more languages, other recovery methods and prompts](v40.md), `src/opdgrid/v40.py`, `src/opdgrid/v40_data.py`, `configs/v40.json`, `configs/v40-data.json`, `configs/prereg-v40.json` | `python -m pytest -q tests_grid/test_v40.py` |
 | design v39 | [Three more families, Python tests of every shared student](v39.md), `src/opdgrid/v39.py`, `configs/v39.json`, `configs/prereg-v39.json` | `python -m pytest -q tests_grid/test_v39.py` |
 | design v36 | [Transfer and persistence](v36.md), `src/opdgrid/v36*.py`, `configs/v36.json`, `configs/prereg-v36.json` | `python -m pytest -q tests_grid/test_v36*.py` |
 | design v35 | [OPD on 1, 2 and 4 problems, one problem repeated](v35.md), `src/opdgrid/v35.py`, `configs/v35.json`, `configs/prereg-v35.json` | `python -m pytest -q tests_grid/test_v35.py` |

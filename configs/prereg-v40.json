@@ -1,0 +1,21 @@
+{
+ "name": "prereg-v40",
+ "date": "2027-01-02",
+ "design": "configs/v40.json and docs/v40.md",
+ "registered_before_any_run": "No v40 cluster runs. CPU fixtures test execution and analysis.",
+ "known_before_registration": [
+  "Math results of the v22, v31, v33 and v34 models are partly known. All v40 comparisons are exploratory."
+ ],
+ "new_tasks": 3760,
+ "new_training_runs": 108,
+ "planning_gpu_hours": 357.8,
+ "sha256": {
+  "configs/v40.json": "e48365bcf0c213d358638fc885c34fdebd64778d4bc689b75fc5d132a4e200a6",
+  "configs/v40-data.json": "7d0b374831cc1b9cbeed071edafe76b6a17a6d8b9793ef5740f2c85804ee3f76",
+  "src/opdgrid/v40.py": "b0b00e2dbf51dff88f28d2eb1f43852d6a9885d2c348fd0ae11f5ae6623dfb46",
+  "src/opdgrid/v40_data.py": "0dd534e38bbd79c0a7ba44ea8606b7b8e1c72a7f38ef5ef21f627b8a71b1d3eb",
+  "docs/v40.md": "cef6ad983c9f9c826a22db3c0e720982331288741f837a66032c6af2f1e759d8"
+ },
+ "queue_sha256": "c9ee8272df6d40fb0eb1e1a691a3165db58d4244366dcdb950cf17ad046e58e1",
+ "ids_sha256": "8cb46b40dc1f32a0e22ecd5067712801b8d47411fb5ae4c18f7b932683db28f3"
+}

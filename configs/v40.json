@@ -1,0 +1,22 @@
+{"v40": {
+ "design": "configs/prereg-v40.json",
+ "data": "configs/v40-data.json",
+ "more_languages": ["ar", "ko", "el", "am", "km", "my", "si", "vi", "hu"],
+ "test_questions": 100,
+ "problems": 32,
+ "curve_unit": "belebele-bn",
+ "record": {"snapshot_every": 25, "max_gap_updates": 25, "curve_items": 32, "curve_samples": 4},
+ "recover": {"solution_losses": ["ce", "fkl"], "interpolation": [0.25, 0.5, 0.75]},
+ "prompt": {
+  "instructions": {
+   "de": "Erkläre deinen Lösungsweg kurz. Beende deine Antwort mit #### gefolgt von der endgültigen Zahl.",
+   "es": "Explica brevemente tu razonamiento. Termina tu respuesta con #### seguido de la respuesta numérica final.",
+   "fr": "Explique brièvement ton raisonnement. Termine ta réponse par #### suivi de la réponse numérique finale.",
+   "zh": "请简要说明你的推理过程。在回答的最后写上 ####，后面跟最终的数字答案。",
+   "ja": "考え方を簡潔に説明してください。回答の最後に #### と書き、その後に最終的な数値の答えを書いてください。",
+   "bn": "তোমার যুক্তি সংক্ষেপে ব্যাখ্যা করো। উত্তরের শেষে #### লিখে তার পরে চূড়ান্ত সংখ্যাগত উত্তর দাও।",
+   "th": "อธิบายวิธีคิดของคุณโดยย่อ จบคำตอบด้วย #### ตามด้วยคำตอบสุดท้ายที่เป็นตัวเลข"
+  },
+  "note": "Translations of the English instruction written for this study. No native speaker has checked them."
+ }
+}}
